@@ -4000,7 +4000,7 @@ export function DashboardShell({
       | "penalty"
     dir: "asc" | "desc"
   }>({
-    key: "terminationDate",
+    key: "receivedDate",
     dir: "desc",
   })
   const [confirmedTerminationSort, setConfirmedTerminationSort] = useState<{
@@ -4760,11 +4760,7 @@ export function DashboardShell({
     const query = rawQuery.toLowerCase()
     const identifierQuery = normalizeSearchIdentifier(rawQuery)
     const rows = selectedSheet?.items || []
-    const isSearching = Boolean(query || identifierQuery)
     return rows.filter((row: any) => {
-      if (!isSearching && terminationSort.key === "terminationDate" && !String(row.terminationDate || "").trim()) {
-        return false
-      }
       if (terminationDateFilter !== "all" && normalizeDate(row.terminationDate) !== terminationDateFilter) {
         return false
       }
@@ -4781,7 +4777,7 @@ export function DashboardShell({
         .filter(Boolean)
         .some((value) => matchesSearchQuery(value, query, identifierQuery))
       })
-    }, [selectedSheet, terminationQuery, terminationReasonFilter, terminationDateFilter, terminationSort.key, isTerminationView])
+    }, [selectedSheet, terminationQuery, terminationReasonFilter, terminationDateFilter, isTerminationView])
   const terminationReasonOptions = useMemo(() => {
     const base = reportTerminationColumnsStatic.slice(0, -1)
     return ["all", ...base, "기타"]
