@@ -1362,6 +1362,20 @@ export async function PUT(request: Request) {
         (await readDashboardState<any>(FALLBACK_PATH)) ||
         EMPTY_DASHBOARD
       existingDataForActivity = existingData
+      const existingItems = new Map<string, any>(
+        (existingData?.termination?.sheets || []).flatMap((sheet: any) =>
+          (sheet.items || []).map((row: any) => [String(row.id), row]),
+        ),
+      )
+      const missingDate = (incomingBody.termination.sheets || []).some((sheet: any) =>
+        (sheet.items || []).some((row: any) => {
+          const previous = existingItems.get(String(row.id))
+          return !safeText(row.terminationDate) && (!previous || Boolean(safeText(previous.terminationDate)))
+        }),
+      )
+      if (missingDate) {
+        return NextResponse.json({ ok: false, error: "해지일은 필수입니다. 해지일을 입력해주세요." }, { status: 400 })
+      }
       nextBody = {
         ...nextBody,
         termination: mergeTerminationState(existingData?.termination, incomingBody.termination),

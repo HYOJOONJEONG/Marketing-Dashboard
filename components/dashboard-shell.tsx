@@ -7248,6 +7248,10 @@ export function DashboardShell({
 
   async function handleTerminationCreate() {
     if (!selectedSheet) return
+    if (!terminationDraft.terminationDate?.trim()) {
+      window.alert("해지일은 필수입니다. 해지일을 입력해주세요.")
+      return
+    }
     if (!terminationDraft.customerId.trim() || !terminationDraft.companyName.trim()) {
       window.alert("고객번호와 고객사는 필수입니다.")
       return
@@ -11694,8 +11698,8 @@ export function DashboardShell({
                         </label>
                       )}
                       <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">해지일</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={terminationDraft.terminationDate} onChange={(e)=>updateTerminationDraft("terminationDate", e.target.value)} />
+                        <div className="text-[12px] font-medium text-slate-600">해지일 (필수)</div>
+                        <input required aria-required="true" className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={terminationDraft.terminationDate} onChange={(e)=>updateTerminationDraft("terminationDate", e.target.value)} />
                       </label>
                       <label className="space-y-1">
                         <div className="text-[12px] font-medium text-slate-600">위약금</div>
