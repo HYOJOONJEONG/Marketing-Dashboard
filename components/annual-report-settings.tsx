@@ -1,7 +1,15 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { KeyRound, LockKeyhole, Settings, Target, X } from "lucide-react"
+import { Eye, EyeOff, KeyRound, LockKeyhole, Settings, Target, X } from "lucide-react"
+
+function AnnualPasswordInput({ label, value, onChange, newPassword = false }: { label: string; value: string; onChange: (value: string) => void; newPassword?: boolean }) {
+  const [visible, setVisible] = useState(false)
+  return <label className="grid gap-2 text-sm font-semibold">{label}<span className="relative block">
+    <input className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-3 pr-12 text-sm font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" type={visible ? "text" : "password"} autoComplete={newPassword ? "new-password" : "current-password"} minLength={newPassword ? 8 : undefined} maxLength={128} required value={value} onChange={(event) => onChange(event.target.value)} />
+    <button type="button" title={visible ? "비밀번호 숨기기" : "비밀번호 보기"} aria-label={`${label} ${visible ? "숨기기" : "보기"}`} aria-pressed={visible} onClick={() => setVisible((old) => !old)} className="absolute right-1 top-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100">{visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
+  </span></label>
+}
 
 export function AnnualReportSettings({ year, beforeAction }: { year: number; beforeAction: () => boolean }) {
   const [open, setOpen] = useState(false)
@@ -78,8 +86,8 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
             <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">{targets.map((value, index) => <label key={index} className="grid gap-2 text-sm">{index + 1}월 순증<input className={control} type="number" step={1} required value={value} onChange={(e) => setTargets((old) => old.map((v, i) => i === index ? e.target.value : v))} /></label>)}</div>
             <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">연간 순증 {targets.reduce((sum, value) => sum + Number(value), 0)}대 · 연말 목표 {Number(opening) + targets.reduce((sum, value) => sum + Number(value), 0)}대</p>
           </> : <>
-            <label className="grid gap-2 text-sm font-semibold">{panel === "password" ? "현재 마감 비밀번호" : "마감 비밀번호"}<input className={control} type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-            {panel === "password" && <><label className="grid gap-2 text-sm font-semibold">새 비밀번호<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} /></label><label className="grid gap-2 text-sm font-semibold">새 비밀번호 확인<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label></>}
+            <AnnualPasswordInput key={panel} label={panel === "password" ? "현재 마감 비밀번호" : "마감 비밀번호"} value={password} onChange={setPassword} />
+            {panel === "password" && <><AnnualPasswordInput label="새 비밀번호" value={nextPassword} onChange={setNextPassword} newPassword /><AnnualPasswordInput label="새 비밀번호 확인" value={confirmPassword} onChange={setConfirmPassword} newPassword /></>}
           </>}
           <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setPanel("home"); setError(""); setPassword(""); setNextPassword(""); setConfirmPassword("") }} className="h-10 rounded-lg border px-4">뒤로</button><button type="submit" disabled={busy} className={`h-10 rounded-lg px-4 font-semibold text-white ${panel === "close" ? "bg-rose-600" : "bg-blue-600"}`}>{busy ? "처리 중…" : panel === "close" ? "마감 확정" : "저장"}</button></div>
         </form>}

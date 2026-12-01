@@ -3808,7 +3808,6 @@ export function DashboardShell({
   const manualDraftRef = useRef<any>(manualDraft)
   const manualPreviewDraftRef = useRef<any | null>(manualPreviewDraft)
   const manualBaseDraftRef = useRef<any>(cloneData(manualDraft))
-  const manualDraftReadyRef = useRef(false)
   const isSyncingManualDraftRef = useRef(false)
   const manualSaveInFlightRef = useRef(false)
   const manualSaveRequestIdRef = useRef(0)
@@ -4097,7 +4096,6 @@ export function DashboardShell({
     () => termination.sheets?.[0] || null,
     [termination.sheets],
   )
-  const normalizedTerminationOnceRef = useRef(false)
   const previousViewRef = useRef<ViewKey | null>(null)
   const lastViewRestoredRef = useRef(false)
 
@@ -4135,36 +4133,6 @@ export function DashboardShell({
     }
   }, [view, visibleViews])
 
-  useEffect(() => {
-    if (normalizedTerminationOnceRef.current) return
-    if (!termination.sheets || termination.sheets.length === 0) return
-    const needsPrune = termination.sheets.length > 1
-    let needsManagerBackfill = false
-    const normalizedSheets = (termination.sheets || []).map((sheet: any) => {
-      const result = backfillTerminationSheetManagers(sheet)
-      if (result.changed) needsManagerBackfill = true
-      return result.sheet
-    })
-    if (!needsPrune && !needsManagerBackfill) {
-      normalizedTerminationOnceRef.current = true
-      return
-    }
-    normalizedTerminationOnceRef.current = true
-    const nextActiveSheet = normalizedSheets[0]
-    startTransition(async () => {
-      await persist(
-        {
-          ...data,
-          termination: {
-            ...termination,
-            currentSheetId: nextActiveSheet.id,
-            sheets: needsPrune ? [nextActiveSheet] : normalizedSheets,
-          },
-        },
-        { updatedViews: ["termination"] },
-      )
-    })
-  }, [data, termination, startTransition])
   useEffect(() => {
     const previousView = previousViewRef.current
     if (view === "collection" && previousView !== "collection" && collectionTab === "integrated") {
@@ -5267,15 +5235,9 @@ export function DashboardShell({
 
   useEffect(() => {
     manualDraftRef.current = manualDraft
-    if (!manualDraftReadyRef.current) {
-      manualDraftReadyRef.current = true
-      return
-    }
-    if (isSyncingManualDraftRef.current) {
-      isSyncingManualDraftRef.current = false
-      return
-    }
-    markViewsDirty(["manual-input"])
+    // Derived totals and server refreshes are not user edits.
+    // Input handlers call markManualInputDirty before changing the draft.
+    isSyncingManualDraftRef.current = false
   }, [manualDraft])
 
   useEffect(() => {

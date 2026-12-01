@@ -36,6 +36,17 @@ async function run() {
     for (const label of ['판매목표 설정', '마감 비밀번호 변경', '연간 마감']) {
       await click(label)
       assert(document.querySelector('form'))
+      if (label !== '판매목표 설정') {
+        const input = document.querySelector('form input')
+        assert.equal(input.type, 'password')
+        const eye = document.querySelector('button[aria-label$="보기"]')
+        assert(eye)
+        await React.act(async () => eye.click())
+        assert.equal(input.type, 'text')
+        assert.equal(eye.getAttribute('aria-pressed'), 'true')
+        await React.act(async () => eye.click())
+        assert.equal(input.type, 'password')
+      }
       await click('뒤로')
     }
     await click('연간 설정 닫기')
