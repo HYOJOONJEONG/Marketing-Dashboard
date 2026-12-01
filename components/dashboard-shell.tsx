@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
+import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
 import { useRouter } from "next/navigation"
 import { ChevronDown, Clock3, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
@@ -4984,6 +4985,25 @@ export function DashboardShell({
     setDirtyViews(nextDirtyViews)
   }
 
+  function canChangeAnnualReport() {
+    if (manualSaveInFlightRef.current || manualSaveStatus.phase === "saving") {
+      window.alert("수동입력 저장이 끝난 뒤 다시 시도해주세요.")
+      return false
+    }
+    const changed = hasUnsavedManualInput(manualBaseDraftRef.current, manualPreviewDraftRef.current || manualDraftRef.current)
+    if (changed || manualSaveStatus.phase === "error") {
+      window.alert("수동입력리스트에 저장되지 않은 입력값이 있습니다. 수동입력리스트의 저장 버튼으로 저장한 뒤 다시 시도해주세요.")
+      return false
+    }
+    const otherViews = Object.entries(dirtyViewsRef.current).filter(([key, dirty]) => dirty && key !== "manual-input" && key !== "weekly-report")
+    if (otherViews.length) {
+      window.alert(`${otherViews.map(([key]) => viewTitles[key as ViewKey] || key).join(", ")}에 저장되지 않은 변경이 있습니다. 해당 화면을 저장한 뒤 다시 시도해주세요.`)
+      return false
+    }
+    if (dirtyViewsRef.current["manual-input"] || dirtyViewsRef.current["weekly-report"]) clearDirtyViews(["manual-input", "weekly-report"])
+    return true
+  }
+
   function getDirtyViewKeys(extraViews: ViewKey[] = []) {
     return Array.from(
       new Set([
@@ -9843,10 +9863,7 @@ export function DashboardShell({
               <h1 className={`${view === "daily-report" ? "text-[18px]" : "text-[20px]"} font-black tracking-[-0.04em] text-slate-950`}>{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
-              {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={() => {
-                if (Object.values(dirtyViewsRef.current).some(Boolean)) { window.alert("먼저 변경 내용을 저장해주세요."); return false }
-                return true
-              }} />)}
+              {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={canChangeAnnualReport} />)}
               <UpdateTimestampBadge value={currentMenuUpdatedAt} />
               {showHeaderSave && (
                 <button
@@ -9881,7 +9898,7 @@ export function DashboardShell({
                 <>
                   {["manual-input", "weekly-report", "type-analysis"].includes(view) ? (
                     <select aria-label="보고서 연도" value={currentYear} className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700" onChange={(event) => {
-                      if (Object.values(dirtyViewsRef.current).some(Boolean)) { window.alert("먼저 변경 내용을 저장해주세요."); return }
+                      if (!canChangeAnnualReport()) return
                       const url = new URL(location.href)
                       url.searchParams.set("view", view)
                       url.searchParams.set("reportYear", event.target.value)
