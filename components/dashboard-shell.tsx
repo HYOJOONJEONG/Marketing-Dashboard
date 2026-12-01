@@ -1,6 +1,7 @@
 ﻿"use client"
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
+import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { useRouter } from "next/navigation"
 import { ChevronDown, Clock3, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
@@ -3904,9 +3905,12 @@ export function DashboardShell({
 
   function previewManualRevenueCell(rowIndex: number, monthIndex: number, value: string) {
     updateManualLiveDraft((prev: any) => {
-      const revenueRows = cloneData(prev.revenueRows || [])
+      const revenueRows = [...(prev.revenueRows || [])]
       if (!revenueRows[rowIndex]) return prev
-      if (!Array.isArray(revenueRows[rowIndex].months)) revenueRows[rowIndex].months = Array(12).fill(0)
+      revenueRows[rowIndex] = {
+        ...revenueRows[rowIndex],
+        months: Array.isArray(revenueRows[rowIndex].months) ? [...revenueRows[rowIndex].months] : Array(12).fill(0),
+      }
       revenueRows[rowIndex].months[monthIndex] = value
       return { ...prev, revenueRows }
     })
@@ -5133,6 +5137,7 @@ export function DashboardShell({
   ]
 
   function hasDirtyDashboardWork(stateKeys: string[]) {
+    if (isEditingDashboardInput()) return true
     const dirtyKeys = collectStateKeysForViews(Object.entries(dirtyViewsRef.current)
       .filter(([, dirty]) => dirty).map(([key]) => key as ViewKey))
     return hasProtectedSlice(stateKeys, [
@@ -5276,6 +5281,7 @@ export function DashboardShell({
 
     const refreshDailyReport = async () => {
       if (document.visibilityState === "hidden") return
+      if (isEditingDashboardInput()) return
       if (dailyReportSaveInFlightRef.current) return
       try {
         const response = await fetch("/api/dashboard?slice=dailyReport", { cache: "no-store" })
@@ -5284,6 +5290,7 @@ export function DashboardShell({
         if (cancelled) return
         if (dailyReportSaveInFlightRef.current) return
         if (latest?.dailyReport) {
+          if (isEditingDashboardInput()) return
           setData((prev: any) => {
             const mergedDailyReport = mergeDailyReportClientState(prev?.dailyReport, latest.dailyReport)
             const nextData = { ...prev, dailyReport: mergedDailyReport, ui: latest.ui || prev.ui }
@@ -9281,6 +9288,7 @@ export function DashboardShell({
 
   return (
     <div className="dashboard-shell min-h-screen bg-[#f6f8fc] text-slate-900">
+      <InputActivityNotice />
       <div className="mx-auto flex min-h-screen max-w-[1720px]">
         <button
           type="button"
