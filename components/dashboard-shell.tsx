@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
+import { AnnualReportSettings } from "./annual-report-settings"
+import { ReportReadonlyBoundary } from "./report-readonly-boundary"
 import { useRouter } from "next/navigation"
 import { ChevronDown, Clock3, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
@@ -1678,7 +1680,7 @@ function ManualGoalInputTable({
         <thead>
           <tr>
             <th colSpan={7} className={manualTableTitleRowClass}>
-              {currentYear}년 판매 목표 (단말기 목표 6,364대, 순증 260대)
+              {currentYear}년 판매 목표 (단말기 목표 {toNumber(calculatedRows[12]?.targetContracts).toLocaleString("ko-KR")}대, 순증 {toNumber(calculatedRows[12]?.netTarget).toLocaleString("ko-KR")}대)
             </th>
           </tr>
           <tr>
@@ -3638,6 +3640,8 @@ export function DashboardShell({
   directoryUsers,
   permissions,
   onViewChange,
+  headerActions,
+  readOnly: readOnlyProp = false,
 }: {
   initialData: any
   initialView?: ViewKey
@@ -3655,8 +3659,12 @@ export function DashboardShell({
   directoryUsers: DailyDirectoryUser[]
   permissions?: Record<string, Record<string, boolean>> | null
   onViewChange?: (view: ViewKey) => void
+  headerActions?: React.ReactNode
+  readOnly?: boolean
 }) {
   const router = useRouter()
+  const isAnnualReportView = ["manual-input", "weekly-report", "type-analysis"].includes(initialView)
+  const readOnly = readOnlyProp || (isAnnualReportView && Boolean(initialData?.annual?.closedAt))
   const [data, setData] = useState<any>(initialData)
   const [view, setView] = useState<ViewKey>(initialView)
   const isContractsView = view === "contracts"
@@ -4042,7 +4050,7 @@ export function DashboardShell({
   const contracts = data.contracts || []
   const collection = data.collection || { integrated: [], longTerm: [] }
   const termination = data.termination || { sheets: [], currentSheetId: undefined }
-  const currentYear = getUpcomingThursday().getFullYear() || data.currentYear || new Date().getFullYear()
+  const currentYear = data.ui?.reportingYear || getUpcomingThursday().getFullYear() || data.currentYear || new Date().getFullYear()
   const availableYears = data.availableYears || data.years || []
   const paidOptionSourceColumns = useMemo(
     () => buildPaidOptionInfoColumns(data.paidOptionSourceColumns || weeklyReport.paidOptionInfoColumns || []),
@@ -4926,6 +4934,7 @@ export function DashboardShell({
 
   async function sendManualInputUpdate(body: string) {
     let requestBody = compactManualInputRequestBody(body)
+    requestBody = JSON.stringify({ ...JSON.parse(requestBody), reportYear: initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || 2026 })
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 15000)
     try {
@@ -5045,6 +5054,7 @@ export function DashboardShell({
     }
     const payload = JSON.stringify({
       partial: true,
+      reportYear: initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || 2026,
       sourceViews: viewsToCommit,
       deletedContractIds: options.deletedContractIds,
       deletedTypeAnalysisRecordKeys: options.deletedTypeAnalysisRecordKeys,
@@ -5137,6 +5147,7 @@ export function DashboardShell({
   ]
 
   function hasDirtyDashboardWork(stateKeys: string[]) {
+    if (readOnly && stateKeys.some((key) => key === "weeklyReport" || key === "typeAnalysis")) return true
     if (isEditingDashboardInput()) return true
     const dirtyKeys = collectStateKeysForViews(Object.entries(dirtyViewsRef.current)
       .filter(([, dirty]) => dirty).map(([key]) => key as ViewKey))
@@ -8725,7 +8736,7 @@ export function DashboardShell({
     ],
   )
   const manualRevenueHeaderText = manualRevenueDisplay.header
-  const manualRevenueSubtitleOne = manualRevenueDisplay.subtitleOne
+  const manualRevenueSubtitleOne = manualRevenueDisplay.subtitleOne.replace(/^\d{2}년/, `${String(currentYear).slice(-2)}년`)
   const manualRevenueSubtitleTwo = manualRevenueDisplay.subtitleTwo
   const manualRevenueRows = useMemo(
     () => buildRevenueRowsWithComputedTotal(manualDisplayDraft.revenueRows || []),
@@ -8748,9 +8759,9 @@ export function DashboardShell({
     () => buildRevenueRowsWithComputedTotal(weeklyReport.revenueRows || []),
     [weeklyReport.revenueRows],
   )
-  const displayBaseDate = formatDateDashed(getUpcomingThursday())
+  const displayBaseDate = readOnly || Number(currentYear) !== getUpcomingThursday().getFullYear() ? weeklyReport.baseDate : formatDateDashed(getUpcomingThursday())
   const revenueHeaderText = reportRevenueDisplay.header
-  const revenueSubtitleOne = reportRevenueDisplay.subtitleOne
+  const revenueSubtitleOne = reportRevenueDisplay.subtitleOne.replace(/^\d{2}년/, `${String(currentYear).slice(-2)}년`)
   const revenueSubtitleTwo = reportRevenueDisplay.subtitleTwo
   const revenueNoteText = buildRevenueNoteText(displayBaseDate, weeklyReport?.revenueUnitPrice)
   const revenueHeaderMetric = splitRevenueMetric(revenueHeaderText, "주간 순증 매출")
@@ -9866,6 +9877,10 @@ export function DashboardShell({
               <h1 className={`${view === "daily-report" ? "text-[18px]" : "text-[20px]"} font-black tracking-[-0.04em] text-slate-950`}>{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
+              {headerActions || (["manual-input", "weekly-report", "type-analysis"].includes(view) && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={() => {
+                if (Object.values(dirtyViewsRef.current).some(Boolean)) { window.alert("먼저 변경 내용을 저장해주세요."); return false }
+                return true
+              }} />)}
               <UpdateTimestampBadge value={currentMenuUpdatedAt} />
               {showHeaderSave && (
                 <button
@@ -9905,7 +9920,7 @@ export function DashboardShell({
                     type="button"
                     onClick={handleUndoLastAction}
                     className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[14px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={!historyStack.length || isPending}
+                    disabled={readOnly || !historyStack.length || isPending}
                   >
                     이전 작업 되돌리기
                   </button>
@@ -9914,6 +9929,7 @@ export function DashboardShell({
             </div>
           </div>
 
+          <ReportReadonlyBoundary readOnly={readOnly}>
           {view === "daily-report" && (
             <DailyReportPage
               currentUser={{
@@ -10171,7 +10187,7 @@ export function DashboardShell({
               </section>
 
               <section className={`${cardClass} p-5 space-y-3 print-report-sheet-section print-tight print-gap-after`}>
-                <div className="text-[18px] font-bold report-section-title">{currentYear}년 판매 목표 (단말기 목표 6,364대, 순증 260대)</div>
+                <div className="text-[18px] font-bold report-section-title">{currentYear}년 판매 목표 (단말기 목표 {toNumber(reportGoalRows[12]?.targetContracts).toLocaleString("ko-KR")}대, 순증 {toNumber(reportGoalRows[12]?.netTarget).toLocaleString("ko-KR")}대)</div>
                 <div className="overflow-hidden rounded-2xl border border-slate-200">
                   <table className={`${weeklyReportTableClass} print-goal-table`}>
                     <thead>
@@ -12478,6 +12494,7 @@ export function DashboardShell({
             </div>
           )}
 
+          </ReportReadonlyBoundary>
         </main>
       </div>
     </div>

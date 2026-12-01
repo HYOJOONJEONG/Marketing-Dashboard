@@ -6,7 +6,7 @@ import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { resolveRequestSession } from "@/lib/auth/session"
 import { ensureManualWeeklyRestore } from "@/lib/manual-weekly-restore"
-import { readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
+import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
 import { mergeTypeAnalysisState } from "@/lib/type-analysis-persistence"
 import { preserveContractWeeklySelections } from "@/lib/contract-weekly-selection"
 
@@ -1067,6 +1067,7 @@ function applyTerminationIdCorrections(data: any) {
 }
 
 async function ensureDashboardDataCorrections(data: any) {
+  if (data?.annual) return data
   const terminationCorrected = applyTerminationIdCorrections(data)
   const july30Restored = restoreJuly30ConfirmedTerminationsFromTypeAnalysis(terminationCorrected.data)
   const requestedNewContractsAdded = addRequestedMissingNewContractsToTypeAnalysis(july30Restored.data)
@@ -1428,6 +1429,11 @@ export async function PUT(request: Request) {
     const activityDetail = describeDashboardPut(changedKeys, activitySourceData, correctedNextBody) +
       (removedCodes.length ? ` / ${changedKeys.includes("collection") ? "이동" : "삭제"}: ${removedCodes.join(", ")}` : "")
 
+    if (changedKeys.includes("weeklyReport") || changedKeys.includes("typeAnalysis")) {
+      const { book } = await readAnnualReportsSnapshot()
+      if (book && Number(body.reportYear) !== book.activeYear) return NextResponse.json({ ok: false, error: "보고서 연도가 마감되었거나 변경됐습니다. 새로고침 후 저장해주세요." }, { status: 409 })
+      for (const key of ["weeklyReport", "typeAnalysis"]) if (changedKeys.includes(key as DashboardStateSliceKey) && correctedNextBody[key]) correctedNextBody[key].reportingYear = Number(body.reportYear || 2026)
+    }
     await writeDashboardState(correctedNextBody, {
       menuLabel: "Dashboard",
       changeLabel: `${session.user.name}: ${activityDetail}`,

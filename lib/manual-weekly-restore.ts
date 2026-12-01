@@ -47,6 +47,7 @@ function hasManualUpdateAfterRestoreSource(data: DashboardState | null | undefin
 }
 
 function isManualRestoreApplied(data: DashboardState | null | undefined) {
+  if (data?.annual) return true
   if (String(data?.ui?.manualWeeklyRestore?.id || data?.weeklyReport?.manualRestoreId || "") === restorePayload.restoreId) {
     return true
   }

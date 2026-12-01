@@ -42,7 +42,15 @@ export function DashboardWorkspace({
         currentUser={currentUser}
         directoryUsers={directoryUsers}
         permissions={permissions}
-        onViewChange={setCurrentSection}
+        onViewChange={(nextView) => {
+          setCurrentSection(nextView)
+          if (initialData?.annual?.closedAt && !["weekly-report", "manual-input", "type-analysis"].includes(nextView)) {
+            const url = new URL(window.location.href)
+            url.searchParams.delete("reportYear")
+            url.searchParams.set("view", nextView)
+            window.location.assign(url.href)
+          }
+        }}
       />
     </div>
   )

@@ -1,0 +1,79 @@
+"use client"
+
+import { useState } from "react"
+import { KeyRound, LockKeyhole, Settings, Target } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+
+export function AnnualReportSettings({ year, beforeAction }: { year: number; beforeAction: () => boolean }) {
+  const [open, setOpen] = useState(false)
+  const [panel, setPanel] = useState<"home" | "targets" | "password" | "close">("home")
+  const [snapshot, setSnapshot] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [password, setPassword] = useState("")
+  const [nextPassword, setNextPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [opening, setOpening] = useState("")
+  const [targets, setTargets] = useState<string[]>([])
+  const control = "h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+  async function show() {
+    setSnapshot(null)
+    setOpen(true); setBusy(true); setError(""); setPanel("home"); setPassword(""); setNextPassword(""); setConfirmPassword("")
+    try {
+      const response = await fetch(`/api/annual-reports?year=${year}`, { cache: "no-store" })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "설정을 불러오지 못했습니다.")
+      setSnapshot(result)
+      setOpening(String(result.weeklyReport.openingContracts ?? result.weeklyReport.manualSummary?.totalContracts ?? 0))
+      setTargets(Array.from({ length: 12 }, (_, index) => String(result.weeklyReport.goalRows?.[index]?.netTarget ?? 0)))
+    } catch (e) { setError(e instanceof Error ? e.message : "조회 실패") } finally { setBusy(false) }
+  }
+  function changeYear(value: number) {
+    if (!beforeAction()) return
+    const url = new URL(location.href); url.searchParams.set("reportYear", String(value)); location.assign(url.href)
+  }
+  async function submit() {
+    if (!snapshot || !beforeAction()) return
+    setBusy(true); setError("")
+    try {
+      const response = await fetch("/api/annual-reports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: panel, year, revision: snapshot.annual.revision, password, newPassword: nextPassword, confirmPassword, opening: Number(opening), targets: targets.map(Number) }) })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "저장 실패")
+      setPassword(""); setNextPassword(""); setConfirmPassword("")
+      const url = new URL(location.href)
+      url.searchParams.set("reportYear", String(panel === "close" ? result.activeYear : year))
+      location.assign(url.href)
+    } catch (e) { setError(e instanceof Error ? e.message : "저장 실패") } finally { setBusy(false) }
+  }
+  const closed = Boolean(snapshot?.annual?.closedAt)
+  return <>
+    <button type="button" title="연간 실적 설정" aria-label="연간 실적 설정" onClick={() => void show()} className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Settings className="h-5 w-5" /></button>
+    <Dialog open={open} onOpenChange={(value) => { if (!busy) { setOpen(value); setPassword(""); setNextPassword(""); setConfirmPassword("") } }}>
+      <DialogContent className={`max-h-[85dvh] overflow-y-auto rounded-lg ${panel === "targets" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
+        <DialogHeader><DialogTitle>{panel === "home" ? "연간 실적 설정" : panel === "targets" ? `${year}년 판매목표` : panel === "password" ? "마감 비밀번호 변경" : `${year}년 연간 마감`}</DialogTitle><DialogDescription>{panel === "close" ? `마감 후 ${year}년은 읽기 전용으로 보존하고 ${year + 1}년을 생성합니다. 마감은 되돌릴 수 없습니다.` : "연도별 보고서와 판매목표, 마감 상태를 관리합니다."}</DialogDescription></DialogHeader>
+        {busy && !snapshot && <p role="status">불러오는 중입니다.</p>}
+        {snapshot && panel === "home" && <>
+          <label className="grid gap-2 text-sm font-semibold">보고서 연도<select className={control} value={year} disabled={busy} onChange={(e) => changeYear(Number(e.target.value))}>{snapshot.annual.years.map((value: string) => <option key={value} value={value}>{value}년</option>)}</select></label>
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{closed ? `마감 · 읽기 전용 (${new Date(snapshot.annual.closedAt).toLocaleDateString("ko-KR")})` : "작성 가능"}</p>
+          <div className="divide-y rounded-lg border border-slate-200">
+            {!closed && <button type="button" disabled={busy} onClick={() => setPanel("targets")} className="flex w-full items-center gap-3 p-4 text-left text-sm font-semibold hover:bg-slate-50"><Target className="h-5 w-5 text-blue-600" />판매목표 설정</button>}
+            <button type="button" disabled={busy} onClick={() => setPanel("password")} className="flex w-full items-center gap-3 p-4 text-left text-sm font-semibold hover:bg-slate-50"><KeyRound className="h-5 w-5" />마감 비밀번호 변경</button>
+            {!closed && <button type="button" disabled={busy} onClick={() => setPanel("close")} className="flex w-full items-center gap-3 p-4 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"><LockKeyhole className="h-5 w-5" />연간 마감</button>}
+          </div>
+        </>}
+        {snapshot && panel !== "home" && <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+          {panel === "targets" ? <>
+            <label className="grid gap-2 text-sm font-semibold">연초 계약대수<input className={control} type="number" min={0} step={1} required value={opening} onChange={(e) => setOpening(e.target.value)} /></label>
+            <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">{targets.map((value, index) => <label key={index} className="grid gap-2 text-sm">{index + 1}월 순증<input className={control} type="number" step={1} required value={value} onChange={(e) => setTargets((old) => old.map((v, i) => i === index ? e.target.value : v))} /></label>)}</div>
+            <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">연간 순증 {targets.reduce((sum, value) => sum + Number(value), 0)}대 · 연말 목표 {Number(opening) + targets.reduce((sum, value) => sum + Number(value), 0)}대</p>
+          </> : <>
+            <label className="grid gap-2 text-sm font-semibold">{panel === "password" ? "현재 마감 비밀번호" : "마감 비밀번호"}<input className={control} type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+            {panel === "password" && <><label className="grid gap-2 text-sm font-semibold">새 비밀번호<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} /></label><label className="grid gap-2 text-sm font-semibold">새 비밀번호 확인<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label></>}
+          </>}
+          <DialogFooter><button type="button" disabled={busy} onClick={() => { setPanel("home"); setError(""); setPassword(""); setNextPassword(""); setConfirmPassword("") }} className="h-10 rounded-lg border px-4">뒤로</button><button type="submit" disabled={busy} className={`h-10 rounded-lg px-4 font-semibold text-white ${panel === "close" ? "bg-rose-600" : "bg-blue-600"}`}>{busy ? "처리 중…" : panel === "close" ? "마감 확정" : "저장"}</button></DialogFooter>
+        </form>}
+        {error && <p role="alert" className="rounded-md bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+      </DialogContent>
+    </Dialog>
+  </>
+}

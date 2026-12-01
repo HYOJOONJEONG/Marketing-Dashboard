@@ -3,7 +3,7 @@ import { NextResponse } from "next/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { ensureManualWeeklyRestore } from "@/lib/manual-weekly-restore"
-import { readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
+import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -143,6 +143,9 @@ export async function POST(request: Request) {
       changedKeys.push("paidOptionSourceColumns")
     }
 
+    const { book } = await readAnnualReportsSnapshot()
+    if (book && Number(body.reportYear) !== book.activeYear) return NextResponse.json({ ok: false, error: "보고서 연도가 마감되었거나 변경됐습니다. 새로고침 후 저장해주세요." }, { status: 409 })
+    nextData.weeklyReport.reportingYear = Number(body.reportYear || 2026)
     await writeDashboardState(
       nextData,
       { menuLabel: "Manual Input", changeLabel: "수동입력 전용 저장" },

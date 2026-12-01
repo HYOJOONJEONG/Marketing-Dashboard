@@ -38,3 +38,6 @@ server.err.log
 .vercel
 data/shared-kv-store.json
 data/private-documents/
+data/annual-preview.local.json*
+.annual-preview*.log
+.annual-preview*.err

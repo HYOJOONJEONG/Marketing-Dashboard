@@ -46,6 +46,7 @@ const STORE_KEYS = {
   dashboardPaidOptionSourceColumns: "dashboard_paid_option_source_columns",
   options: "options_mock",
   auth: "auth_system",
+  annualReports: "dashboard_annual_reports",
 } as const
 
 type SharedKey = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]
@@ -617,7 +618,7 @@ export async function readDashboardStateSlices<T>(
     return parsed === null ? null : [key, parsed] as const
   })
   const filtered = entries.filter(Boolean) as Array<readonly [string, unknown]>
-  if (filtered.length) return Object.fromEntries(filtered) as T
+  if (filtered.length) return overlayAnnualReports(Object.fromEntries(filtered), uniqueKeys) as Promise<T>
 
   const fallback = fallbackFilePath ? await readDashboardState<Record<string, unknown>>(fallbackFilePath) : null
   if (!fallback) return null
@@ -630,10 +631,10 @@ export async function readDashboardState<T>(fallbackFilePath?: string): Promise<
   const base = parseJsonObject<Record<string, unknown>>(raw)
   const sliced = parseDashboardSlices<T>(rawValues)
   if (base && sliced && typeof sliced === "object" && !Array.isArray(sliced)) {
-    return { ...base, ...(sliced as Record<string, unknown>) } as T
+    return overlayAnnualReports({ ...base, ...(sliced as Record<string, unknown>) }) as Promise<T>
   }
-  if (base) return base as T
-  if (sliced) return sliced
+  if (base) return overlayAnnualReports(base) as Promise<T>
+  if (sliced) return overlayAnnualReports(sliced) as Promise<T>
   const seeded = fallbackFilePath
     ? await seedFromFileIfMissing<Record<string, unknown>>(STORE_KEYS.dashboard, fallbackFilePath)
     : null
@@ -650,11 +651,84 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta,
     ? changedKeys.filter((key, index, array) => array.indexOf(key) === index)
     : (Object.keys(DASHBOARD_SLICE_KEYS) as DashboardTopLevelKey[])
 
+  const reportKeys = targetKeys.filter((key) => key === "weeklyReport" || key === "typeAnalysis")
+  let storedAnnually = false
+  if (reportKeys.length) {
+    const snapshot = await readAnnualReportsSnapshot()
+    if (snapshot.book) {
+      const book = snapshot.book
+      const year = book.activeYear
+      const entry = book.years[String(year)]
+      if (!entry || entry.closedAt) throw new Error("마감된 연도는 저장할 수 없습니다.")
+      for (const key of reportKeys) {
+        const patch = source[key] as any
+        if (Number(patch?.reportingYear) !== year) throw new Error("보고서 연도가 변경되었거나 마감됐습니다. 새로고침 후 다시 저장해주세요.")
+        entry.data[key] = patch
+      }
+      book.revision++
+      await compareAndSetAnnualReports(snapshot.raw, book)
+      storedAnnually = true
+    } else if (!CENTRAL_DB_API_URL && (kvConfigured() || redisConfigured()) && !targetKeys.includes("contracts")) {
+      ensureWritableStoreConfigured()
+      if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
+      const entries = targetKeys.map((key) => [kvValueKey(DASHBOARD_SLICE_KEYS[key]), JSON.stringify(source[key] ?? null)])
+      const script = "if redis.call('EXISTS',KEYS[1])==1 then return 0 end; for i=2,#KEYS do redis.call('SET',KEYS[i],ARGV[i-1]) end; return 1"
+      const command = ["EVAL", script, entries.length + 1, kvValueKey(STORE_KEYS.annualReports), ...entries.map(([key]) => key), ...entries.map(([, raw]) => raw)]
+      const saved = kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)
+      if (saved !== 1) throw new Error("연간 마감 상태가 변경됐습니다. 새로고침 후 저장해주세요.")
+      return
+    }
+  }
+  const remainingKeys = storedAnnually ? targetKeys.filter((key) => key !== "weeklyReport" && key !== "typeAnalysis") : targetKeys
+  if (!remainingKeys.length) return
   await writeRawValues(
-    targetKeys.map((key) => [DASHBOARD_SLICE_KEYS[key], JSON.stringify(source[key] ?? null)] as const),
+    remainingKeys.map((key) => [DASHBOARD_SLICE_KEYS[key], JSON.stringify(source[key] ?? null)] as const),
     meta,
     deletedContractIds,
   )
+}
+
+export async function readAnnualReportsSnapshot(includeLegacyGuards = false) {
+  const snapshot = await readRawValues(includeLegacyGuards ? [STORE_KEYS.annualReports, STORE_KEYS.dashboardWeeklyReport, STORE_KEYS.dashboardTypeAnalysis] : [STORE_KEYS.annualReports])
+  const raw = snapshot.get(STORE_KEYS.annualReports) ?? null
+  const guards = [STORE_KEYS.dashboardWeeklyReport, STORE_KEYS.dashboardTypeAnalysis].map((key) => [key, snapshot.get(key) ?? ""] as const)
+  return { raw, book: raw ? JSON.parse(raw) as import("@/lib/annual-report").AnnualBook : null, guards }
+}
+
+export async function compareAndSetAnnualReports(expected: string | null, book: import("@/lib/annual-report").AnnualBook, guards: ReadonlyArray<readonly [SharedKey, string]> = []) {
+  ensureWritableStoreConfigured()
+  if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 운영 데이터 변경을 허용하지 않습니다.")
+  if (CENTRAL_DB_API_URL) throw new Error("중앙 DB의 원자적 연간 마감 저장 기능을 먼저 구성해주세요.")
+  const raw = JSON.stringify(book)
+  if (kvConfigured() || redisConfigured()) {
+    const activeGuards = expected ? [] : guards
+    const script = "local old=redis.call('GET',KEYS[1]); if (old or '')~=ARGV[1] then return 0 end; for i=2,#KEYS do if (redis.call('GET',KEYS[i]) or '')~=ARGV[i+1] then return 0 end end; redis.call('SET',KEYS[1],ARGV[2]); return 1"
+    const command = ["EVAL", script, 1 + activeGuards.length, kvValueKey(STORE_KEYS.annualReports), ...activeGuards.map(([key]) => kvValueKey(key)), expected || "", raw, ...activeGuards.map(([, value]) => value)]
+    const saved = kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)
+    if (saved !== 1) throw new Error("다른 사용자가 보고서를 변경했습니다. 새로고침 후 다시 시도해주세요.")
+    return
+  }
+  const pending = writeQueue.catch(() => undefined).then(async () => {
+    const store = await loadStore()
+    if ((store.kv_store[STORE_KEYS.annualReports]?.value || null) !== expected) throw new Error("다른 사용자가 보고서를 변경했습니다. 새로고침 후 다시 시도해주세요.")
+    if (!expected && guards.some(([key, value]) => (store.kv_store[key]?.value || "") !== value)) throw new Error("보고서가 변경됐습니다. 다시 시도해주세요.")
+    store.kv_store[STORE_KEYS.annualReports] = { value: raw, updated_at: new Date().toISOString() }
+    await saveStore(store)
+  })
+  writeQueue = pending
+  await pending
+}
+
+async function overlayAnnualReports(data: any, keys?: readonly string[]) {
+  const { book } = await readAnnualReportsSnapshot()
+  if (!book) return data
+  const entry = book.years[String(book.activeYear)]
+  if (!entry) throw new Error("활성 보고서 연도 자료를 찾을 수 없습니다.")
+  const next = { ...data }
+  for (const key of ["weeklyReport", "typeAnalysis"]) if (!keys || keys.includes(key)) next[key] = entry.data[key]
+  if (!keys || keys.includes("ui")) next.ui = { ...data.ui, reportingYear: book.activeYear }
+  next.annual = { activeYear: book.activeYear, selectedYear: book.activeYear, closedAt: null, years: Object.keys(book.years), revision: book.revision }
+  return next
 }
 
 export async function readOptionsMock<T>(fallbackFilePath?: string): Promise<T | null> {
