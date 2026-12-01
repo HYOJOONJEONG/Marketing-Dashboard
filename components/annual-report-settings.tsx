@@ -1,8 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { KeyRound, LockKeyhole, Settings, Target } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useEffect, useRef, useState } from "react"
+import { KeyRound, LockKeyhole, Settings, Target, X } from "lucide-react"
 
 export function AnnualReportSettings({ year, beforeAction }: { year: number; beforeAction: () => boolean }) {
   const [open, setOpen] = useState(false)
@@ -15,6 +14,17 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
   const [confirmPassword, setConfirmPassword] = useState("")
   const [opening, setOpening] = useState("")
   const [targets, setTargets] = useState<string[]>([])
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    if (open && !element.open) element.showModal()
+    else if (!open && element.open) element.close()
+  }, [open])
+  function close() {
+    if (busy) return
+    setOpen(false); setPassword(""); setNextPassword(""); setConfirmPassword("")
+  }
   const control = "h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
   async function show() {
     setSnapshot(null)
@@ -49,9 +59,9 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
   const closed = Boolean(snapshot?.annual?.closedAt)
   return <>
     <button type="button" title="연간 실적 설정" aria-label="연간 실적 설정" onClick={() => void show()} className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><Settings className="h-5 w-5" /></button>
-    <Dialog open={open} onOpenChange={(value) => { if (!busy) { setOpen(value); setPassword(""); setNextPassword(""); setConfirmPassword("") } }}>
-      <DialogContent className={`max-h-[85dvh] overflow-y-auto rounded-lg ${panel === "targets" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
-        <DialogHeader><DialogTitle>{panel === "home" ? "연간 실적 설정" : panel === "targets" ? `${year}년 판매목표` : panel === "password" ? "마감 비밀번호 변경" : `${year}년 연간 마감`}</DialogTitle><DialogDescription>{panel === "close" ? `마감 후 ${year}년은 읽기 전용으로 보존하고 ${year + 1}년을 생성합니다. 마감은 되돌릴 수 없습니다.` : "연도별 보고서와 판매목표, 마감 상태를 관리합니다."}</DialogDescription></DialogHeader>
+    <dialog ref={dialog} aria-labelledby="annual-settings-title" aria-describedby="annual-settings-description" onCancel={(event) => { event.preventDefault(); close() }} onClose={close} className={`fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] space-y-4 overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 text-slate-950 shadow-xl backdrop:bg-black/50 ${panel === "targets" ? "max-w-3xl" : "max-w-lg"}`}>
+        <div className="space-y-2 pr-8"><h2 id="annual-settings-title" className="text-lg font-semibold">{panel === "home" ? "연간 실적 설정" : panel === "targets" ? `${year}년 판매목표` : panel === "password" ? "마감 비밀번호 변경" : `${year}년 연간 마감`}</h2><p id="annual-settings-description" className="text-sm text-slate-500">{panel === "close" ? `마감 후 ${year}년은 읽기 전용으로 보존하고 ${year + 1}년을 생성합니다. 마감은 되돌릴 수 없습니다.` : "연도별 보고서와 판매목표, 마감 상태를 관리합니다."}</p></div>
+        <button type="button" aria-label="연간 설정 닫기" disabled={busy} onClick={close} className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-100 disabled:opacity-40"><X className="h-4 w-4" /></button>
         {busy && !snapshot && <p role="status">불러오는 중입니다.</p>}
         {snapshot && panel === "home" && <>
           <label className="grid gap-2 text-sm font-semibold">보고서 연도<select className={control} value={year} disabled={busy} onChange={(e) => changeYear(Number(e.target.value))}>{snapshot.annual.years.map((value: string) => <option key={value} value={value}>{value}년</option>)}</select></label>
@@ -71,10 +81,9 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
             <label className="grid gap-2 text-sm font-semibold">{panel === "password" ? "현재 마감 비밀번호" : "마감 비밀번호"}<input className={control} type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
             {panel === "password" && <><label className="grid gap-2 text-sm font-semibold">새 비밀번호<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} /></label><label className="grid gap-2 text-sm font-semibold">새 비밀번호 확인<input className={control} type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></label></>}
           </>}
-          <DialogFooter><button type="button" disabled={busy} onClick={() => { setPanel("home"); setError(""); setPassword(""); setNextPassword(""); setConfirmPassword("") }} className="h-10 rounded-lg border px-4">뒤로</button><button type="submit" disabled={busy} className={`h-10 rounded-lg px-4 font-semibold text-white ${panel === "close" ? "bg-rose-600" : "bg-blue-600"}`}>{busy ? "처리 중…" : panel === "close" ? "마감 확정" : "저장"}</button></DialogFooter>
+          <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setPanel("home"); setError(""); setPassword(""); setNextPassword(""); setConfirmPassword("") }} className="h-10 rounded-lg border px-4">뒤로</button><button type="submit" disabled={busy} className={`h-10 rounded-lg px-4 font-semibold text-white ${panel === "close" ? "bg-rose-600" : "bg-blue-600"}`}>{busy ? "처리 중…" : panel === "close" ? "마감 확정" : "저장"}</button></div>
         </form>}
         {error && <p role="alert" className="rounded-md bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
-      </DialogContent>
-    </Dialog>
+    </dialog>
   </>
 }
