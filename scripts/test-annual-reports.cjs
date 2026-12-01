@@ -75,6 +75,11 @@ async function run() {
   assert.equal(saved.weeklyReport.revenueUnitPrice, 7000000)
   const archived = (await store.readAnnualReportsSnapshot()).book.years['2026'].data
   assert.deepEqual(archived, previous)
+  // Contract documents are operational records, not closed report snapshots.
+  const collection = { integrated: [{ id: 'old-contract', year: 2026, status: '회수', receiptDate: '2027-01-05' }] }
+  await store.writeDashboardState({ collection }, {}, ['collection'])
+  assert.deepEqual((await store.readDashboardState()).collection, collection)
+  assert.deepEqual((await store.readAnnualReportsSnapshot()).book.years['2026'].data, previous)
   console.log('PASS: rollover, zero initialization, carry-forward, targets, stale archive, active overlay, closed-year rejection, CAS conflict, archive preservation')
   console.log('Test store:', temporary)
 }
