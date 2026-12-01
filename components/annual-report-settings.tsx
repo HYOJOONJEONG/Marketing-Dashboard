@@ -30,7 +30,7 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
   }
   function changeYear(value: number) {
     if (!beforeAction()) return
-    const url = new URL(location.href); url.searchParams.set("reportYear", String(value)); location.assign(url.href)
+    const url = new URL(location.href); url.searchParams.set("view", "manual-input"); url.searchParams.set("reportYear", String(value)); location.assign(url.href)
   }
   async function submit() {
     if (!snapshot || !beforeAction()) return
@@ -41,6 +41,7 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
       if (!response.ok) throw new Error(result.error || "저장 실패")
       setPassword(""); setNextPassword(""); setConfirmPassword("")
       const url = new URL(location.href)
+      url.searchParams.set("view", "manual-input")
       url.searchParams.set("reportYear", String(panel === "close" ? result.activeYear : year))
       location.assign(url.href)
     } catch (e) { setError(e instanceof Error ? e.message : "저장 실패") } finally { setBusy(false) }

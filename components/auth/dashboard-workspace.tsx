@@ -44,7 +44,8 @@ export function DashboardWorkspace({
         permissions={permissions}
         onViewChange={(nextView) => {
           setCurrentSection(nextView)
-          if (initialData?.annual?.closedAt && !["weekly-report", "manual-input", "type-analysis"].includes(nextView)) {
+          const reports = ["weekly-report", "manual-input", "type-analysis"]
+          if (reports.includes(initialView) !== reports.includes(nextView)) {
             const url = new URL(window.location.href)
             url.searchParams.delete("reportYear")
             url.searchParams.set("view", nextView)

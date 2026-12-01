@@ -20,7 +20,10 @@ export async function GET(request: Request) {
     const selected = await selectAnnualReport(await dashboard(), new URL(request.url).searchParams.get("year"))
     return NextResponse.json({ annual: selected.annual, weeklyReport: { openingContracts: selected.weeklyReport?.openingContracts, manualSummary: { totalContracts: selected.weeklyReport?.manualSummary?.totalContracts }, goalRows: selected.weeklyReport?.goalRows || [] } })
   }
-  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "연도 조회 실패" }, { status: 400 }) }
+  catch (error) {
+    console.error("Annual report settings read failed", error instanceof Error ? error.message : "unknown error")
+    return NextResponse.json({ error: error instanceof Error ? error.message : "연도 조회 실패" }, { status: 400 })
+  }
 }
 export async function POST(request: Request) {
   const auth = await requireApiPermission("manualInput", "edit")

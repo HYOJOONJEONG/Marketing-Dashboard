@@ -35,7 +35,7 @@ export default async function Page({
   if (!auth) return <LoginPage />
 
   data = await ensureManualWeeklyRestore(data)
-  if (["weekly-report", "manual-input", "type-analysis"].includes(params.view || "")) data = await selectAnnualReport(data, params.reportYear)
+  data = await selectAnnualReport(data, ["weekly-report", "manual-input", "type-analysis"].includes(params.view || "") ? params.reportYear : undefined)
 
   const permissionIndex = buildPermissionIndex(auth.state, auth.user)
   const safeData = {

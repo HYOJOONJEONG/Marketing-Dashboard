@@ -3783,7 +3783,7 @@ export function DashboardShell({
   })
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null)
   const [editingCollectionDraft, setEditingCollectionDraft] = useState<any>({})
-  const [collectionYearFilter, setCollectionYearFilter] = useState<number | "all">(getUpcomingThursday().getFullYear() || 2026)
+  const [collectionYearFilter, setCollectionYearFilter] = useState<number | "all">(initialData?.annual?.activeYear || initialData?.ui?.reportingYear || 2026)
   const [collectionStatusFilter, setCollectionStatusFilter] = useState<string>(initialData?.collection?.statusFilter || "all")
   const [collectionSort, setCollectionSort] = useState<{
     key: "year" | "companyName" | "departmentName" | "idCode" | "industry" | "claimMonth" | "receiptDate" | "reflectedDate" | "status"
@@ -4051,7 +4051,11 @@ export function DashboardShell({
   const collection = data.collection || { integrated: [], longTerm: [] }
   const termination = data.termination || { sheets: [], currentSheetId: undefined }
   const currentYear = data.ui?.reportingYear || getUpcomingThursday().getFullYear() || data.currentYear || new Date().getFullYear()
-  const availableYears = data.availableYears || data.years || []
+  const availableYears = Array.from(new Set<number>([
+    ...(data.availableYears || data.years || []).map(Number),
+    ...(data.annual?.years || initialData?.annual?.years || []).map(Number),
+    Number(data.annual?.activeYear || initialData?.annual?.activeYear || currentYear),
+  ])).filter(Number.isFinite).sort((a, b) => b - a)
   const paidOptionSourceColumns = useMemo(
     () => buildPaidOptionInfoColumns(data.paidOptionSourceColumns || weeklyReport.paidOptionInfoColumns || []),
     [data.paidOptionSourceColumns, weeklyReport.paidOptionInfoColumns],
@@ -4164,11 +4168,11 @@ export function DashboardShell({
   useEffect(() => {
     const previousView = previousViewRef.current
     if (view === "collection" && previousView !== "collection" && collectionTab === "integrated") {
-      setCollectionYearFilter(2026)
+      setCollectionYearFilter(initialData?.annual?.activeYear || 2026)
       setCollectionStatusFilter("all")
     }
     previousViewRef.current = view
-  }, [view, collectionTab])
+  }, [view, collectionTab, initialData?.annual?.activeYear])
   const includedContracts = useMemo(() => contracts.filter((row: any) => row.includedInWeekly), [contracts])
   const typeAnalysisTotalContracts = data?.weeklyReport?.manualSummary?.totalContracts
   const typeAnalysisConfirmedItems = useMemo(
@@ -5280,7 +5284,7 @@ export function DashboardShell({
 
   useEffect(() => {
     const serverCollection = data?.collection || {}
-    setCollectionYearFilter(getUpcomingThursday().getFullYear() || 2026)
+    setCollectionYearFilter(initialData?.annual?.activeYear || 2026)
     setCollectionStatusFilter(serverCollection?.statusFilter || "all")
     setCollectionSort(serverCollection?.sort || { key: "year", dir: "desc" })
   }, [])
@@ -7096,7 +7100,7 @@ export function DashboardShell({
     } else if (nextTab === "delivery") {
       setCollectionStatusFilter("all")
     } else {
-      setCollectionYearFilter(2026)
+      setCollectionYearFilter(initialData?.annual?.activeYear || 2026)
       setCollectionStatusFilter("all")
     }
   }
@@ -9877,7 +9881,7 @@ export function DashboardShell({
               <h1 className={`${view === "daily-report" ? "text-[18px]" : "text-[20px]"} font-black tracking-[-0.04em] text-slate-950`}>{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
-              {headerActions || (["manual-input", "weekly-report", "type-analysis"].includes(view) && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={() => {
+              {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={() => {
                 if (Object.values(dirtyViewsRef.current).some(Boolean)) { window.alert("먼저 변경 내용을 저장해주세요."); return false }
                 return true
               }} />)}
@@ -9913,9 +9917,19 @@ export function DashboardShell({
               )}
               {view !== "daily-report" && view !== "admin-page" && view !== "my-page" ? (
                 <>
-                  <div className="inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700">
-                    {currentYear}년도
-                  </div>
+                  {["manual-input", "weekly-report", "type-analysis"].includes(view) ? (
+                    <select aria-label="보고서 연도" value={currentYear} className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700" onChange={(event) => {
+                      if (Object.values(dirtyViewsRef.current).some(Boolean)) { window.alert("먼저 변경 내용을 저장해주세요."); return }
+                      const url = new URL(location.href)
+                      url.searchParams.set("view", view)
+                      url.searchParams.set("reportYear", event.target.value)
+                      location.assign(url.href)
+                    }}>
+                      {(initialData?.annual?.years || [String(currentYear)]).map((year: string) => <option key={year} value={year}>{year}년도{Number(year) !== Number(initialData?.annual?.activeYear || currentYear) ? " · 읽기전용" : ""}</option>)}
+                    </select>
+                  ) : view === "collection" ? (
+                    <div className="inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700">{currentYear}년도</div>
+                  ) : null}
                   <button
                     type="button"
                     onClick={handleUndoLastAction}

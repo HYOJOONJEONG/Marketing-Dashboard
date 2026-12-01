@@ -3,6 +3,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const Module = require('node:module')
+const load = Module._load
+Module._load = function (request, ...rest) { return request === 'server-only' ? {} : load.call(this, request, ...rest) }
 const ts = require('typescript')
 
 const root = path.resolve(__dirname, '..')
@@ -21,6 +23,7 @@ require.extensions['.ts'] = function (module, filename) {
 }
 const store = require('../lib/shared-db-store.ts')
 const { createNextReportYear, applyAnnualTargets } = require('../lib/annual-report.ts')
+const { selectAnnualReport } = require('../lib/annual-report-server.ts')
 
 async function run() {
   const previous = { ui: {}, currentYear: 2026, contracts: [{ id: 'keep' }], termination: { sheets: [] }, weeklyReport: { reportingYear: 2026, revenueUnitPrice: 6160000, manualSummary: { totalContracts: 6358, cumulativeNetUnits: 254 }, revenueRows: [{ key: 'sales', months: [12] }] }, typeAnalysis: { reportingYear: 2026, newReplacement: { records: [{ id: 'old' }], workSummary: [{ value: 20 }] }, areaNetGrowth: {} } }
@@ -52,6 +55,16 @@ async function run() {
   assert.equal(active.weeklyReport.reportingYear, 2027)
   assert.equal(active.ui.reportingYear, 2027)
   assert.equal(active.contracts[0].id, 'keep')
+  const activePage = await selectAnnualReport(active, undefined)
+  assert.equal(activePage.annual.selectedYear, 2027)
+  assert.equal(activePage.ui.reportingYear, 2027)
+  assert.deepEqual(activePage.contracts, active.contracts)
+  const archivedPage = await selectAnnualReport(active, '2026')
+  assert.equal(archivedPage.annual.selectedYear, 2026)
+  assert(archivedPage.annual.closedAt)
+  assert.equal(archivedPage.weeklyReport.manualSummary.cumulativeNetUnits, 254)
+  assert.deepEqual(archivedPage.annual.years, ['2026', '2027'])
+  await assert.rejects(selectAnnualReport(active, '2028'))
   const slice = await store.readDashboardStateSlices(['weeklyReport', 'ui'])
   assert.equal(slice.weeklyReport.manualSummary.totalContracts, 6358)
   await assert.rejects(store.writeDashboardState({ weeklyReport: previous.weeklyReport }, {}, ['weeklyReport']))
