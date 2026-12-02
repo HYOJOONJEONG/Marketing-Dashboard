@@ -59,6 +59,9 @@ async function checkPersisted() {
   assert.equal(hash((await store.readAnnualReportsSnapshot()).book.years['2026'].data), expected.archiveHash)
   assert.equal(state.weeklyReport.reportingYear, 2027)
   assert.equal(state.weeklyReport.revenueRows[0].months[0], 12.34)
+  assert.deepEqual(state.weeklyReport.additionalSales.map(row => row.billingType), ['one-time', 'annual', 'monthly', 'multi-year'])
+  assert.equal(state.weeklyReport.additionalSales[3].prepaidYears, '3')
+  assert.equal(state.weeklyReport.additionalSales[3].paymentYear, '2027')
   assert.equal(state.weeklyReport.goalRows[11].targetContracts, expected.opening + 120)
   assert(state.typeAnalysis.newReplacement.records.some((row) => row.id === 'LOCAL-2027-NEW'))
   assert.equal(hash(state.contracts), expected.contractHash)
@@ -128,7 +131,8 @@ async function run() {
   current = await store.readDashboardState()
   const revenueRows = structuredClone(current.weeklyReport.revenueRows)
   revenueRows[0].months[0] = 12.34
-  const manualResult = await manual.POST(request('api/dashboard/manual-input', { reportYear: 2027, weeklyReport: { revenueRows, manualLastSavedAt: new Date().toISOString(), manualSaveVersion: 'local-2027-save' } }))
+  const additionalSales = [{ idCode: 'ONCE', amount: '10000', billingType: 'one-time' }, { idCode: 'ANNUAL', amount: '240000', billingType: 'annual' }, { idCode: 'MONTHLY', amount: '10000', billingType: 'monthly' }, { idCode: 'PREPAID', amount: '3000000', billingType: 'multi-year', prepaidYears: '3', paymentYear: '2027' }]
+  const manualResult = await manual.POST(request('api/dashboard/manual-input', { reportYear: 2027, weeklyReport: { revenueRows, additionalSales, manualLastSavedAt: new Date().toISOString(), manualSaveVersion: 'local-2027-save' } }))
   assert.equal(manualResult.status, 200, await manualResult.clone().text())
   current = await store.readDashboardState()
   const analysis = structuredClone(current.typeAnalysis)
@@ -152,6 +156,8 @@ async function run() {
   assert.equal(hash(finalBook.years['2026'].data), hash(expectedArchive))
   assert.equal(hash(finalBook.years['2027'].data), hash(final2027))
   assert.equal(after2028.weeklyReport.reportingYear, 2028)
+  assert.deepEqual(after2028.weeklyReport.additionalSales.map(row => row.idCode), ['ANNUAL', 'MONTHLY', 'PREPAID'])
+  assert(after2028.weeklyReport.subtitleTwo.includes((after2028.weeklyReport.openingContracts * after2028.weeklyReport.revenueUnitPrice + 360000).toLocaleString('ko-KR')))
   assert(after2028.weeklyReport.revenueRows.every((row) => row.months.every((value) => value === 0)))
   assert.equal(after2028.typeAnalysis.newReplacement.records.length, 0)
   assert.equal(after2028.typeAnalysis.year, 2028)

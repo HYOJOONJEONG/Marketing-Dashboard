@@ -1,5 +1,7 @@
 export type AnnualBook = { activeYear: number; years: Record<string, { closedAt?: string; closedBy?: string; data: any }>; revision: number; closePassword?: { salt: string; hash: string } }
 
+import { carryRecurringAdditionalSales, annualAdditionalSalesAmount } from "./additional-sales"
+
 function zeroAnalysis(value: any, year: number, key = ""): any {
   if (["records", "weeklySnapshots"].includes(key)) return []
   if (key === "asOf") return `${year}.01.01 기준`
@@ -13,6 +15,8 @@ function zeroAnalysis(value: any, year: number, key = ""): any {
 export function createNextReportYear(previous: any, year: number) {
   const weekly = previous.weeklyReport || {}
   const opening = Number(weekly.manualSummary?.totalContracts || 0)
+  const additionalSales = carryRecurringAdditionalSales(weekly.additionalSales, year)
+  const annualAdditionalRevenue = annualAdditionalSalesAmount(additionalSales, year)
   const zeroSummary = Object.fromEntries(Object.entries(weekly.manualSummary || {}).map(([key, value]) => [key, typeof value === "number" ? 0 : ""]))
   const zeroRows = (rows: any[]) => (rows || []).map((row) => ({ ...row, months: Array(12).fill(0) }))
   const typeAnalysis = zeroAnalysis(previous.typeAnalysis || {}, year)
@@ -30,7 +34,7 @@ export function createNextReportYear(previous: any, year: number) {
     ...previous, currentYear: year, contracts: [], termination: { sheets: [] }, typeAnalysis,
     ui: { ...(previous.ui || {}), reportingYear: year },
     weeklyReport: {
-      ...weekly, reportingYear: year, baseDate: `${year}-01-01`, manualSaveHistory: [], additionalSales: [], additionalContractCount: 0,
+      ...weekly, reportingYear: year, baseDate: `${year}-01-01`, manualSaveHistory: [], additionalSales, additionalContractCount: 0,
       manualRestoreId: "", manualRestoredAt: "", manualSaveVersion: "", manualLastSavedAt: "",
       openingContracts: opening,
       manualSummary: { ...zeroSummary, totalContracts: opening },
@@ -39,8 +43,8 @@ export function createNextReportYear(previous: any, year: number) {
       industryStats: [],
       terminationOverviewRows: ["주간", "누적", "비율"].map((label) => ({ label, values: Array(10).fill(label === "비율" ? "0%" : "0") })),
       weeklyIndustryOverviewRows: ["신규", "순증"].map((label) => ({ label, values: Array(10).fill("0") })),
-      revenueHeaderText: "주간 순증 매출 (약 0원)", subtitleOne: `${String(year).slice(-2)}년 순증 매출 (약 0원)`,
-      subtitleTwo: `연간 누적 매출 (약 ${(opening * Number(weekly.revenueUnitPrice || 0)).toLocaleString("ko-KR")}원)`,
+      revenueHeaderText: "주간 순증 매출 (약 0원)", subtitleOne: `${String(year).slice(-2)}년 순증 매출 (약 ${annualAdditionalRevenue.toLocaleString("ko-KR")}원)`,
+      subtitleTwo: `연간 누적 매출 (약 ${(opening * Number(weekly.revenueUnitPrice || 0) + annualAdditionalRevenue).toLocaleString("ko-KR")}원)`,
     },
   }
 }

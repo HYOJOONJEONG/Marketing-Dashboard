@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState, useTransition } from "reac
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
+import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
+import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
 import { useRouter } from "next/navigation"
 import { ChevronDown, Clock3, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
@@ -3005,7 +3007,7 @@ function buildConfirmedTerminationFromTypeAnalysisRecord(record: any, index: num
 
 function normalizeAdditionalSalesRows(rows: any[]) {
   const list = Array.isArray(rows) ? rows : []
-  if (!list.length) return [{ idCode: "", company: "", amount: "", content: "", note: "", kind: "manual" }]
+  if (!list.length) return [{ idCode: "", company: "", amount: "", content: "", note: "", kind: "manual", billingType: "one-time" }]
   return list.map((row) => {
     const legacyLabel = String(row?.label ?? "")
     const content = String(row?.content ?? legacyLabel)
@@ -3015,6 +3017,8 @@ function normalizeAdditionalSalesRows(rows: any[]) {
       idCode: String(row?.idCode ?? row?.id ?? ""),
       company: String(row?.company ?? ""),
       amount: normalizeAdditionalSaleAmount(row?.amount),
+      billingType: normalizeAdditionalSaleBilling(row?.billingType),
+      ...(row?.billingType === "multi-year" ? { prepaidYears: String(prepaidContractYears(row.prepaidYears)), paymentYear: String(row.paymentYear || "") } : {}),
       content,
       note,
       kind: kind || (legacyLabel.includes("추가계약") || note.includes("추가계약") ? "additional-contract" : "manual"),
@@ -3033,15 +3037,12 @@ function getWeeklyAdditionalContractAmount(currentAmount: unknown) {
   return Math.max(0, toNumber(currentAmount))
 }
 
-function getAdditionalSalesAmount(rows: any[]) {
-  return normalizeAdditionalSalesRows(rows || []).reduce(
-    (sum, row) => sum + Math.max(0, parseLooseNumber(row?.amount)),
-    0,
-  )
+function getAdditionalSalesAmount(rows: any[], reportYear = 2026) {
+  return annualAdditionalSalesAmount(normalizeAdditionalSalesRows(rows || []), reportYear)
 }
 
-function getAnnualAdditionalRevenueAmount(currentAmount: unknown, rows: any[]) {
-  return Math.max(0, parseLooseNumber(currentAmount)) + getAdditionalSalesAmount(rows)
+function getAnnualAdditionalRevenueAmount(currentAmount: unknown, rows: any[], reportYear = 2026) {
+  return Math.max(0, parseLooseNumber(currentAmount)) + getAdditionalSalesAmount(rows, reportYear)
 }
 
 function buildAutoRevenueHeader(unitPrice: unknown, selectedCount: number, additionalContractCount: unknown) {
@@ -3182,6 +3183,7 @@ function calcHint(text: string) {
 }
 
 function buildRevenueDisplaySet(params: {
+  reportingYear?: number
   revenueHeaderText?: unknown
   subtitleOne?: unknown
   subtitleTwo?: unknown
@@ -3197,6 +3199,7 @@ function buildRevenueDisplaySet(params: {
   const annualAdditionalRevenueAmount = getAnnualAdditionalRevenueAmount(
     params.additionalContractCount,
     params.additionalSales || [],
+    params.reportingYear,
   )
   const computedHeader = buildAutoRevenueHeader(
     params.revenueUnitPrice,
@@ -3257,6 +3260,7 @@ function buildManualDraftFromWeekly(weekly: any, contracts: any[], paidOptionSou
   const additionalContractCount = toNumber(safeWeekly.additionalContractCount)
   const dynamicBaseDate = formatDateDashed(getUpcomingThursday())
   const revenueDisplay = buildRevenueDisplaySet({
+    reportingYear: Number(safeWeekly.reportingYear || 2026),
     revenueHeaderText: safeWeekly.revenueHeaderText,
     subtitleOne: safeWeekly.subtitleOne,
     subtitleTwo: safeWeekly.subtitleTwo,
@@ -3478,6 +3482,8 @@ function compactAdditionalSalesForSave(rows: any[]) {
     content: sanitizeCellValue(row?.content, ""),
     note: sanitizeCellValue(row?.note, ""),
     kind: sanitizeCellValue(row?.kind, "manual"),
+    billingType: normalizeAdditionalSaleBilling(row?.billingType),
+    ...(row?.billingType === "multi-year" ? { prepaidYears: String(prepaidContractYears(row.prepaidYears)), paymentYear: String(row.paymentYear || "") } : {}),
   }))
 }
 
@@ -4434,6 +4440,7 @@ export function DashboardShell({
     const annualAdditionalRevenueAmount = getAnnualAdditionalRevenueAmount(
       manualDraft.additionalContractCount,
       manualDraft.additionalSales || [],
+      Number(currentYear),
     )
     const nextSubtitleOne = buildAnnualNetRevenueSubtitle(
       manualDraft.revenueRows || [],
@@ -4461,6 +4468,7 @@ export function DashboardShell({
     manualDraft.revenueUnitPrice,
     manualDraft.additionalContractCount,
     manualDraft.additionalSales,
+    currentYear,
   ])
 
   useEffect(() => {
@@ -5744,6 +5752,12 @@ export function DashboardShell({
     applyAdditionalSalesDraft((rows) => {
       if (!rows[rowIndex]) return rows
       rows[rowIndex][field] = field === "amount" ? normalizeAdditionalSaleAmount(value) : value
+      if (field === "billingType" && value === "multi-year") {
+        rows[rowIndex].prepaidYears = String(prepaidContractYears(rows[rowIndex].prepaidYears))
+        rows[rowIndex].paymentYear = String(prepaidPaymentYear(rows[rowIndex].paymentYear, Number(currentYear)))
+      }
+      if (field === "prepaidYears") rows[rowIndex].prepaidYears = String(prepaidContractYears(value))
+      if (field === "paymentYear") rows[rowIndex].paymentYear = String(prepaidPaymentYear(value, Number(currentYear)))
       return rows
     })
   }
@@ -7977,6 +7991,7 @@ export function DashboardShell({
         const normalizedRevenueRows = buildRevenueRowsWithComputedTotal(draft.revenueRows || [])
         const draftSummary = applyWeeklyAutoSummary(draft.manualSummary || {})
         const draftRevenueDisplay = buildRevenueDisplaySet({
+          reportingYear: Number(currentYear),
           revenueHeaderText: draft.revenueHeaderText,
           subtitleOne: draft.subtitleOne,
           subtitleTwo: draft.subtitleTwo,
@@ -8697,6 +8712,7 @@ export function DashboardShell({
   const manualRevenueDisplay = useMemo(
     () =>
       buildRevenueDisplaySet({
+        reportingYear: Number(currentYear),
         revenueHeaderText: manualDisplayDraft.revenueHeaderText,
         subtitleOne: manualDisplayDraft.subtitleOne,
         subtitleTwo: manualDisplayDraft.subtitleTwo,
@@ -8717,6 +8733,7 @@ export function DashboardShell({
       autoManualSummary,
       manualDisplayDraft.revenueRows,
       weeklyNetAutoCount,
+      currentYear,
     ],
   )
   const manualRevenueHeaderText = manualRevenueDisplay.header
@@ -8727,6 +8744,7 @@ export function DashboardShell({
     [manualDisplayDraft.revenueRows],
   )
   const reportRevenueDisplay = buildRevenueDisplaySet({
+    reportingYear: Number(currentYear),
     revenueHeaderText: weeklyReport.revenueHeaderText,
     subtitleOne: weeklyReport.subtitleOne,
     subtitleTwo: weeklyReport.subtitleTwo,
@@ -8884,17 +8902,21 @@ export function DashboardShell({
               readOnly
             />
           </label>
-          <label className="space-y-1.5">
+          <div className="space-y-1.5">
             <div className="text-[12px] font-semibold text-slate-500">
               연간 누적 매출 <span className="text-amber-600">(자동계산)</span>
               {calcHint("총 계약대수 × 단가 + 추가매출")}
             </div>
-            <input
+            {Number(currentYear) >= 2027 ? <RevenueCalculationDialog
+              year={Number(currentYear)} value={manualRevenueSubtitleTwo}
+              totalContracts={autoManualSummary.totalContracts} unitPrice={manualDisplayDraft.revenueUnitPrice}
+              additionalContractAmount={manualDisplayDraft.additionalContractCount} rows={manualDisplayDraft.additionalSales || []}
+            /> : <input
               className="h-10 w-full rounded-xl border border-amber-200 bg-amber-50 px-3 text-[14px]"
               value={manualRevenueSubtitleTwo}
               readOnly
-            />
-          </label>
+            />}
+          </div>
         </div>
         <div className="overflow-hidden rounded-2xl border border-slate-200">
           <table className={tableClass}>
@@ -8958,6 +8980,9 @@ export function DashboardShell({
       manualDisplayDraft.revenueRows,
       manualRevenueRows,
       monthLabels,
+      manualDisplayDraft.additionalSales,
+      autoManualSummary.totalContracts,
+      currentYear,
     ],
   )
 
@@ -9214,19 +9239,21 @@ export function DashboardShell({
     () => (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
         <div className="overflow-x-auto">
-          <table className={`${tableClass} min-w-[760px]`}>
+          <table className={`${tableClass} ${Number(currentYear) >= 2027 ? "min-w-[1040px]" : "min-w-[760px]"}`}>
             <colgroup>
               <col style={{ width: "56px" }} />
               <col style={{ width: "110px" }} />
               <col style={{ width: "160px" }} />
+              {Number(currentYear) >= 2027 && <col style={{ width: "145px" }} />}
               <col style={{ width: "140px" }} />
+              {Number(currentYear) >= 2027 && <col style={{ width: "140px" }} />}
               <col style={{ width: "180px" }} />
               <col />
               <col style={{ width: "72px" }} />
             </colgroup>
             <thead>
               <tr>
-                <th colSpan={7} className={manualTableTitleRowClass}>
+                <th colSpan={Number(currentYear) >= 2027 ? 9 : 7} className={manualTableTitleRowClass}>
                   <div className="flex items-center justify-between gap-3">
                     <span>추가 매출</span>
                     <button
@@ -9243,7 +9270,9 @@ export function DashboardShell({
                 <th className={manualHeaderCellClass}>No.</th>
                 <th className={manualHeaderCellClass}>ID</th>
                 <th className={manualHeaderCellClass}>회사</th>
-                <th className={manualHeaderCellClass}>금액</th>
+                {Number(currentYear) >= 2027 && <th className={manualHeaderCellClass}>납부 구분</th>}
+                <th className={manualHeaderCellClass}>{Number(currentYear) >= 2027 ? "금액(원)" : "금액"}</th>
+                {Number(currentYear) >= 2027 && <th className={manualHeaderCellClass}>매출 반영액</th>}
                 <th className={manualHeaderCellClass}>내용</th>
                 <th className={manualHeaderCellClass}>비고</th>
                 <th className={manualHeaderCellClass}>관리</th>
@@ -9259,9 +9288,25 @@ export function DashboardShell({
                   <td className={`${tdClass} p-1`}>
                     <BufferedManualInput className={manualTableTextInputClass} placeholder="회사" value={String(row.company ?? "")} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "company", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "company", value)} />
                   </td>
+                  {Number(currentYear) >= 2027 && <td className={`${tdClass} p-1`}>
+                    <select aria-label={`추가매출 ${rowIndex + 1}행 납부 구분`} className={`${manualTableTextInputClass} bg-white`} value={normalizeAdditionalSaleBilling(row.billingType)} onChange={event => updateAdditionalSaleRow(rowIndex, "billingType", event.target.value)}>
+                      {ADDITIONAL_SALE_BILLING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                    {row.billingType === "multi-year" && <div className="mt-1 grid grid-cols-2 gap-1">
+                      <label className="min-w-0 text-[11px] text-slate-500">기간(년)
+                        <BufferedManualInput className={manualTableTextInputClass} inputMode="numeric" value={row.prepaidYears} onDirty={markManualInputDirty} onLiveChange={value => previewAdditionalSaleRow(rowIndex, "prepaidYears", value)} onCommit={value => updateAdditionalSaleRow(rowIndex, "prepaidYears", value)} />
+                      </label>
+                      <label className="min-w-0 text-[11px] text-slate-500">결제연도
+                        <BufferedManualInput className={manualTableTextInputClass} inputMode="numeric" value={row.paymentYear || String(currentYear)} onDirty={markManualInputDirty} onLiveChange={value => previewAdditionalSaleRow(rowIndex, "paymentYear", value)} onCommit={value => updateAdditionalSaleRow(rowIndex, "paymentYear", value)} />
+                      </label>
+                    </div>}
+                  </td>}
                   <td className={`${tdClass} p-1`}>
-                    <BufferedManualInput className={manualTableInputClass} placeholder="금액" inputMode="numeric" value={formatNumericInputDisplay(row.amount)} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "amount", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "amount", value)} />
+                    <BufferedManualInput className={manualTableInputClass} placeholder={Number(currentYear) >= 2027 && row.billingType === "monthly" ? "월 금액" : row.billingType === "multi-year" ? "선납 총액" : "금액"} inputMode="numeric" value={formatNumericInputDisplay(row.amount)} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "amount", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "amount", value)} />
                   </td>
+                  {Number(currentYear) >= 2027 && <td aria-label={`추가매출 ${rowIndex + 1}행 매출 반영액`} className={`${tdClass} bg-sky-50/50 px-3 text-right font-semibold tabular-nums text-blue-700`}>
+                    {formatNumber(annualAdditionalSalesAmount([row], Number(currentYear)))}원
+                  </td>}
                   <td className={`${tdClass} p-1`}>
                     <BufferedManualInput className={manualTableTextInputClass} placeholder="내용" value={String(row.content ?? "")} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "content", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "content", value)} />
                   </td>
@@ -9278,7 +9323,7 @@ export function DashboardShell({
         </div>
       </div>
     ),
-    [manualDisplayDraft.additionalSales],
+    [manualDisplayDraft.additionalSales, currentYear],
   )
 
   return (
