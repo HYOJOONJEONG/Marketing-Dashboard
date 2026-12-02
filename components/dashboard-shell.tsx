@@ -25,6 +25,7 @@ import {
 } from "@/lib/daily-report"
 import type { UserTestIdEntry } from "@/lib/auth/model"
 import typeAnalysisSource from "@/data/type-analysis-source.json"
+import { typeAnalysisForYear, analysisRecordBelongsToYear } from "@/lib/type-analysis-year"
 
 const DocumentWorkspace = dynamic(() => import("./documents/document-workspace").then(module => module.DocumentWorkspace), { ssr: false })
 
@@ -1854,12 +1855,12 @@ function reconcileTypeAnalysisTerminationsWithConfirmed(records: any[], confirme
   return merged.map((record: any, index: number) => ({ ...record, no: index + 1 }))
 }
 
-function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride?: unknown, confirmedItems?: any[]) {
+function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride?: unknown, confirmedItems?: any[], annual = false) {
   const rawNewRecords = Array.isArray(state?.newReplacement?.records) ? state.newReplacement.records : []
   const rawTerminationRecords = Array.isArray(state?.terminationType?.records) ? state.terminationType.records : []
   const newRecords = normalizeTypeAnalysisNewPlacementRecords(rawNewRecords)
-  const terminationRecords = reconcileTypeAnalysisTerminationsWithConfirmed(rawTerminationRecords, confirmedItems || [])
-  if (!newRecords.length && !terminationRecords.length) return state
+  const terminationRecords = annual ? normalizeTypeAnalysisTerminationPlacementRecords(rawTerminationRecords) : reconcileTypeAnalysisTerminationsWithConfirmed(rawTerminationRecords, confirmedItems || [])
+  if (!annual && !newRecords.length && !terminationRecords.length) return state
   const asOf =
     state?.areaNetGrowth?.asOf ||
     state?.newReplacement?.asOf ||
@@ -1867,10 +1868,10 @@ function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride
     `${getTypeAnalysisReflectionDateLabel()} 기준`
   return {
     ...state,
-    newReplacement: newRecords.length
+    newReplacement: annual || newRecords.length
       ? buildTypeAnalysisNewReplacementState(state?.newReplacement || {}, newRecords, state?.newReplacement?.asOf || asOf)
       : state?.newReplacement,
-    terminationType: terminationRecords.length
+    terminationType: annual || terminationRecords.length
       ? buildTypeAnalysisTerminationState(state?.terminationType || {}, terminationRecords, state?.terminationType?.asOf || asOf)
       : state?.terminationType,
     areaNetGrowth: buildTypeAnalysisAreaNetGrowthState(
@@ -1888,7 +1889,11 @@ function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride
   }
 }
 
-function normalizeTypeAnalysisState(value: any, totalContractsOverride?: unknown, confirmedItems?: any[]) {
+function normalizeTypeAnalysisState(value: any, totalContractsOverride?: unknown, confirmedItems?: any[], reportYear?: number) {
+  const year = Number(reportYear || value?.reportingYear || value?.year || 2026)
+  if (year !== 2026) {
+    return normalizeTypeAnalysisAreaAssignments(typeAnalysisForYear(value, year, typeAnalysisSource), totalContractsOverride, [], true)
+  }
   const source = cloneData(typeAnalysisSource as any)
   if (!value || typeof value !== "object" || Array.isArray(value)) return normalizeTypeAnalysisAreaAssignments(source, totalContractsOverride, confirmedItems)
   const sourceUpdatedAt = Date.parse(String(source?.sourceUpdatedAt || ""))
@@ -4148,12 +4153,12 @@ export function DashboardShell({
   const includedContracts = useMemo(() => contracts.filter((row: any) => row.includedInWeekly), [contracts])
   const typeAnalysisTotalContracts = data?.weeklyReport?.manualSummary?.totalContracts
   const typeAnalysisConfirmedItems = useMemo(
-    () => pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet),
-    [termination.sheets, selectedSheet],
+    () => pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet).filter((row: any) => currentYear === 2026 || analysisRecordBelongsToYear({ date: row.reflectedDate || row.terminationDate }, Number(currentYear))),
+    [termination.sheets, selectedSheet, currentYear],
   )
   const typeAnalysis = useMemo(
-    () => normalizeTypeAnalysisState(data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems),
-    [data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems],
+    () => normalizeTypeAnalysisState(data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, Number(currentYear)),
+    [data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, currentYear],
   )
   const reflectedContractDuplicateRowIds = useMemo(
     () => buildReflectedContractDuplicateRowIds(contracts, typeAnalysis),

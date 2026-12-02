@@ -8,6 +8,7 @@ import { resolveRequestSession } from "@/lib/auth/session"
 import { ensureManualWeeklyRestore } from "@/lib/manual-weekly-restore"
 import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
 import { mergeTypeAnalysisState } from "@/lib/type-analysis-persistence"
+import { canApplyLegacyTypeAnalysisCorrection } from "@/lib/type-analysis-year"
 import { preserveContractWeeklySelections } from "@/lib/contract-weekly-selection"
 
 export const runtime = "nodejs"
@@ -108,6 +109,7 @@ function getUpcomingThursdayLabel(baseDate = new Date()) {
 }
 
 function addRequestedMissingNewContractsToTypeAnalysis(data: any) {
+  if (!canApplyLegacyTypeAnalysisCorrection(data)) return { data, changed: false, addedIds: [] as string[] }
   const contracts = Array.isArray(data?.contracts) ? data.contracts : []
   const typeAnalysis = data?.typeAnalysis
   const records = Array.isArray(typeAnalysis?.newReplacement?.records)
