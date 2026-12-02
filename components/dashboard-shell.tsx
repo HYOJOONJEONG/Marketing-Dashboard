@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState, useTransition } from "reac
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
+import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
@@ -9327,7 +9328,10 @@ export function DashboardShell({
   )
 
   return (
-    <div className="dashboard-shell min-h-screen bg-[#f6f8fc] text-slate-900">
+    <div className="dashboard-shell min-h-screen bg-[#f6f8fc] text-slate-900"
+      onDragStartCapture={view === "documents" ? undefined : preventDashboardInputDrag}
+      onDropCapture={view === "documents" ? undefined : preventDashboardInputDrag}
+    >
       <InputActivityNotice />
       <div className="mx-auto flex min-h-screen max-w-[1720px]">
         <button
