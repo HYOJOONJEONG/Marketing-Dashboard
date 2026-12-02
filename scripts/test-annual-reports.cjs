@@ -28,6 +28,13 @@ const { selectAnnualReport } = require('../lib/annual-report-server.ts')
 async function run() {
   const previous = { ui: {}, currentYear: 2026, contracts: [{ id: 'keep' }], termination: { sheets: [] }, weeklyReport: { reportingYear: 2026, revenueUnitPrice: 6160000, manualSummary: { totalContracts: 6358, cumulativeNetUnits: 254 }, revenueRows: [{ key: 'sales', months: [12] }] }, typeAnalysis: { reportingYear: 2026, newReplacement: { records: [{ id: 'old' }], workSummary: [{ value: 20 }] }, areaNetGrowth: {} } }
   await store.writeDashboardState(previous, {}, ['weeklyReport', 'typeAnalysis', 'contracts', 'ui'])
+  const legacy = JSON.parse(fs.readFileSync(process.env.SHARED_DB_PATH, 'utf8'))
+  legacy.kv_store.dashboard_state = { value: JSON.stringify(previous), updated_at: new Date().toISOString() }
+  delete legacy.kv_store.dashboard_contracts
+  fs.writeFileSync(process.env.SHARED_DB_PATH, JSON.stringify(legacy))
+  const mixed = await store.readDashboardStateSlices(['contracts', 'weeklyReport'], undefined, true)
+  assert.deepEqual(mixed.contracts, previous.contracts)
+  assert.deepEqual(mixed.weeklyReport, previous.weeklyReport)
   const next = createNextReportYear(previous, 2027)
   assert.equal(previous.weeklyReport.manualSummary.cumulativeNetUnits, 254)
   assert.equal(next.weeklyReport.manualSummary.totalContracts, 6358)

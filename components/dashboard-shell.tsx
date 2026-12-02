@@ -3641,6 +3641,7 @@ export function DashboardShell({
   directoryUsers,
   permissions,
   onViewChange,
+  onReportYearChange,
   headerActions,
   readOnly: readOnlyProp = false,
 }: {
@@ -3660,6 +3661,7 @@ export function DashboardShell({
   directoryUsers: DailyDirectoryUser[]
   permissions?: Record<string, Record<string, boolean>> | null
   onViewChange?: (view: ViewKey) => void
+  onReportYearChange?: (year: number) => void | Promise<void>
   headerActions?: React.ReactNode
   readOnly?: boolean
 }) {
@@ -3809,7 +3811,6 @@ export function DashboardShell({
   const manualDraftRef = useRef<any>(manualDraft)
   const manualPreviewDraftRef = useRef<any | null>(manualPreviewDraft)
   const manualBaseDraftRef = useRef<any>(cloneData(manualDraft))
-  const isSyncingManualDraftRef = useRef(false)
   const manualSaveInFlightRef = useRef(false)
   const manualSaveRequestIdRef = useRef(0)
   const manualSaveScrollRef = useRef<{ x: number; y: number } | null>(null)
@@ -3871,6 +3872,8 @@ export function DashboardShell({
   ].filter(Boolean) as ViewKey[]
 
   function updateManualDraft(updater: any) {
+    // Keep the ref current at each write; an effect copying an older render
+    // here can alternate two draft versions during derived calculations.
     const previous = manualDraftRef.current || manualDraft
     const next = typeof updater === "function" ? updater(previous) : updater
     manualDraftRef.current = next
@@ -4041,16 +4044,16 @@ export function DashboardShell({
   const [holdEndDateFilter, setHoldEndDateFilter] = useState("all")
   const [holdQuery, setHoldQuery] = useState("")
 
-  const weeklyReport = data.weeklyReport || {}
+  const weeklyReport = useMemo(() => data.weeklyReport || {}, [data.weeklyReport])
   const dailyReportDate = getSeoulTodayKey()
   const normalizedDailyReport = useMemo(
     () => normalizeDailyReportState(data.dailyReport || createEmptyDailyReportState(), directoryUsers || [], dailyReportDate),
     [data.dailyReport, directoryUsers, dailyReportDate],
   )
-  const contracts = data.contracts || []
-  const collection = data.collection || { integrated: [], longTerm: [] }
-  const termination = data.termination || { sheets: [], currentSheetId: undefined }
-  const currentYear = data.ui?.reportingYear || getUpcomingThursday().getFullYear() || data.currentYear || new Date().getFullYear()
+  const contracts = useMemo(() => data.contracts || [], [data.contracts])
+  const collection = useMemo(() => data.collection || { integrated: [], longTerm: [] }, [data.collection])
+  const termination = useMemo(() => data.termination || { sheets: [], currentSheetId: undefined }, [data.termination])
+  const currentYear = (["manual-input", "weekly-report", "type-analysis"].includes(view) ? initialData?.annual?.selectedYear : initialData?.annual?.activeYear) || data.ui?.reportingYear || getUpcomingThursday().getFullYear() || data.currentYear || new Date().getFullYear()
   const availableYears = Array.from(new Set<number>([
     ...(data.availableYears || data.years || []).map(Number),
     ...(data.annual?.years || initialData?.annual?.years || []).map(Number),
@@ -4456,7 +4459,6 @@ export function DashboardShell({
 
   useEffect(() => {
     if (dirtyViewsRef.current["manual-input"] || manualSaveInFlightRef.current || manualPreviewDraftRef.current) return
-    isSyncingManualDraftRef.current = true
     const nextDraft = buildManualDraftFromWeekly(weeklyReport, contracts, paidOptionSourceColumns)
     manualBaseDraftRef.current = cloneData(nextDraft)
     updateManualDraft(nextDraft)
@@ -5254,17 +5256,6 @@ export function DashboardShell({
   }
 
   useEffect(() => {
-    manualDraftRef.current = manualDraft
-    // Derived totals and server refreshes are not user edits.
-    // Input handlers call markManualInputDirty before changing the draft.
-    isSyncingManualDraftRef.current = false
-  }, [manualDraft])
-
-  useEffect(() => {
-    manualPreviewDraftRef.current = manualPreviewDraft
-  }, [manualPreviewDraft])
-
-  useEffect(() => {
     const serverCollection = data?.collection || {}
     setCollectionYearFilter(initialData?.annual?.activeYear || 2026)
     setCollectionStatusFilter(serverCollection?.statusFilter || "all")
@@ -5325,7 +5316,7 @@ export function DashboardShell({
 
   useEffect(() => {
     if (typeof window === "undefined") return
-    if (view === "documents" || view === "daily-report" || view === "admin-page" || view === "my-page" || view === "option-dashboard") return
+    if (readOnly || view === "documents" || view === "daily-report" || view === "admin-page" || view === "my-page" || view === "option-dashboard") return
 
     const stateKeys = collectStateKeysForViews([view])
       .filter((key) => DASHBOARD_COLLAB_STATE_KEYS.has(key))
@@ -5402,7 +5393,7 @@ export function DashboardShell({
       window.removeEventListener("focus", handleFocus)
       window.removeEventListener("online", handleFocus)
     }
-  }, [view])
+  }, [view, readOnly])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -8057,7 +8048,6 @@ export function DashboardShell({
             },
           },
         }
-        isSyncingManualDraftRef.current = true
         manualDraftRef.current = nextManualDraft
         setManualDraft(nextManualDraft)
         manualPreviewDraftRef.current = nextManualDraft
@@ -8084,7 +8074,6 @@ export function DashboardShell({
         if (!manualPersistMatches(nextWeekly, verifyPayload?.weeklyReport)) {
           throw new Error("저장 확인값이 일치하지 않습니다. 다시 저장해주세요.")
         }
-        isSyncingManualDraftRef.current = true
         manualBaseDraftRef.current = cloneData(nextManualDraft)
         manualPreviewDraftRef.current = nextManualDraft
         scheduleManualPreviewClear(saveRequestId, nextManualDraft)
@@ -9863,7 +9852,7 @@ export function DashboardShell({
               <h1 className={`${view === "daily-report" ? "text-[18px]" : "text-[20px]"} font-black tracking-[-0.04em] text-slate-950`}>{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
-              {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={canChangeAnnualReport} />)}
+              {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={canChangeAnnualReport} onYearChange={onReportYearChange} />)}
               <UpdateTimestampBadge value={currentMenuUpdatedAt} />
               {showHeaderSave && (
                 <button
@@ -9899,6 +9888,7 @@ export function DashboardShell({
                   {["manual-input", "weekly-report", "type-analysis"].includes(view) ? (
                     <select aria-label="보고서 연도" value={currentYear} className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700" onChange={(event) => {
                       if (!canChangeAnnualReport()) return
+                      if (onReportYearChange) { void onReportYearChange(Number(event.target.value)); return }
                       const url = new URL(location.href)
                       url.searchParams.set("view", view)
                       url.searchParams.set("reportYear", event.target.value)

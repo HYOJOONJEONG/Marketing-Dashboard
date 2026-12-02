@@ -26,7 +26,7 @@ require('node:tls').connect = blockNetwork
 let authorized = true
 const audit = []
 const permission = async () => authorized
-  ? { ok: true, context: { user: { id: 'local-test', name: 'Local Test' }, sessionId: 'local-test' } }
+  ? { ok: true, context: { user: { id: 'local-test', name: 'Local Test', role: 'admin' }, permissionIndex: {}, sessionId: 'local-test' } }
   : { ok: false, response: new Response(null, { status: 403 }) }
 const originalLoad = Module._load
 Module._load = function (request, ...args) {
@@ -47,6 +47,7 @@ const store = require('../lib/shared-db-store.ts')
 const { annualReportSnapshot, selectAnnualReport } = require('../lib/annual-report-server.ts')
 const annual = require('../app/api/annual-reports/route.ts')
 const manual = require('../app/api/dashboard/manual-input/route.ts')
+const annualView = require('../app/api/annual-reports/view/route.ts')
 const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const readRaw = () => JSON.parse(fs.readFileSync(process.env.SHARED_DB_PATH, 'utf8')).kv_store
 const request = (endpoint, body) => new Request(`http://localhost/${endpoint}`, { method: 'POST', headers: { origin: 'http://localhost', 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -99,6 +100,22 @@ async function run() {
   assert.deepEqual(current.termination, initial.termination)
   assert.deepEqual(current.collection, initial.collection)
   console.log('PASS: actual close handler archived 2026 unchanged and opened empty 2027; operational lists unchanged')
+  const beforeViewHash = hash(readRaw())
+  const archivedResponse = await annualView.GET(new Request('http://localhost/api/annual-reports/view?year=2026'))
+  assert.equal(archivedResponse.status, 200)
+  const archiveText = await archivedResponse.text()
+  const archiveView = JSON.parse(archiveText).data
+  assert.equal(archiveView.annual.selectedYear, 2026)
+  assert(archiveView.annual.closedAt)
+  assert.deepEqual(archiveView.weeklyReport, expectedArchive.weeklyReport)
+  assert(!Object.hasOwn(archiveView, 'collection'))
+  assert(!Object.hasOwn(archiveView, 'dailyReport'))
+  assert(!archiveText.includes('closePassword'))
+  const liveResponse = await annualView.GET(new Request('http://localhost/api/annual-reports/view?year=2027'))
+  assert.equal(liveResponse.status, 200)
+  assert.equal((await liveResponse.json()).data.weeklyReport.reportingYear, 2027)
+  assert.equal(hash(readRaw()), beforeViewHash, 'Year reads must never write')
+  console.log(`PASS: read-only year endpoint; archived response ${Buffer.byteLength(archiveText)} bytes vs full dashboard ${Buffer.byteLength(JSON.stringify(initial))} bytes`)
 
   const closedStateHash = hash(readRaw())
   assert.equal((await manual.POST(request('api/dashboard/manual-input', { reportYear: 2026, weeklyReport: { revenueUnitPrice: 1 } }))).status, 409)

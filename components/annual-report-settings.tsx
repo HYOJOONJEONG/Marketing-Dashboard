@@ -11,7 +11,7 @@ function AnnualPasswordInput({ label, value, onChange, newPassword = false }: { 
   </span></label>
 }
 
-export function AnnualReportSettings({ year, beforeAction }: { year: number; beforeAction: () => boolean }) {
+export function AnnualReportSettings({ year, beforeAction, onYearChange }: { year: number; beforeAction: () => boolean; onYearChange?: (year: number) => void | Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState<"home" | "targets" | "password" | "close">("home")
   const [snapshot, setSnapshot] = useState<any>(null)
@@ -48,6 +48,7 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
   }
   function changeYear(value: number) {
     if (!beforeAction()) return
+    if (onYearChange) { void onYearChange(value); return }
     const url = new URL(location.href); url.searchParams.set("view", "manual-input"); url.searchParams.set("reportYear", String(value)); location.assign(url.href)
   }
   async function submit() {
@@ -58,6 +59,7 @@ export function AnnualReportSettings({ year, beforeAction }: { year: number; bef
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || "저장 실패")
       setPassword(""); setNextPassword(""); setConfirmPassword("")
+      if (onYearChange) { await onYearChange(panel === "close" ? result.activeYear : year); setOpen(false); return }
       const url = new URL(location.href)
       url.searchParams.set("view", "manual-input")
       url.searchParams.set("reportYear", String(panel === "close" ? result.activeYear : year))

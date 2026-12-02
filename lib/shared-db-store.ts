@@ -608,6 +608,7 @@ function parseDashboardSlices<T>(rawValues: Map<SharedKey, string | null>): T | 
 export async function readDashboardStateSlices<T>(
   keys: DashboardTopLevelKey[],
   fallbackFilePath?: string,
+  preserveLegacyValues = false,
 ): Promise<T | null> {
   const uniqueKeys = keys.filter((key, index, array) => DASHBOARD_SLICE_KEYS[key] && array.indexOf(key) === index)
   if (!uniqueKeys.length) return null
@@ -618,6 +619,14 @@ export async function readDashboardStateSlices<T>(
     return parsed === null ? null : [key, parsed] as const
   })
   const filtered = entries.filter(Boolean) as Array<readonly [string, unknown]>
+  if (preserveLegacyValues && filtered.length < uniqueKeys.length) {
+    const base = parseJsonObject<Record<string, unknown>>(await readRawValue(STORE_KEYS.dashboard))
+    if (base) {
+      const merged = Object.fromEntries(filtered)
+      for (const key of uniqueKeys) if (!Object.hasOwn(merged, key)) merged[key] = base[key] ?? null
+      return overlayAnnualReports(merged, uniqueKeys) as Promise<T>
+    }
+  }
   if (filtered.length) return overlayAnnualReports(Object.fromEntries(filtered), uniqueKeys) as Promise<T>
 
   const fallback = fallbackFilePath ? await readDashboardState<Record<string, unknown>>(fallbackFilePath) : null

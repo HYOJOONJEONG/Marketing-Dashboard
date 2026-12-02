@@ -8,14 +8,27 @@ export function ReportReadonlyBoundary({ readOnly, children }: { readOnly: boole
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!readOnly || !root.current) return
-    const disableEditing = () => {
-      root.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>("input, select, textarea, button").forEach((control) => {
-        if (control.tagName === "BUTTON" && viewActions.has(control.textContent?.trim() || "")) return
-        if (!control.disabled) control.disabled = true
-      })
+    const disableControl = (control: Element) => {
+      if (!control.matches("input, select, textarea, button")) return
+      if (control.tagName === "BUTTON" && viewActions.has(control.textContent?.trim() || "")) return
+      const input = control as HTMLInputElement
+      if (!input.disabled) input.disabled = true
     }
-    disableEditing()
-    const observer = new MutationObserver(disableEditing)
+    const disableTree = (element: Element) => {
+      disableControl(element)
+      element.querySelectorAll("input, select, textarea, button").forEach(disableControl)
+    }
+    disableTree(root.current)
+    const observer = new MutationObserver((changes) => {
+      for (const change of changes) {
+        if (change.type === "attributes") {
+          if (!(change.target as HTMLInputElement).disabled) disableControl(change.target as Element)
+        } else {
+          if (change.target instanceof Element) disableControl(change.target)
+          change.addedNodes.forEach((node) => { if (node instanceof Element) disableTree(node) })
+        }
+      }
+    })
     observer.observe(root.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
     return () => observer.disconnect()
   }, [readOnly])
