@@ -1750,11 +1750,12 @@ function ManualGoalInputTable({
   )
 }
 
-function normalizeSummaryStatus(text: unknown, fallback: string) {
+function normalizeSummaryStatus(text: unknown, fallback: string, reportYear = 2026) {
   const value = String(text ?? "").trim()
-  if (!value) return fallback
+  const emptyStatus = reportYear >= 2027 ? "" : fallback
+  if (!value) return emptyStatus
   if (/[가-힣]/.test(value)) return value
-  return fallback
+  return emptyStatus
 }
 
 function cloneData<T>(value: T): T {
@@ -8680,14 +8681,17 @@ export function DashboardShell({
     competitorStatus: normalizeSummaryStatus(
       weeklyReport?.manualSummary?.competitorStatus,
       "체크19대, 마켓포인트2대, 블룸버그0대, 로이터1대, 기타0대, 신규155대",
+      Number(currentYear),
     ),
     holdStatus: normalizeSummaryStatus(
       weeklyReport?.manualSummary?.holdStatus,
       "방어불가 18대, 방어 진행 0대",
+      Number(currentYear),
     ),
     competitorTerminationStatus: normalizeSummaryStatus(
       weeklyReport?.manualSummary?.competitorTerminationStatus,
       "체크0대, 마켓포인트0대, 블룸버그0대, 로이터0대, 기타0대",
+      Number(currentYear),
     ),
   }
   const manualRevenueDisplay = useMemo(
