@@ -1,0 +1,88 @@
+import { NextResponse } from "next/server"
+import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
+
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+
+type NaverNewsItem = {
+  title?: string
+  originallink?: string
+  link?: string
+  description?: string
+  thumbnail?: string
+  image?: string
+  imageUrl?: string
+  pubDate?: string
+}
+
+function classifyNews(title: string): "인사·조직" | "채용" | "기타" {
+  const text = title.toLowerCase()
+  if (/(채용|모집|공개채용|경력직|신입사원|인턴|인재 영입|인력 영입|구인)/.test(text)) return "채용"
+  if (/(인사|임원|대표이사|사장|부사장|전무|상무|본부장|보직|승진|선임|취임|사임|조직개편|조직 신설|조직 확대|부서 신설|그룹 신설|본부 신설)/.test(text)) return "인사·조직"
+  return "기타"
+}
+
+function cleanText(value: unknown) {
+  return String(value ?? "").replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+}
+
+export async function GET(request: Request) {
+  if (!(await salesWatchRequestAllowed())) return NextResponse.json({ error: "로그인이 필요합니다." }, { status: 401 })
+
+  const { searchParams } = new URL(request.url)
+  const query = (searchParams.get("query") || "금융").trim()
+  if (query.length < 2 || query.length > 100) return NextResponse.json({ error: "검색어는 2~100자로 입력해주세요." }, { status: 400 })
+
+  const mode = process.env.NAVER_API_MODE === "legacy" ? "legacy" : "hub"
+  const clientId = mode === "hub" ? process.env.NAVER_API_CLIENT_ID : process.env.NAVER_CLIENT_ID
+  const clientSecret = mode === "hub" ? process.env.NAVER_API_CLIENT_SECRET : process.env.NAVER_CLIENT_SECRET
+  if (!clientId?.trim() || !clientSecret?.trim()) {
+    return NextResponse.json({ error: mode === "hub" ? "NAVER API HUB 키를 .env.local에 설정한 뒤 로컬 서버를 다시 시작해주세요." : "기존 네이버 검색 API 키를 .env.local에 설정한 뒤 로컬 서버를 다시 시작해주세요." }, { status: 503 })
+  }
+
+  const display = Math.min(100, Math.max(1, Number(searchParams.get("display")) || 100))
+  const endpoint = mode === "hub"
+    ? "https://naverapihub.apigw.ntruss.com/search/v1/news"
+    : "https://openapi.naver.com/v1/search/news.json"
+  const url = new URL(endpoint)
+  url.searchParams.set("query", query)
+  url.searchParams.set("display", String(display))
+  url.searchParams.set("sort", "date")
+  if (mode === "hub") url.searchParams.set("format", "json")
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const headers: Record<string, string> = mode === "hub"
+      ? { "X-NCP-APIGW-API-KEY-ID": clientId, "X-NCP-APIGW-API-KEY": clientSecret }
+      : { "X-Naver-Client-Id": clientId, "X-Naver-Client-Secret": clientSecret }
+    const response = await fetch(url, { headers, signal: controller.signal, cache: "no-store" })
+    if (!response.ok) {
+      const status = response.status === 401 || response.status === 403 ? 502 : response.status === 429 ? 429 : 502
+      const message = response.status === 401 || response.status === 403
+        ? "인증에 실패했습니다. API 종류와 키, 뉴스 검색 권한을 확인해주세요."
+        : response.status === 429 ? "네이버 API 호출 한도를 초과했습니다. 잠시 후 다시 시도해주세요." : `네이버 뉴스 검색이 실패했습니다. (HTTP ${response.status})`
+      return NextResponse.json({ error: message }, { status })
+    }
+    const payload = await response.json() as { total?: number; items?: NaverNewsItem[] }
+    const items = (Array.isArray(payload.items) ? payload.items : []).map((item) => {
+      const title = cleanText(item.title)
+      return {
+      title,
+      kind: classifyNews(title),
+      description: cleanText(item.description),
+      url: item.originallink || item.link || "",
+      naverUrl: item.link || "",
+      thumbnail: item.thumbnail || item.image || item.imageUrl || "",
+      publishedAt: item.pubDate || "",
+    }})
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items })
+  } catch (error) {
+    const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
+    console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")
+    const message = error instanceof Error && error.name === "AbortError" ? "네이버 응답이 늦어져 요청을 취소했습니다." : "네이버 API에 연결하지 못했습니다. 네트워크 상태를 확인해주세요."
+    return NextResponse.json({ error: message }, { status: 502 })
+  } finally {
+    clearTimeout(timeout)
+  }
+}

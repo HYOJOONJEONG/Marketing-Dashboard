@@ -16,6 +16,7 @@ import { DailyReportPage } from "./daily-report/daily-report-page"
 import { PersonalDashboard } from "./me/personal-dashboard"
 import { AdminConsole } from "./admin/admin-console"
 import { TypeAnalysisDashboard } from "./type-analysis/type-analysis-dashboard"
+import { SalesWatchPreview } from "./sales-watch-preview"
 import dynamic from "next/dynamic"
 
 import { getIndustryGroupLabel } from "@/lib/industry-groups"
@@ -39,6 +40,7 @@ type ViewKey =
   | "contracts"
   | "weekly-selection"
   | "type-analysis"
+  | "sales-watch"
   | "manual-input"
   | "collection"
   | "option-dashboard"
@@ -53,6 +55,7 @@ const VIEW_STATE_KEYS: Record<ViewKey, string[]> = {
   "contracts": ["contracts", "currentYear", "years", "availableYears", "ui"],
   "weekly-selection": ["contracts", "ui"],
   "type-analysis": ["typeAnalysis", "ui"],
+  "sales-watch": [],
   "manual-input": ["weeklyReport", "currentYear", "years", "availableYears", "paidOptionSourceColumns", "ui"],
   "collection": ["collection", "currentYear", "years", "availableYears", "ui"],
   "option-dashboard": ["ui"],
@@ -205,6 +208,7 @@ function isViewKey(value: unknown): value is ViewKey {
     value === "contracts" ||
     value === "weekly-selection" ||
     value === "type-analysis" ||
+    value === "sales-watch" ||
     value === "manual-input" ||
     value === "collection" ||
     value === "option-dashboard" ||
@@ -221,6 +225,7 @@ const viewTitles: Record<ViewKey, string> = {
   contracts: "신규계약 리스트",
   "weekly-selection": "주간 반영 리스트",
   "type-analysis": "신규/대체/해지 유형 분석",
+  "sales-watch": "세일즈워치",
   "manual-input": "수동 입력 리스트",
   collection: "계약서통합관리",
   "option-dashboard": "유료 옵션 정보 현황",
@@ -3665,6 +3670,7 @@ export function DashboardShell({
     id: string
     name: string
     role: string
+    permissionRole?: string
     teamName: string
     avatarEmoji?: string | null
     color?: { bg: string; text: string; border: string; hex: string }
@@ -3850,6 +3856,7 @@ export function DashboardShell({
   const canViewTermination = hasAccess("terminationManagement", "view")
   const canViewWeeklySelection = hasAccess("weeklySelection", "view")
   const canViewTypeAnalysis = hasAccess("typeAnalysis", "view")
+  const canViewSalesWatch = hasAccess("salesWatch", "view")
   const canViewOptionDashboard = hasAccess("optionDashboard", "view")
   const canViewAdminPage =
     hasAccess("adminPage", "view") ||
@@ -3876,6 +3883,7 @@ export function DashboardShell({
     canViewContracts ? "contracts" : null,
     canViewWeeklySelection ? "weekly-selection" : null,
     canViewTypeAnalysis ? "type-analysis" : null,
+    canViewSalesWatch ? "sales-watch" : null,
     canViewCollections ? "collection" : null,
     canViewOptionDashboard ? "option-dashboard" : null,
     canViewTermination ? "termination" : null,
@@ -9742,6 +9750,15 @@ export function DashboardShell({
               </div>
             ) : null}
 
+            {canViewSalesWatch ? (
+              <div>
+                <div className="mb-2 px-3 text-[12px] font-bold uppercase tracking-[0.16em] text-slate-400">영업지원</div>
+                <button type="button" onClick={() => navigateToView("sales-watch")} className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "sales-watch" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>
+                  {viewTitles["sales-watch"]}
+                </button>
+              </div>
+            ) : null}
+
             {canViewAdminPage ? (
               <div>
                 <div className="mb-2 px-3 text-[12px] font-bold uppercase tracking-[0.16em] text-slate-400">
@@ -9996,6 +10013,7 @@ export function DashboardShell({
           )}
 
           {view === "documents" && currentUser ? <DocumentWorkspace key={currentUser.id} author={currentUser.name} userId={currentUser.id} department={currentUser.teamName} /> : null}
+          {view === "sales-watch" && currentUser ? <SalesWatchPreview embedded currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.permissionRole || "", assignedIndustries: currentUser.assignedIndustries || [] }} /> : null}
           {view === "my-page" && currentUser && personalDashboardData ? (
             <PersonalDashboard
               embedded

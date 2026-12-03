@@ -7,6 +7,7 @@ export type MenuKey =
   | "newContractsList"
   | "weeklySelection"
   | "typeAnalysis"
+  | "salesWatch"
   | "newContractCreate"
   | "collectionManagement"
   | "optionDashboard"
@@ -197,6 +198,7 @@ export const MENU_LABELS: Record<MenuKey, string> = {
   newContractsList: "신규계약리스트",
   weeklySelection: "주간 반영 리스트",
   typeAnalysis: "신규/대체/해지 유형 분석",
+  salesWatch: "세일즈워치",
   newContractCreate: "신규계약등록",
   collectionManagement: "계약서통합관리",
   optionDashboard: "유료 옵션 정보 현황",
@@ -230,6 +232,7 @@ export const ADMIN_PERMISSION_ROW_KEYS: MenuKey[] = [
   "newContractsList",
   "weeklySelection",
   "typeAnalysis",
+  "salesWatch",
   "collectionManagement",
   "optionDashboard",
   "terminationManagement",

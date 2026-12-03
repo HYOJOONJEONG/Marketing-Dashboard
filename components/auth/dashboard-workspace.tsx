@@ -13,6 +13,7 @@ type Props = {
     id: string
     name: string
     role: string
+    permissionRole?: string
     teamName: string
     avatarEmoji?: string | null
     color: { bg: string; text: string; border: string; hex: string }

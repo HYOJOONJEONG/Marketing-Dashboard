@@ -47,6 +47,7 @@ const STORE_KEYS = {
   options: "options_mock",
   auth: "auth_system",
   annualReports: "dashboard_annual_reports",
+  salesWatchCrm: "sales_watch_crm_snapshot",
 } as const
 
 type SharedKey = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]
@@ -54,6 +55,27 @@ type SharedKey = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]
 type WriteAuditMeta = {
   menuLabel?: string
   changeLabel?: string
+}
+
+export type SalesWatchCrmRecord = {
+  company: string
+  department: string
+  industry: string
+  customerCategory: string
+  product: string
+  recordCount: number
+}
+
+export type SalesWatchCrmSnapshot = {
+  schemaVersion: 1
+  importedAt: string
+  sourceFileName: string
+  sourceRowCount: number
+  companyCount: number
+  departmentPairCount: number
+  missingDepartmentCount: number
+  quantitySource: "explicit" | "row-count"
+  records: SalesWatchCrmRecord[]
 }
 
 const DASHBOARD_SLICE_KEYS = {
@@ -767,4 +789,16 @@ export async function writeAuthSystem(value: unknown, meta?: WriteAuditMeta) {
     throw new Error("Auth system must be a JSON object.")
   }
   await writeRawValue(STORE_KEYS.auth, JSON.stringify(value), meta)
+}
+
+export async function readSalesWatchCrmSnapshot() {
+  const raw = await readRawValue(STORE_KEYS.salesWatchCrm)
+  return raw ? parseJsonObject<SalesWatchCrmSnapshot>(raw) : null
+}
+
+export async function writeSalesWatchCrmSnapshot(snapshot: SalesWatchCrmSnapshot) {
+  await writeRawValue(STORE_KEYS.salesWatchCrm, JSON.stringify(snapshot), {
+    menuLabel: "영업지원 > 세일즈워치",
+    changeLabel: "CRM 스냅샷 가져오기",
+  })
 }
