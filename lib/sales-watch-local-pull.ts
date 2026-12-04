@@ -1,0 +1,27 @@
+export async function localPull<T extends {url:string; title:string; company?:string; description?:string}>(kind:string,items:T[]) {
+  if(!process.env.SW_WORKER_KEY)return items
+  if(process.env.NODE_ENV!=="development"){
+    if(process.env.VERCEL!=="1")return items
+    const {enqueue}=await import("./sales-watch-queue")
+    return Promise.all(items.map(async item=>{
+      if(!item.url)return item
+      try{
+        const r=await enqueue(kind,item.url,[item.company,item.title,item.description].filter(Boolean).join(" "))
+        if(!r)return item
+        const detail=[r.reason,r.department,r.registeredRows==null?"부서 미매칭":"CRM 등록 "+r.registeredRows+"행 (실제 대수 미확인)"].filter(Boolean).join(" · ")
+        return {...item,aiOwner:r.owner,aiReason:detail,assignedOwner:r.owner||"미배정",ownerReason:detail}
+      }catch{return item}
+    }))
+  }
+  return Promise.all(items.map(async item=>{
+    try {
+      const r=await fetch("http://127.0.0.1:3051/",{method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(2500),headers:{authorization:"Bearer "+process.env.SW_WORKER_KEY},body:JSON.stringify({op:"add",kind,url:item.url,title:[item.company,item.title,item.description].filter(Boolean).join(" ")})})
+      if(!r.ok)return item
+      const {result}=await r.json()
+      if(!result)return {...item,pullAnalysis:null}
+      const evidence = result.registeredRows == null ? "부서 매칭 없음" : result.department+" · 단말기 계약 등록 "+result.registeredRows+"행 (실제 대수 미확인)"
+      return kind==="job" ? {...item,pullAnalysis:result,assignedOwner:result.owner||"미배정",ownerReason:[result.reason,evidence].join(" · ")} :
+        {...item,pullAnalysis:result,aiOwner:result.owner,aiOwnerReason:evidence,aiReason:[result.reason,evidence].join(" · ")}
+    }catch{return item}
+  }))
+}

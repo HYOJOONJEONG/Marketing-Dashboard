@@ -19,6 +19,13 @@ const KV_REST_API_TOKEN =
   ""
 const REDIS_URL = process.env.REDIS_URL?.trim() || ""
 const SHARED_DB_READ_ONLY = process.env.SHARED_DB_READ_ONLY === "1"
+export async function salesWatchQueueEval(script:string,args:string[]) {
+  if(process.env.VERCEL!=="1" || SHARED_DB_READ_ONLY) throw Error("Queue disabled")
+  const cmd=["EVAL",script,"2","saleswatch:{pull}:jobs","saleswatch:{pull}:pending",...args]
+  if(kvConfigured()) return kvCommand<string|null>(cmd)
+  if(redisConfigured()) return redisCommand<string|null>(REDIS_URL,cmd)
+  throw Error("Queue storage unavailable")
+}
 const SHARED_DB_REQUIRE_CENTRAL = process.env.SHARED_DB_REQUIRE_CENTRAL === "1"
 const SHARED_DB_ALLOW_SEED =
   process.env.SHARED_DB_ALLOW_SEED == null

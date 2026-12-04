@@ -123,7 +123,7 @@ export async function GET() {
     }
 
     const sorted = items.sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 120)
-    return NextResponse.json({ source: "금융권 채용공고 텔레그램", channel: "https://t.me/KrFinJobPostings", fetchedAt: new Date().toISOString(), items: sorted }, {
+    return NextResponse.json({ source: "금융권 채용공고 텔레그램", channel: "https://t.me/KrFinJobPostings", fetchedAt: new Date().toISOString(), items: await localPull("job",sorted) }, {
       headers: { "Cache-Control": "no-store" },
     })
   } catch (error) {
@@ -133,3 +133,4 @@ export async function GET() {
     clearTimeout(timeout)
   }
 }
+import { localPull } from "@/lib/sales-watch-local-pull"

@@ -76,7 +76,7 @@ export async function GET(request: Request) {
       thumbnail: item.thumbnail || item.image || item.imageUrl || "",
       publishedAt: item.pubDate || "",
     }})
-    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items })
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: await localPull("news",items) })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
     console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")
@@ -86,3 +86,4 @@ export async function GET(request: Request) {
     clearTimeout(timeout)
   }
 }
+import { localPull } from "@/lib/sales-watch-local-pull"

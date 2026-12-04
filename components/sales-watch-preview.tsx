@@ -246,9 +246,10 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
       setNewsResults(items)
       setNewsTotal(payload.total || 0)
-      setNewsAiLoading(items.length > 0)
+      const pullMode = payload.localPull === true
+      setNewsAiLoading(items.length > 0 && !pullMode)
       setNewsAiError("")
-      if (items.length) {
+      if (items.length && !pullMode) {
         void fetch("/api/sales-watch/news/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
