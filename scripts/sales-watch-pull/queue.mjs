@@ -8,7 +8,7 @@ export function queue(path, leaseMs = 180000) {
   return {
     add(kind,url,title) {
       if (!['news','job'].includes(kind) || typeof title !== 'string' || !title.trim() || title.length > 8000 || !/^https?:$/.test(new URL(url).protocol)) throw Error('invalid signal')
-      const id = createHash('sha256').update(kind+'|'+url).digest('hex')
+      const id = createHash('sha256').update((kind==='job'?'job-v2':kind)+'|'+url).digest('hex')
       db.prepare('INSERT OR IGNORE INTO jobs(id,payload) VALUES (?,?)').run(id,JSON.stringify({kind,url,title}))
       return id
     },
@@ -34,9 +34,11 @@ export function matcher() {
     const owner=r.recommender || r.manager, date=r.date || r.receiptDate || ''
     if(owner && (!owners.has(r.companyName)||date>owners.get(r.companyName).date)) owners.set(r.companyName,{owner,date})
   }
-  return (title,{company,department,reason})=>{
-    if(!company || !title.includes(company)) return {owner:null,terminalCount:null,reason}
+  return (title,{company,department,owner:suggestedOwner,industry:suggestedIndustry,reason})=>{
+    const digitalAssetSignal=/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(title)
+    const allowedOwners=['이상철','신무길','이홍민','정효준','조홍희','정진영','박혜리']
+    if(!company || !title.includes(company)) return {owner:suggestedIndustry==='일반기업'?'이홍민':digitalAssetSignal?'정효준':allowedOwners.includes(suggestedOwner)?suggestedOwner:null,industry:suggestedIndustry==='일반기업'?'일반기업':digitalAssetSignal?'디지털자산':suggestedIndustry||null,terminalCount:null,reason}
     const rows=crm.records.filter(r=>r.company===company && r.department===department && department && title.includes(department) && r.product==='단말기' && r.customerCategory==='계약')
-    return {company,department:rows.length?department:null,owner:owners.get(company)?.owner??null,registeredRows:rows.length?rows.reduce((n,r)=>n+r.recordCount,0):null,terminalCount:null,reason}
+    return {company,department:rows.length?department:null,owner:suggestedIndustry==='일반기업'?'이홍민':digitalAssetSignal?'정효준':owners.get(company)?.owner??(allowedOwners.includes(suggestedOwner)?suggestedOwner:null),industry:suggestedIndustry==='일반기업'?'일반기업':digitalAssetSignal?'디지털자산':suggestedIndustry||null,registeredRows:rows.length?rows.reduce((n,r)=>n+r.recordCount,0):null,terminalCount:null,reason}
   }
 }

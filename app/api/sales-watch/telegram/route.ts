@@ -17,6 +17,7 @@ type TelegramJob = {
   postedAt: string
   deadline: string
   url: string
+  description: string
   telegramUrl: string
 }
 
@@ -26,6 +27,7 @@ function clean(value: string) {
 
 function ownerFor(company: string) {
   const value = company.toLocaleLowerCase()
+  if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(value)) return { owner: "정효준", industry: "디지털자산", reason: "디지털자산 담당영역 · 정효준 배정 기준" }
   if (/정부기관|금융위원회|금융감독원|한국거래소|예탁결제원/.test(value)) return { owner: "신무길", industry: "정부기관", reason: "정부·금융 유관기관 담당영역" }
   if (/공기업|공사|한국전력|한국수자원|한국도로|한국철도/.test(value)) return { owner: "이상철", industry: "공기업", reason: "공기업 담당영역" }
   if (/은행|저축은행/.test(value)) return { owner: "정효준", industry: "은행", reason: "은행 담당영역" }
@@ -86,11 +88,11 @@ export async function GET() {
 
       for (const [index, anchor] of candidates.entries()) {
         const anchorTitle = clean(anchor?.textContent || "")
-        if (/^(기간연장|재공고|수정공고|지원하기|바로가기|원문보기|채용공고)$/i.test(anchorTitle)) continue
+        const generic = /^(기간연장|재공고|수정공고|지원하기|바로가기|원문보기|채용공고|https?:)/i.test(anchorTitle)
         const firstLine = clean(messageText.split(/\n+/)[0] || messageText).slice(0, 180)
-        const title = anchorTitle.length >= 5 ? anchorTitle : firstLine
+        const title = !generic && anchorTitle.length >= 5 ? anchorTitle : firstLine
         if (!isLikelyJob(title, messageText)) continue
-        if (anchor && !isLikelyJob(anchorTitle, anchorTitle) && !/^\[[^\]]+\]/.test(anchorTitle)) continue
+        if (outbound.length > 1 && !generic && !isLikelyJob(anchorTitle, anchorTitle) && !/^\[[^\]]+\]/.test(anchorTitle)) continue
         const key = anchor?.href || `${postId}:${title}`
         if (seen.has(key)) continue
         seen.add(key)
@@ -103,7 +105,7 @@ export async function GET() {
         const titleBracketAt = title.indexOf("[")
         const titleBracketEnd = titleBracketAt >= 0 ? title.indexOf("]", titleBracketAt + 1) : -1
         const cleanTitle = titleBracketEnd >= 0 ? title.slice(titleBracketEnd + 1).trim() : title
-        const owner = ownerFor(company)
+        const owner = ownerFor(`${company} ${sourceText}`)
         const deadline = messageText.match(/(?:~|마감\s*)?(\d{1,2}[./]\d{1,2}(?:\([^)]*\))?|채용\s*시까지)/)?.[1] || ""
         const marketSignal = /(트레이딩|trading|채권|주식운용|파생|ficc|외환|시장리스크|퀀트|데이터|디지털자산|리서치|market|quant)/i.test(`${title} ${messageText}`)
         items.push({
@@ -117,6 +119,7 @@ export async function GET() {
           postedAt,
           deadline,
           url: anchor?.href || telegramUrl,
+          description: outbound.length > 1 ? title : messageText.slice(0, 6500),
           telegramUrl,
         })
       }

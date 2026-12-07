@@ -9,7 +9,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
         const r=await enqueue(kind,item.url,[item.company,item.title,item.description].filter(Boolean).join(" "))
         if(!r)return item
         const detail=[r.reason,r.department,r.registeredRows==null?"부서 미매칭":"CRM 등록 "+r.registeredRows+"행 (실제 대수 미확인)"].filter(Boolean).join(" · ")
-        return {...item,aiOwner:r.owner,aiReason:detail,assignedOwner:r.owner||"미배정",ownerReason:detail}
+        return {...item,aiOwner:r.owner,aiReason:detail,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
       }catch{return item}
     }))
   }
@@ -20,7 +20,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
       const {result}=await r.json()
       if(!result)return {...item,pullAnalysis:null}
       const evidence = result.registeredRows == null ? "부서 매칭 없음" : result.department+" · 단말기 계약 등록 "+result.registeredRows+"행 (실제 대수 미확인)"
-      return kind==="job" ? {...item,pullAnalysis:result,assignedOwner:result.owner||"미배정",ownerReason:[result.reason,evidence].join(" · ")} :
+      return kind==="job" ? {...item,pullAnalysis:result,industry:result.industry || (item as {industry?:string}).industry,assignedOwner:result.owner||"미배정",ownerReason:[result.reason,evidence].join(" · ")} :
         {...item,pullAnalysis:result,aiOwner:result.owner,aiOwnerReason:evidence,aiReason:[result.reason,evidence].join(" · ")}
     }catch{return item}
   }))

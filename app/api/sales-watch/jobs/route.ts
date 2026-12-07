@@ -43,7 +43,7 @@ function classifyFinancialRole(job: SaraminJob) {
   if (/(세일즈\s*&?\s*트레이딩|sales\s*(and|&)\s*trading|s\s*&\s*t|trading|트레이딩|트레이더|파생상품|파생운용|ficc|외환|채권운용|주식운용)/i.test(searchable)) return { title, category: "시장·트레이딩" as const }
   if (/(퀀트|계량분석|금융공학|시장리스크|신용리스크|리스크관리|위험관리|리스크모델|리스크 모델)/i.test(searchable)) return { title, category: "퀀트·리스크" as const }
   if (/(금융데이터|시장데이터|시세|데이터피드|금융정보|디지털자산|가상자산|블록체인|디지털금융)/i.test(searchable)) return { title, category: "금융데이터·디지털자산" as const }
-  return null
+  return { title, category: "금융권 채용" as const }
 }
 
 export async function GET(request: Request) {
@@ -61,7 +61,7 @@ export async function GET(request: Request) {
   url.searchParams.set("keywords", query)
   url.searchParams.set("count", "110")
   url.searchParams.set("sort", "pd")
-  url.searchParams.set("sr", "directhire")
+
   url.searchParams.set("fields", "posting-date,expiration-date")
 
   const controller = new AbortController()

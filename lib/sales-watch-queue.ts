@@ -1,8 +1,8 @@
 import {createHash,randomUUID} from "node:crypto"
 import {salesWatchQueueEval as run} from "./shared-db-store"
 export async function enqueue(kind:string,url:string,title:string){
-  const id=createHash("sha256").update(kind+"|"+url).digest("hex")
-  const v=await run("local j=redis.call('HGET',KEYS[1],ARGV[1]); if j then return j end; redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); redis.call('ZADD',KEYS[2],ARGV[3],ARGV[1]); return ARGV[2]",[id,JSON.stringify({id,payload:{title:title.slice(0,8000)}}),String(Date.now())])
+  const id=createHash("sha256").update((kind==="job"?"job-v2":kind)+"|"+url).digest("hex")
+  const v=await run("local j=redis.call('HGET',KEYS[1],ARGV[1]); if j then return j end; redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); redis.call('ZADD',KEYS[2],ARGV[3],ARGV[1]); return ARGV[2]",[id,JSON.stringify({id,payload:{url,title:title.slice(0,8000)}}),String(Date.now())])
   return v?JSON.parse(v).result:null
 }
 export async function claim(){
