@@ -12,3 +12,5 @@
 .sales-watch-ui section :is(article,button) p { font-size: 14px; line-height: 1.6; }
 .sales-watch-ui section [class*="text-[9px]"], .sales-watch-ui section [class*="text-[10px]"], .sales-watch-ui section [class*="text-[11px]"] { font-size: 13px; line-height: 1.5; }
 .sales-watch-ui .sw-crm-label { order: 1; grid-column: 1 / -1; color: #185448; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+.sales-watch-ui .sw-news-image { grid-row: span 2; width: 100%; max-width: 340px; }
+.sales-watch-ui .sw-news-image > div { aspect-ratio: 16 / 10; }

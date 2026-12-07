@@ -77,7 +77,12 @@ export async function GET(request: Request) {
       thumbnail: item.thumbnail || item.image || item.imageUrl || "",
       publishedAt: item.pubDate || "",
     }})
-    const snapshot = await readSalesWatchCrmSnapshot().catch(() => null)
+    let snapshot = null
+    let crmAvailable = true
+    try { snapshot = await readSalesWatchCrmSnapshot() } catch (error) {
+      crmAvailable = false
+      console.error("Sales Watch CRM snapshot read failed", error instanceof Error ? error.message : "unknown error")
+    }
     const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "")
     const companies = new Map<string, NonNullable<typeof snapshot>["records"]>()
     for (const row of snapshot?.records ?? []) {
@@ -97,7 +102,7 @@ export async function GET(request: Request) {
         }
         labels.push(departments.size ? Array.from(departments, ([dept, count]) => rows[0].company + " · " + dept + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
       }
-      return { ...item, crmLabel: labels.join(" / ") || (snapshot ? "일치 업체 없음" : "자료 조회 불가") }
+      return { ...item, crmLabel: labels.join(" / ") || (!crmAvailable ? "CRM DB 연결 실패" : !snapshot ? "CRM 미등록" : "일치 업체 없음") }
     })
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: await localPull("news",enriched) })
   } catch (error) {

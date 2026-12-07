@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2, ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Filter, LayoutDashboard, LoaderCircle, Newspaper, Search, Settings2, Users, X, Target, BadgeCheck, CircleDot, ExternalLink, CalendarDays, Lightbulb, Image as ImageIcon } from "lucide-react"
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 
-type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 type CompanyOwner = { company: string; owner: string; sector?: boolean }
 type CRMMetadata = { importedAt: string; sourceFileName: string; sourceRowCount: number; companyCount: number; departmentPairCount: number; missingDepartmentCount: number; quantitySource: "explicit" | "row-count" }
 type CRMDraft = { sourceFileName: string; sourceRowCount: number; quantitySource: "explicit" | "row-count"; records: SalesWatchCrmRecord[] }
@@ -56,7 +56,7 @@ function NewsThumbnail({ articleUrl, providedImage, kind }: { articleUrl: string
   }, [articleUrl, failed, image])
 
   const tone = kind === "인사·조직" ? "bg-violet-50 text-violet-400" : kind === "채용" ? "bg-sky-50 text-sky-500" : "bg-emerald-50 text-emerald-500"
-  return <div ref={rootRef} className={`relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-md ${tone}`}>
+  return <div ref={rootRef} className={`relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-md sm:aspect-[4/3] ${tone}`}>
     {image && !failed ? <img src={image} alt="기사 대표 이미지" loading="lazy" className="h-full w-full object-cover" onError={() => setFailed(true)} /> : <div className="flex flex-col items-center gap-1"><ImageIcon className="h-5 w-5" /><span className="text-[9px] font-semibold">이미지 없음</span></div>}
     <span className="absolute left-1.5 top-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">{kind}</span>
   </div>
@@ -260,7 +260,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       const payload = { ...available[0], items: [...unique.values()].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)), total: unique.size }
       if (requestId !== newsRequestId.current) return
 
-      const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
+                  const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
       setNewsResults(items)
       setNewsTotal(payload.total || 0)
       const pullMode = payload.localPull === true
@@ -279,11 +279,11 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
           return analysisResponse.json()
         }).then((analysis) => {
           if (requestId !== newsRequestId.current || !Array.isArray(analysis?.items)) return
-          type NewsAnalysis = { id: number; kind: NewsResult["kind"]; score: number; reason: string; action: string; owner: string; ownerReason: string; crmMatches: NewsResult["crmMatches"] }
+          type NewsAnalysis = { id: number; kind: NewsResult["kind"]; score: number; reason: string; summary: string; action: string; owner: string; ownerReason: string; crmMatches: NewsResult["crmMatches"] }
           const byId = new Map<number, NewsAnalysis>(analysis.items.map((item: NewsAnalysis) => [item.id, item]))
           setNewsResults((current) => current.map((item, id) => {
             const result = byId.get(id)
-            return result ? { ...item, kind: item.kind === "인사·조직" ? item.kind : result.kind, aiScore: result.score, aiReason: result.reason, aiAction: result.action, aiOwner: result.owner, aiOwnerReason: result.ownerReason, crmMatches: result.crmMatches } : item
+            return result ? { ...item, kind: item.kind === "인사·조직" ? item.kind : result.kind, aiScore: result.score, aiReason: result.reason, aiSummary: result.summary, aiAction: result.action, aiOwner: result.owner, aiOwnerReason: result.ownerReason, crmMatches: result.crmMatches } : item
           }))
         }).catch((error) => {
           if (requestId === newsRequestId.current) setNewsAiError(error instanceof Error ? error.message : "AI 분석 서버에 연결하지 못했습니다.")
@@ -470,8 +470,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
                 return <button key={`${item.naverUrl}-${index}`} type="button" onClick={() => setSelectedNews(item)} className="grid w-full grid-cols-[64px_minmax(0,1fr)] gap-3 bg-white px-5 py-3 text-left transition-colors hover:bg-emerald-50/40 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:grid-cols-[80px_minmax(0,1fr)] sm:gap-3">
-                  <NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} />
-                  {"crmLabel" in item && typeof item.crmLabel === "string" && <span className="sw-crm-label">CRM · {item.crmLabel}</span>}
+                  <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
                   <div className="min-w-0 self-center"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI 영업적합 {item.aiScore}</span>}<span className="inline-flex items-center gap-1 text-[10px] text-slate-400"><CalendarDays className="h-3 w-3" />{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{ownerMatch.sector ? `${ownerMatch.company} 업종` : ownerMatch.company} · 담당 {ownerMatch.owner}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">AI 추천 · {item.aiOwner}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">{newsAiLoading ? "AI 담당 분석 중" : "담당 확인 필요"}</span>}</div><h3 className="mt-1 line-clamp-2 text-sm font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-1 line-clamp-1 text-xs leading-5 text-slate-600">{item.description}</p>{!!item.crmMatches?.length && <p className="mt-1 text-[10px] leading-4 text-emerald-800">CRM 부서 후보: {item.crmMatches.slice(0, 2).map((match) => `${match.company} · ${match.department || "부서 미기재"} · ${match.product || "상품 미기재"} 등록 행 ${match.registeredRows}${match.departmentMentioned ? " · 부서명 정확히 일치" : " · 부서명 유사"}`).join(" / ")} <span className="text-slate-500">(실제 단말기 대수 아님)</span></p>}<span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#087f5b]">핵심 요약 보기 <ArrowUpRight className="h-3 w-3" /></span></div>
                 </button>
               })}</div>
@@ -481,20 +480,15 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
             </section>
 
             {selectedNews && (() => {
-              const cleanSummary = selectedNews.description.replace(/\s+/g, " ").trim()
+              const cleanSummary = selectedNews.aiSummary || ""
               const normalizedTitle = selectedNews.title.replace(/\s+/g, " ").trim()
-              const salesAngle = selectedNews.aiAction || (selectedNews.kind === "인사·조직"
-                ? "조직 개편이나 인사 이동으로 담당 업무·예산·데이터 사용자가 바뀌었는지 확인해 보세요."
-                : selectedNews.kind === "채용"
-                  ? "신규 채용 인력의 단말 배정, 시장 데이터 이용 범위, 팀 증원 계획을 확인해 보세요."
-                  : "투자·신사업 추진 과정에서 신규 데이터 소스나 분석 인프라 도입 계획이 있는지 확인해 보세요.")
               const safeArticleUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
               const articleHref = safeArticleUrl(selectedNews.url) || safeArticleUrl(selectedNews.naverUrl)
               const ownerMatch = matchNewsOwner(selectedNews)
               return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedNews(null) }}>
                 <section role="dialog" aria-modal="true" aria-labelledby="news-summary-title" className="max-h-[min(88vh,720px)] w-full max-w-[620px] overflow-y-auto rounded-lg bg-white shadow-2xl">
                   <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4"><div><div className="flex items-center gap-2"><span className="rounded border border-emerald-100 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">{selectedNews.kind}</span><span className="text-[10px] text-slate-400">{selectedNews.publishedAt || "날짜 정보 없음"}</span></div><h2 id="news-summary-title" className="mt-2 text-[16px] font-bold leading-6 text-slate-900">{normalizedTitle}</h2></div><button type="button" onClick={() => setSelectedNews(null)} aria-label="요약 닫기" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
-                  <div className="space-y-4 px-5 py-4">{ownerMatch ? <div className="flex flex-wrap items-center gap-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[11px]"><Building2 className="h-4 w-4 text-blue-700" /><span className="font-semibold text-blue-900">{ownerMatch.sector ? "담당 업종" : "업체 매칭"}: {ownerMatch.company}</span><span className="text-blue-700">담당자: {ownerMatch.owner}</span></div> : selectedNews.aiOwner && selectedNews.aiOwner !== "미배정" ? <div className="rounded-md border border-amber-100 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"><span className="font-semibold">Ollama 담당 추천: {selectedNews.aiOwner}</span><p className="mt-1">{selectedNews.aiOwnerReason}</p></div> : <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">담당자를 확정하기에 근거가 부족합니다. 담당자 확인이 필요합니다.</div>}{selectedNews.aiReason && <div className="rounded-md border border-violet-100 bg-violet-50 px-3 py-2 text-[11px] text-violet-900"><span className="font-bold">Ollama 영업 판단 · {selectedNews.aiScore}/100</span><p className="mt-1">{selectedNews.aiReason}</p></div>}<div><div className="flex items-center gap-2 text-[11px] font-bold text-slate-800"><Newspaper className="h-4 w-4 text-emerald-700" />기사 핵심</div><p className="mt-2 rounded-md bg-slate-50 p-3 text-[12px] leading-6 text-slate-700">{cleanSummary || "검색 결과에 기사 요약이 제공되지 않았습니다. 원문을 확인해주세요."}</p></div><div className="rounded-md border border-[#dcebe5] bg-[#f6fbf8] p-3"><div className="flex items-center gap-2 text-[11px] font-bold text-emerald-800"><Lightbulb className="h-4 w-4" />영업 관점 확인 포인트</div><p className="mt-1.5 text-[11px] leading-5 text-slate-700">{salesAngle}</p><p className="mt-2 border-t border-emerald-100 pt-2 text-[10px] leading-4 text-slate-500">뉴스만으로 실제 구매 의사를 단정할 수 없습니다. 담당자와 고객 확인이 필요한 영업 가설입니다.</p></div></div>
+                  <div className="space-y-4 px-5 py-4">{ownerMatch && <div className="flex items-center gap-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-sm"><Building2 className="h-4 w-4 text-blue-700" /><span className="font-semibold text-blue-900">{ownerMatch.sector ? "담당 업종" : "업체 매칭"}: {ownerMatch.company}</span><span className="text-blue-700">담당자: {ownerMatch.owner}</span></div>}<div><div className="flex items-center gap-2 text-sm font-bold text-slate-800"><Newspaper className="h-4 w-4 text-emerald-700" />Ollama 핵심 요약</div><p className="mt-2 rounded-md bg-slate-50 p-4 text-sm leading-7 text-slate-700">{cleanSummary || (newsAiLoading ? "Ollama가 기사 내용을 요약하고 있습니다." : "Ollama 요약을 아직 사용할 수 없습니다.")}</p></div></div>
                   <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3"><button type="button" onClick={() => setSelectedNews(null)} className="h-9 rounded-md border border-slate-200 px-3 text-[11px] font-semibold text-slate-600">닫기</button>{articleHref && <a href={articleHref} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#087f5b] px-3 text-[11px] font-semibold text-white">기사 원문 <ExternalLink className="h-3.5 w-3.5" /></a>}</div>
                 </section>
               </div>

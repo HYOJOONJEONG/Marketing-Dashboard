@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic"
 
 type NewsInput = { id: number; title: string; description: string; knownOwner?: string }
 type CRMMatch = { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }
-type Analysis = { id: number; kind: "인사·조직" | "채용" | "기타"; score: number; reason: string; action: string; owner: string; ownerReason: string; crmMatches: CRMMatch[] }
+type Analysis = { id: number; kind: "인사·조직" | "채용" | "기타"; score: number; reason: string; summary: string; action: string; owner: string; ownerReason: string; crmMatches: CRMMatch[] }
 
 function normalize(value: string) {
   return value.toLocaleLowerCase().replace(/[\s·.,()（）\-_/]/g, "")
@@ -71,7 +71,7 @@ export async function POST(request: Request) {
 담당자 기준: ${owners}
 디지털자산·가상자산·블록체인·토큰증권 관련 기사와 부서는 기존 업체 담당 정보와 무관하게 담당자 정효준으로 배정하세요. 그 외에는 특정 고객사 기존 담당자(knownOwner)를 우선하고, 없으면 위 담당영역 기준으로 배정하세요. ownerReason에는 어떤 업종/표현으로 배정했는지 짧게 적으세요.
 CRM은 회사/부서별 상품 등록 행수입니다. 수량 열이 없는 원본이므로 행수를 실제 단말기 대수라고 표현하지 마세요. 기사에서 회사/부서명이 일치하면 CRM 정보를 참고하세요.
-응답은 반드시 JSON 객체 {"items":[...]}만 반환하세요. 배열 원소 형식: {id,kind("인사·조직"|"채용"|"기타"),score(0~100),reason(25자 이내),action(30자 이내),owner,ownerReason(30자 이내)}. knownOwner는 우선 유지, 근거가 약하면 미배정. 채용·인력충원·조직신설/확대·임원인사처럼 명시적인 변화가 없고 일반 영업/상품/시장 뉴스라면 kind="기타", score는 0~35로 제한하세요. CRM에 기존 부서나 상품이 있다는 사실만으로 현재 영업기회를 높게 평가하지 마세요. 명시적 변화 신호가 있고 CRM 부서까지 연관될 때만 70점 이상을 부여하세요.
+응답은 반드시 JSON 객체 {"items":[...]}만 반환하세요. 배열 원소 형식: {id,kind("인사·조직"|"채용"|"기타"),score(0~100),reason(25자 이내),summary(기사 내용 2~3문장 요약),action(30자 이내),owner,ownerReason(30자 이내)}. knownOwner는 우선 유지, 근거가 약하면 미배정. 채용·인력충원·조직신설/확대·임원인사처럼 명시적인 변화가 없고 일반 영업/상품/시장 뉴스라면 kind="기타", score는 0~35로 제한하세요. CRM에 기존 부서나 상품이 있다는 사실만으로 현재 영업기회를 높게 평가하지 마세요.
 입력: ${JSON.stringify(crmEvidence)}`
 
   const configuredBase = process.env.OLLAMA_BASE_URL?.trim()
@@ -118,6 +118,7 @@ CRM은 회사/부서별 상품 등록 행수입니다. 수량 열이 없는 원�
         kind,
         score: Math.max(0, Math.min(100, Math.round(Number(entry.score) || 0))),
         reason: String(entry.reason || "").slice(0, 100),
+        summary: String(entry.summary || "").slice(0, 600),
         action: String(entry.action || "").slice(0, 120),
         owner: /디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(`${source.title} ${source.description}`) ? "정효준" : source.knownOwner || (allowedOwners.includes(String(entry.owner)) ? String(entry.owner) : "미배정"),
         ownerReason: /디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(`${source.title} ${source.description}`) ? "디지털자산 담당영역 · 정효준 배정" : String(source.knownOwner ? "2026 유형분석의 업체별 기존 담당자 매칭" : entry.ownerReason || "").slice(0, 100),
