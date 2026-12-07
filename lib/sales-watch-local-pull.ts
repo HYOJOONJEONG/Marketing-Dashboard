@@ -2,16 +2,18 @@ export async function localPull<T extends {url:string; title:string; company?:st
   if(!process.env.SW_WORKER_KEY)return items
   if(process.env.NODE_ENV!=="development"){
     if(process.env.VERCEL!=="1")return items
-    const {enqueue}=await import("./sales-watch-queue")
-    return Promise.all(items.map(async item=>{
-      if(!item.url)return item
-      try{
-        const r=await enqueue(kind,item.url,[item.company,item.title,item.description].filter(Boolean).join(" "))
+    const {enqueueBatch}=await import("./sales-watch-queue")
+    try {
+      const valid = items.filter(item => item.url)
+      const results = await enqueueBatch(kind,valid)
+      const byUrl = new Map(valid.map((item,index) => [item.url, results[index]] as const))
+      return items.map(item => {
+        const r=byUrl.get(item.url)
         if(!r)return item
         const detail=[r.reason,r.department,r.registeredRows==null?"부서 미매칭":"CRM 등록 "+r.registeredRows+"행 (실제 대수 미확인)"].filter(Boolean).join(" · ")
         return {...item,aiOwner:r.owner,aiReason:detail,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
-      }catch{return item}
-    }))
+      })
+    } catch { return items }
   }
   return Promise.all(items.map(async item=>{
     try {

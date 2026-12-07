@@ -1,9 +1,29 @@
 import {createHash,randomUUID} from "node:crypto"
 import {salesWatchQueueEval as run} from "./shared-db-store"
-export async function enqueue(kind:string,url:string,title:string){
-  const id=createHash("sha256").update((kind==="job"?"job-v2":kind)+"|"+url).digest("hex")
-  const v=await run("local j=redis.call('HGET',KEYS[1],ARGV[1]); if j then return j end; redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); redis.call('ZADD',KEYS[2],ARGV[3],ARGV[1]); return ARGV[2]",[id,JSON.stringify({id,payload:{url,title:title.slice(0,8000)}}),String(Date.now())])
-  return v?JSON.parse(v).result:null
+// One queue round trip per page. Preserve existing job IDs, leases and results.
+export async function enqueueBatch(kind:string, items:{url:string;title:string;company?:string;description?:string}[]) {
+  if (!items.length) return []
+  const args = [String(Date.now())]
+  for (const item of items) {
+    const id = createHash("sha256").update((kind === "job" ? "job-v2" : kind) + "|" + item.url).digest("hex")
+    const title = [item.company,item.title,item.description].filter(Boolean).join(" ").slice(0,8000)
+    args.push(id, JSON.stringify({id,payload:{url:item.url,title}}))
+  }
+  const result = await run(`
+    local results = {}
+    for i = 2, #ARGV, 2 do
+      local stored = redis.call('HGET',KEYS[1],ARGV[i])
+      if stored then
+        results[#results+1] = cjson.decode(stored).result or cjson.null
+      else
+        redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1])
+        redis.call('ZADD',KEYS[2],ARGV[1],ARGV[i])
+        results[#results+1] = cjson.null
+      end
+    end
+    return cjson.encode(results)
+  `, args)
+  return JSON.parse(result || "[]")
 }
 export async function claim(){
   const v=await run("local id=redis.call('ZRANGEBYSCORE',KEYS[2],'-inf',ARGV[1],'LIMIT',0,1)[1]; if not id then return nil end; local j=cjson.decode(redis.call('HGET',KEYS[1],id)); j.token=ARGV[2]; local s=cjson.encode(j); redis.call('HSET',KEYS[1],id,s); redis.call('ZADD',KEYS[2],ARGV[3],id); return s",[String(Date.now()),randomUUID(),String(Date.now()+180000)])

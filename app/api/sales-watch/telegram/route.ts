@@ -61,7 +61,7 @@ export async function GET() {
     const response = await fetch("https://t.me/s/KrFinJobPostings", {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; SalesWatch/1.0)", Accept: "text/html" },
       signal: controller.signal,
-      cache: "no-store",
+      next: { revalidate: 120 },
     })
     if (!response.ok) return NextResponse.json({ error: `텔레그램 채널을 읽지 못했습니다. (HTTP ${response.status})` }, { status: 502 })
     const html = await response.text()
