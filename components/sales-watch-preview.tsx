@@ -98,6 +98,8 @@ const statusStyles: Record<Signal["status"], string> = {
   "완료": "border-emerald-200 bg-emerald-50 text-emerald-700",
 }
 
+let recentJobs: { userId: string; at: number; items: TelegramJob[] } | undefined
+
 export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser }: { embedded?: boolean; currentUser?: { id: string; name: string; role: string; assignedIndustries: string[] } }) {
   const [signals, setSignals] = useState<Signal[]>(embedded ? [] : initialSignals)
   const [query, setQuery] = useState("")
@@ -121,7 +123,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [financeCategory, setFinanceCategory] = useState<FinanceJobCategory>("퀀트·리스크")
   const [financeLoading, setFinanceLoading] = useState(false)
   const [financeError, setFinanceError] = useState("")
-  const [telegramJobs, setTelegramJobs] = useState<TelegramJob[]>([])
+  const userId = embeddedUser?.id
+  const cached = userId && recentJobs?.userId === userId && Date.now() - recentJobs.at < 120000 ? recentJobs : undefined
+  const [telegramJobs, setTelegramJobs] = useState<TelegramJob[]>(() => cached?.items ?? [])
   const [telegramLoading, setTelegramLoading] = useState(true)
   const [telegramError, setTelegramError] = useState("")
   const [jobOwnerFilter, setJobOwnerFilter] = useState<"mine" | "all">("all")
@@ -223,7 +227,11 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
         const response = await fetch("/api/sales-watch/telegram", { cache: "no-store" })
         const payload = await response.json()
         if (!response.ok) throw new Error(payload.error || "텔레그램 채용공고를 불러오지 못했습니다.")
-        if (!cancelled) setTelegramJobs(Array.isArray(payload.items) ? payload.items : [])
+        if (!cancelled) {
+          const items = Array.isArray(payload.items) ? payload.items : []
+          if (userId) recentJobs = { userId, at: Date.now(), items }
+          setTelegramJobs(items)
+        }
       } catch (error) {
         if (!cancelled) setTelegramError(error instanceof Error ? error.message : "텔레그램 채용공고를 불러오지 못했습니다.")
       } finally { if (!cancelled) setTelegramLoading(false) }
@@ -231,7 +239,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     void loadTelegramJobs()
     const timer = window.setInterval(() => { void loadTelegramJobs() }, 15 * 60 * 1000)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [])
+  }, [userId])
 
   const requestNews = async (term: string) => {
     const requestId = ++newsRequestId.current
