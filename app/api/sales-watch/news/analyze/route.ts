@@ -99,7 +99,7 @@ CRM은 회사/부서별 상품 등록 행수입니다. 수량 열이 없는 원�
         stream: false,
         format: "json",
         keep_alive: "5m",
-        options: { temperature: 0, num_predict: 360, num_ctx: 4096 },
+        options: { temperature: 0, num_predict: 700, num_ctx: 4096 },
       }),
     })
     if (!response.ok) return NextResponse.json({ error: "Ollama 분석 요청에 실패했습니다." }, { status: 502 })
