@@ -11,7 +11,8 @@ export async function localPull<T extends {url:string; title:string; company?:st
         const r=byUrl.get(item.url)
         if(!r)return item
         const detail=[r.reason,r.department,r.registeredRows==null?"부서 미매칭":"CRM 등록 "+r.registeredRows+"행 (실제 대수 미확인)"].filter(Boolean).join(" · ")
-        return {...item,aiOwner:r.owner,aiReason:detail,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
+        const crmMatches = r.registeredRows == null ? [] : [{company:r.company, department:r.department, product:"단말기", registeredRows:r.registeredRows}]
+        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
       })
     } catch { return items }
   }
