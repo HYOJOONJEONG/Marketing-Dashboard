@@ -12,6 +12,5 @@
 .sales-watch-ui section :is(article,button) p { font-size: 14px; line-height: 1.6; }
 .sales-watch-ui section [class*="text-[9px]"], .sales-watch-ui section [class*="text-[10px]"], .sales-watch-ui section [class*="text-[11px]"] { font-size: 13px; line-height: 1.5; }
 .sales-watch-ui .sw-crm-label { color: #185448; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
-.sales-watch-ui .sw-news-image { width: 92px; max-width: 112px; }
-.sales-watch-ui .sw-news-image > div { aspect-ratio: 1 / 1; }
+.sales-watch-ui .sw-news-image { width: 100%; max-width: none; }
 .sales-watch-ui .sw-news-image > div { aspect-ratio: 16 / 10; }
