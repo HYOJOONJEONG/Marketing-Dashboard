@@ -38,7 +38,7 @@ async function post(body){
 do {
   try {
     const job=await post({op:'claim'})
-    if(!job){if(process.argv.includes('--once')) break;await sleep(10000);continue}
+    if(!job){if(process.argv.includes('--once')) break;await sleep(3000);continue}
     process.send?.({claimed:job.id})
     const original = await originalText(job.payload)
     const instruction = '기사 내용의 핵심 사실을 한국어 2~3문장으로 summary에 작성. 영업 조언은 요약에 넣지 말 것. 제목의 주체를 우선하고 관련 기사나 단순 인용 기관은 주체로 보지 말 것.'
@@ -50,7 +50,13 @@ do {
     const summary = typeof result.summary === 'string' ? result.summary.trim().slice(0,600) : ''
     if(job.payload.kind==='news-summary-v1' && !summary) throw Error('Ollama returned no summary')
     const sourceCharacters = original === job.payload.title ? original.length : original.length-job.payload.title.length-1
-    await post({op:'finish',id:job.id,token:job.token,result:{...(match?match(original,result):result),summary,model:process.env.SW_LOCAL_MODEL||'qwen2.5:latest',sourceCharacters,sourceType:original===job.payload.title?'검색 설명':'기사 원문'}})
+    const matched = match?match(original,result):result
+    if (/신한\s*(?:라이프|생명)/.test(job.payload.title) && /신한\s*(?:라이프|생명)/.test(result.company || "")) {
+      matched.owner = '박혜리'
+      matched.industry = '보험'
+    }
+    await post({op:'finish',id:job.id,token:job.token,result:{...matched,summary,model:process.env.SW_LOCAL_MODEL||'qwen2.5:latest',sourceCharacters,sourceType:original===job.payload.title?'검색 설명':'기사 원문'}})
+    console.info('Completed', job.id, job.payload.kind, sourceCharacters)
   }catch(e){if(process.argv.includes('--once')) throw e;console.error(e.message);await sleep(10000)}
 }while(!process.argv.includes('--once'))
 import territories from '../../lib/sales-watch-territories.json' with { type: 'json' }

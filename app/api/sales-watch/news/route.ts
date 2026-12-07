@@ -104,7 +104,7 @@ export async function GET(request: Request) {
       }
       return { ...item, crmLabel: labels.join(" / ") || (!crmAvailable ? "CRM DB 연결 실패" : !snapshot ? "CRM 미등록" : "일치 업체 없음") }
     })
-    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: await localPull("news",enriched) })
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: enriched })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
     console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")
@@ -114,4 +114,3 @@ export async function GET(request: Request) {
     clearTimeout(timeout)
   }
 }
-import { localPull } from "@/lib/sales-watch-local-pull"

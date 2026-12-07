@@ -10,12 +10,12 @@ import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 async function requestArticleSummary(item: NewsResult, knownOwner: string | undefined, signal: AbortSignal) {
   const body = JSON.stringify({ items: [{ id: 0, title: item.title, description: item.description, url: item.naverUrl?.startsWith("https://n.news.naver.com/") ? item.naverUrl : item.url || item.naverUrl, knownOwner }] })
-  for (let attempt = 0; attempt < 20; attempt++) {
+  for (let attempt = 0; attempt < 33; attempt++) {
     const response = await fetch("/api/sales-watch/news/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal })
     const result = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(result.error || "AI 요약을 불러오지 못했습니다.")
     if (response.status !== 202) return result
-    await new Promise(resolve => setTimeout(resolve, 6000))
+    await new Promise(resolve => setTimeout(resolve, attempt < 5 ? 2000 : 4000))
   }
   throw new Error("PC 분석 대기 중입니다. PC 작업기가 실행 중인지 확인하고 기사를 다시 열어주세요.")
 }
@@ -344,6 +344,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     const rawText = `${item.title} ${item.description}`
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
+    if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
     const namedCompany = rawText.match(/(?:\[([^\]]{2,30})\]|([가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)))/)?.slice(1).find(Boolean)
     if (namedCompany) {
       const exactOwner = [...companyOwners].sort((a, b) => b.company.length - a.company.length).find(({ company }) => namedCompany.includes(company) || company.includes(namedCompany))
