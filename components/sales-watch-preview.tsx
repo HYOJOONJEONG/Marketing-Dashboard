@@ -248,9 +248,15 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     setNewsLoading(true)
     setNewsError("")
     try {
-      const response = await fetch(`/api/sales-watch/news?query=${encodeURIComponent(searchTerm)}&display=100`, { cache: "no-store" })
-      const payload = await response.json()
-      if (!response.ok) throw new Error(payload.error || "뉴스를 불러오지 못했습니다.")
+      const terms = !term.trim() || term === "금융" ? ["금융", "금융 인사", "은행 조직개편"] : [searchTerm]
+      const responses = await Promise.all(terms.map(query => fetch(`/api/sales-watch/news?query=${encodeURIComponent(query)}&display=100`, { cache: "no-store" })))
+      const available = await Promise.all(responses.filter(response => response.ok).map(response => response.json()))
+      if (!available.length) throw new Error("뉴스를 불러오지 못했습니다.")
+      const unique = new Map<string, NewsResult>()
+      for (const result of available) for (const item of result.items || []) unique.set(item.url || item.naverUrl, item)
+      const payload = { ...available[0], items: [...unique.values()].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)), total: unique.size }
+      if (requestId !== newsRequestId.current) return
+
       const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
       setNewsResults(items)
       setNewsTotal(payload.total || 0)
@@ -274,7 +280,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
           const byId = new Map<number, NewsAnalysis>(analysis.items.map((item: NewsAnalysis) => [item.id, item]))
           setNewsResults((current) => current.map((item, id) => {
             const result = byId.get(id)
-            return result ? { ...item, kind: result.kind, aiScore: result.score, aiReason: result.reason, aiAction: result.action, aiOwner: result.owner, aiOwnerReason: result.ownerReason, crmMatches: result.crmMatches } : item
+            return result ? { ...item, kind: item.kind === "인사·조직" ? item.kind : result.kind, aiScore: result.score, aiReason: result.reason, aiAction: result.action, aiOwner: result.owner, aiOwnerReason: result.ownerReason, crmMatches: result.crmMatches } : item
           }))
         }).catch((error) => {
           if (requestId === newsRequestId.current) setNewsAiError(error instanceof Error ? error.message : "AI 분석 서버에 연결하지 못했습니다.")
@@ -284,8 +290,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       }
     } catch (error) {
       setNewsError(error instanceof Error ? error.message : "뉴스를 불러오지 못했습니다.")
-      setNewsResults([])
-      setNewsTotal(0)
+
       setNewsAiLoading(false)
     } finally { setNewsLoading(false) }
   }
@@ -342,9 +347,10 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     if (/기업|법인|제조|it|데이터|플랫폼/i.test(rawText)) return { company: "기업", owner: "이홍민", sector: true }
     return undefined
   }
+  const resolveNewsOwner = (item: NewsResult) => matchNewsOwner(item)?.owner || item.aiOwner || item.assignedOwner
   const categorizedNews = newsResults.filter(item =>
     (newsCategory === "전체" || item.kind === newsCategory) &&
-    (jobOwnerFilter === "all" || !currentUser || (matchNewsOwner(item)?.owner || item.aiOwner || item.assignedOwner) === currentUser.name))
+    (jobOwnerFilter === "all" || !currentUser || (!resolveNewsOwner(item) || resolveNewsOwner(item) === "미배정" || resolveNewsOwner(item) === currentUser.name)))
   const visibleFinanceJobs = financeJobs.filter((job) => financeCategory === "전체 금융 시그널" || job.category === financeCategory)
   const visibleTelegramJobs = telegramJobs.map((job) => {
     const text = `${job.company} ${job.title}`
@@ -440,7 +446,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
 
             <div className="mt-4 flex items-center gap-3"><div role="group" aria-label="뉴스와 채용 담당영역 필터" className="inline-flex rounded-md bg-slate-100 p-1"><button type="button" aria-pressed={jobOwnerFilter === "mine"} onClick={() => setJobOwnerFilter("mine")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "mine" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>내 담당</button><button type="button" aria-pressed={jobOwnerFilter === "all"} onClick={() => setJobOwnerFilter("all")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>전체</button></div></div>
             <div className="flex flex-col gap-6">
-            <section aria-label="네이버 뉴스" className="overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
+            <section aria-label="네이버 뉴스" className="overflow-hidden rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-100 bg-emerald-50/70 px-5 py-4 sm:px-6">
                 <div className="flex items-center gap-2"><Newspaper className="h-4 w-4 text-emerald-700" /><h2 className="text-lg font-bold text-emerald-950">{jobOwnerFilter === "mine" ? "내 영역 뉴스" : "전체 뉴스"}</h2><span className="text-[10px] text-slate-400">{newsLoading ? "불러오는 중" : `${categorizedNews.length}건`}</span>{newsAiLoading && <span className="inline-flex items-center gap-1 rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700"><LoaderCircle className="h-3 w-3 animate-spin" />AI 분석 중</span>}</div>
                 <div role="tablist" aria-label="뉴스 유형" className="inline-flex items-center rounded-md bg-slate-100 p-1">
@@ -454,17 +460,17 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               </form>
               {newsError && <p role="alert" className="mx-4 mb-3 text-[12px] text-rose-700 sm:mx-5">{newsError}</p>}
               {!!newsResults.length && <div className="border-t border-slate-100">
-                <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {newsTotal || newsResults.length}건</span><span>최신순</span></div>
-                <div className="grid grid-cols-1 gap-2 bg-slate-50/60 p-2 sm:p-3">{categorizedNews.map((item, index) => {
+                <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {newsTotal || newsResults.length}건</span><span>담당 확인 전 기사 포함 · 최신순</span></div>
+                <div className="grid grid-cols-1 divide-y divide-slate-100 bg-white">{categorizedNews.map((item, index) => {
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
-                return <button key={`${item.naverUrl}-${index}`} type="button" onClick={() => setSelectedNews(item)} className="grid w-full grid-cols-[64px_minmax(0,1fr)] gap-3 rounded-lg border border-slate-200 bg-white p-3 text-left transition-colors hover:border-emerald-400 hover:bg-emerald-50/30 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:grid-cols-[80px_minmax(0,1fr)] sm:gap-3">
+                return <button key={`${item.naverUrl}-${index}`} type="button" onClick={() => setSelectedNews(item)} className="grid w-full grid-cols-[64px_minmax(0,1fr)] gap-3 bg-white px-5 py-3 text-left transition-colors hover:bg-emerald-50/40 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:grid-cols-[80px_minmax(0,1fr)] sm:gap-3">
                   <NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} />
                   <div className="min-w-0 self-center"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI 영업적합 {item.aiScore}</span>}<span className="inline-flex items-center gap-1 text-[10px] text-slate-400"><CalendarDays className="h-3 w-3" />{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{ownerMatch.sector ? `${ownerMatch.company} 업종` : ownerMatch.company} · 담당 {ownerMatch.owner}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">AI 추천 · {item.aiOwner}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">{newsAiLoading ? "AI 담당 분석 중" : "담당 확인 필요"}</span>}</div><h3 className="mt-1 line-clamp-2 text-sm font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-1 line-clamp-1 text-xs leading-5 text-slate-600">{item.description}</p>{!!item.crmMatches?.length && <p className="mt-1 text-[10px] leading-4 text-emerald-800">CRM 부서 후보: {item.crmMatches.slice(0, 2).map((match) => `${match.company} · ${match.department || "부서 미기재"} · ${match.product || "상품 미기재"} 등록 행 ${match.registeredRows}${match.departmentMentioned ? " · 부서명 정확히 일치" : " · 부서명 유사"}`).join(" / ")} <span className="text-slate-500">(실제 단말기 대수 아님)</span></p>}<span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#087f5b]">핵심 요약 보기 <ArrowUpRight className="h-3 w-3" /></span></div>
                 </button>
               })}</div>
-                {!categorizedNews.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">이 검색어에서 {newsCategory} 기사로 분류된 결과가 없습니다. 회사명을 확인하거나 전체 탭을 살펴보세요.</p>}
+                {!categorizedNews.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">현재 필터에 맞는 기사가 없습니다. 상단 전체 담당영역 또는 전체 뉴스 탭에서 확인해주세요.</p>}
               </div>}
               {!newsError && !newsResults.length && !newsLoading && <p className="px-4 py-5 text-center text-[11px] text-slate-500 sm:px-5">표시할 뉴스가 없습니다. 검색어를 바꿔 다시 찾아보세요.</p>}
             </section>
@@ -489,7 +495,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               </div>
             })()}
 
-            <section aria-label="텔레그램 금융권 채용공고" className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+            <section aria-label="텔레그램 금융권 채용공고" className="overflow-hidden rounded-xl border border-slate-200 border-t-4 border-t-blue-600 bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8edf4] bg-[#f8faff] px-4 py-4 sm:px-5">
                 <div className="min-w-0"><div className="flex items-center gap-2"><BriefcaseBusiness className="h-4 w-4 text-[#2456a6]" /><span className="text-[10px] font-bold uppercase tracking-wide text-[#2456a6]">TELEGRAM · FINANCE JOBS</span></div><h2 className="mt-1 text-lg font-bold text-blue-950">{jobOwnerFilter === "mine" ? "내 영역 채용공고" : "전체 채용공고"}</h2><p className="mt-1 text-[11px] text-slate-600">KrFinJobPostings 최신 게시글 · {currentUser?.name ? `${currentUser.name} 담당영역 우선` : sessionReady ? "로그인 정보 없음 · 전체 담당영역 표시" : "로그인 사용자 확인 중"}</p></div>
                 <div className="flex items-center gap-2"><div className="text-right"><div className="text-[16px] font-bold tabular-nums text-slate-900">{visibleTelegramJobs.length}<span className="ml-1 text-[10px] font-medium">건</span></div><div className="text-[10px] text-slate-500">{telegramLoading ? "새 공고 확인 중" : jobOwnerFilter === "mine" && currentUser ? "내 담당영역" : "전체 공고"}</div></div></div>
@@ -497,7 +503,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               {telegramError && <div role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">{telegramError}<span className="ml-2 text-rose-600">잠시 후 자동으로 다시 확인합니다.</span></div>}
               {telegramLoading && !telegramJobs.length && <div className="flex items-center justify-center gap-2 px-4 py-10 text-[12px] text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />텔레그램 채용공고를 불러오는 중입니다.</div>}
               {!telegramLoading && !telegramError && !visibleTelegramJobs.length && <div className="px-4 py-10 text-center text-[12px] text-slate-500">{!sessionReady ? "로그인 담당영역을 확인하고 있습니다." : jobOwnerFilter === "mine" && currentUser ? "내 담당영역에 해당하는 최신 공고가 없습니다. 전체 공고에서 확인할 수 있습니다." : "현재 확인할 채용공고가 없습니다."}</div>}
-              {!!visibleTelegramJobs.length && <div className="grid grid-cols-1 gap-2 bg-slate-50/60 p-2 sm:p-3">{visibleTelegramJobs.map((job) => <article key={job.id} className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_240px]">
+              {!!visibleTelegramJobs.length && <div className="grid grid-cols-1 gap-2 bg-slate-50/60 p-2 sm:p-3">{visibleTelegramJobs.map((job) => <article key={job.id} className="grid gap-2 bg-white px-5 py-3 sm:grid-cols-[minmax(0,1fr)_240px]">
                 <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-sky-100 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">{job.category}</span>{job.industry && <span className="text-[10px] text-slate-500">{job.industry}</span>}<span className="text-[10px] text-slate-400">{job.postedAt ? new Date(job.postedAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "게시일 미표기"}</span></div><h3 className="mt-1 text-sm font-bold text-slate-900">{job.company}</h3><p className="mt-1 text-sm font-medium leading-5 text-slate-800">{job.title}</p>{job.deadline && <p className="mt-1 text-[10px] text-slate-500">공고 내 마감 표기: {job.deadline}</p>}</div>
                 <div className="flex flex-col justify-between gap-1 rounded-md bg-blue-50/50 px-3 py-2"><div><div className="text-[10px] font-bold text-[#2456a6]">담당자 배정</div><p className="mt-1 text-[12px] font-bold text-slate-900">{job.assignedOwner === "미배정" ? "담당 확인 필요" : `${job.assignedOwner === "이홍민" ? "이홍민 부장" : job.assignedOwner}${job.assignedOwner === currentUser?.name ? " · 내 담당" : ""}`}</p></div><div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2"><a href={job.telegramUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-semibold text-slate-600 hover:underline">텔레그램 원문</a><a href={job.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2456a6] hover:underline">채용 원문 <ArrowUpRight className="h-3 w-3" /></a></div></div>
                 {job.crmLabel && <div className="border-t border-dashed border-slate-200 pt-1 text-xs text-emerald-800 sm:col-span-2">{job.crmMatchLevel} · {job.crmLabel} · 담당 {job.assignedOwner} <span className="text-slate-500">(등록 건수 기준)</span></div>}
