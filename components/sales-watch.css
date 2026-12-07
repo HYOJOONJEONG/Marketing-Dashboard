@@ -12,5 +12,13 @@
 .sales-watch-ui section :is(article,button) p { font-size: 14px; line-height: 1.6; }
 .sales-watch-ui section [class*="text-[9px]"], .sales-watch-ui section [class*="text-[10px]"], .sales-watch-ui section [class*="text-[11px]"] { font-size: 13px; line-height: 1.5; }
 .sales-watch-ui .sw-crm-label { color: #185448; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
-.sales-watch-ui .sw-news-image { width: 100%; max-width: none; }
+.sales-watch-ui .sw-news-image { width: 100%; max-width: 160px; }
 .sales-watch-ui .sw-news-image > div { aspect-ratio: 16 / 10; }
+.sales-watch-ui section[aria-label="네이버 뉴스"] button:has(.sw-news-image) {
+  grid-template-columns: clamp(80px, 14vw, 160px) minmax(0, 1fr);
+  gap: clamp(12px, 2vw, 24px);
+  padding-block: 16px;
+}
+.sales-watch-ui section[aria-label="네이버 뉴스"] button:has(.sw-news-image) :is(h3,p) {
+  overflow-wrap: anywhere;
+}

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import territories from "@/lib/sales-watch-territories.json"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
+import { enqueueBatch } from "@/lib/sales-watch-queue"
 import dns from "node:dns/promises"
 import { isIP } from "node:net"
 
@@ -127,6 +128,19 @@ export async function POST(request: Request) {
   }
   if (!items.length) return NextResponse.json({ items: [] })
 
+  if (process.env.NODE_ENV === "production") {
+    if (!process.env.SW_WORKER_KEY) return NextResponse.json({ error: "PC 분석 작업기 인증이 설정되지 않았습니다." }, { status: 503 })
+    const item = items[0]
+    if (!item || typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048) return NextResponse.json({ error: "기사 주소를 확인해주세요." }, { status: 400 })
+    try {
+      const [result] = await enqueueBatch("news-summary-v1", [{url: item.url, title: String(item.title || "").slice(0,240), description: String(item.description || "").slice(0,320)}])
+      if (!result?.summary) return NextResponse.json({ pending: true }, { status: 202 })
+      return NextResponse.json({ model: result.model, items: [{ ...result, id: item.id, owner: result.owner || "미배정", ownerReason: result.reason, crmMatches: result.registeredRows == null ? [] : [{ company: result.company, department: result.department, product: "단말기", registeredRows: result.registeredRows }] }] })
+    } catch {
+      return NextResponse.json({ error: "PC 분석 작업함에 연결하지 못했습니다." }, { status: 503 })
+    }
+  }
+
   const safeItems = await Promise.all(items.map(async (item, index) => ({
     id: Number.isInteger(item.id) ? item.id : index,
     title: String(item.title || "").slice(0, 240),
@@ -166,7 +180,7 @@ CRM은 회사/부서별 상품 등록 행수입니다. 수량 열이 없는 원�
   let ollamaUrl: URL
   try {
     ollamaUrl = new URL(ollamaBase)
-    if (process.env.NODE_ENV === "production" && ollamaUrl.protocol !== "https:") throw new Error("HTTPS required")
+    if (ollamaUrl.protocol !== "https:" && !(process.env.NODE_ENV === "development" && ollamaUrl.protocol === "http:" && ollamaUrl.hostname === "127.0.0.1")) throw new Error("HTTPS required except for local development loopback")
   } catch {
     return NextResponse.json({ error: "운영 Ollama 연결은 HTTPS 주소로 설정해야 합니다." }, { status: 503 })
   }

@@ -27,7 +27,9 @@ export function queue(path, leaseMs = 180000) {
 }
 const read = name => JSON.parse(readFileSync(new URL('../../data/'+name,import.meta.url),'utf8'))
 export function matcher() {
-  const crm=JSON.parse(read('.sales-watch-local-store.json').kv_store.sales_watch_crm_snapshot.value)
+  let crm = {records:[]}
+  try { crm=JSON.parse(read('.sales-watch-local-store.json').kv_store.sales_watch_crm_snapshot.value) }
+  catch { console.warn('Local CRM snapshot unavailable; CRM matches will be omitted.') }
   const a=read('type-analysis-source.json')
   const owners=new Map()
   for(const r of [...a.newReplacement.records,...a.terminationType.records]){
@@ -38,7 +40,8 @@ export function matcher() {
     const digitalAssetSignal=/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(title)
     const allowedOwners=['이상철','신무길','이홍민','정효준','조홍희','정진영','박혜리']
     if(!company || !title.includes(company)) return {owner:suggestedIndustry==='일반기업'?'이홍민':digitalAssetSignal?'정효준':allowedOwners.includes(suggestedOwner)?suggestedOwner:null,industry:suggestedIndustry==='일반기업'?'일반기업':digitalAssetSignal?'디지털자산':suggestedIndustry||null,terminalCount:null,reason}
-    const rows=crm.records.filter(r=>r.company===company && r.department===department && department && title.includes(department) && r.product==='단말기' && r.customerCategory==='계약')
+    const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+    const rows=crm.records.filter(r=>normalize(r.company)===normalize(company) && normalize(r.department)===normalize(department) && department && normalize(title).includes(normalize(department)) && r.product==='단말기' && r.customerCategory==='계약')
     return {company,department:rows.length?department:null,owner:suggestedIndustry==='일반기업'?'이홍민':digitalAssetSignal?'정효준':owners.get(company)?.owner??(allowedOwners.includes(suggestedOwner)?suggestedOwner:null),industry:suggestedIndustry==='일반기업'?'일반기업':digitalAssetSignal?'디지털자산':suggestedIndustry||null,registeredRows:rows.length?rows.reduce((n,r)=>n+r.recordCount,0):null,terminalCount:null,reason}
   }
 }

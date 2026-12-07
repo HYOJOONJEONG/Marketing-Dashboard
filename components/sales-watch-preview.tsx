@@ -8,6 +8,18 @@ import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 
 type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+async function requestArticleSummary(item: NewsResult, knownOwner: string | undefined, signal: AbortSignal) {
+  const body = JSON.stringify({ items: [{ id: 0, title: item.title, description: item.description, url: item.naverUrl?.startsWith("https://n.news.naver.com/") ? item.naverUrl : item.url || item.naverUrl, knownOwner }] })
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const response = await fetch("/api/sales-watch/news/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.error || "AI 요약을 불러오지 못했습니다.")
+    if (response.status !== 202) return result
+    await new Promise(resolve => setTimeout(resolve, 6000))
+  }
+  throw new Error("PC 분석 대기 중입니다. PC 작업기가 실행 중인지 확인하고 기사를 다시 열어주세요.")
+}
+
 type CompanyOwner = { company: string; owner: string; sector?: boolean }
 type CRMMetadata = { importedAt: string; sourceFileName: string; sourceRowCount: number; companyCount: number; departmentPairCount: number; missingDepartmentCount: number; quantitySource: "explicit" | "row-count" }
 type CRMDraft = { sourceFileName: string; sourceRowCount: number; quantitySource: "explicit" | "row-count"; records: SalesWatchCrmRecord[] }
@@ -121,6 +133,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [selectedNews, setSelectedNews] = useState<NewsResult | null>(null)
   const [selectedNewsSummaryLoading, setSelectedNewsSummaryLoading] = useState(false)
   const [selectedNewsSummaryError, setSelectedNewsSummaryError] = useState("")
+  const summaryRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => summaryRequest.current?.abort(), [])
   const [companyOwners, setCompanyOwners] = useState<CompanyOwner[]>([])
   const [financeQuery, setFinanceQuery] = useState("")
   const [financeJobs, setFinanceJobs] = useState<FinanceJob[]>([])
@@ -264,9 +278,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                   const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
       setNewsResults(items)
       setNewsTotal(payload.total || 0)
-      setNewsAiLoading(items.length > 0)
+      setNewsAiLoading(items.length > 0 && !payload.localPull)
       setNewsAiError("")
-      if (items.length) {
+      if (items.length && !payload.localPull) {
         void fetch("/api/sales-watch/news/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -479,21 +493,25 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
                 return <button key={`${item.naverUrl}-${index}`} type="button" onClick={() => {
+                  summaryRequest.current?.abort()
+                  const controller = new AbortController()
+                  summaryRequest.current = controller
                   setSelectedNews(item)
                   setSelectedNewsSummaryError("")
+                  setSelectedNewsSummaryLoading(false)
                   if (item.aiSummary) return
                   setSelectedNewsSummaryLoading(true)
-                  void fetch("/api/sales-watch/news/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ id: 0, title: item.title, description: item.description, url: item.url || item.naverUrl, knownOwner: matchNewsOwner(item)?.owner }] }) })
-                    .then(async response => { const result = await response.json(); if (!response.ok) throw new Error(result.error || "AI 요약을 불러오지 못했습니다."); return result })
+                  void requestArticleSummary(item, matchNewsOwner(item)?.owner, controller.signal)
                     .then(result => {
                       const analysis = result.items?.[0]
                       if (!analysis) throw new Error("AI가 요약 결과를 반환하지 않았습니다.")
                       const updated = { ...item, aiSummary: analysis.summary, aiOwner: analysis.owner, aiOwnerReason: analysis.ownerReason, aiScore: analysis.score, aiReason: analysis.reason, aiAction: analysis.action, aiSourceType: analysis.sourceType, aiSourceCharacters: analysis.sourceCharacters, aiModel: result.model, crmMatches: analysis.crmMatches }
-                      setSelectedNews(updated)
-                      setNewsResults(rows => rows.map(row => row.url === item.url ? updated : row))
+                      if (controller.signal.aborted) return
+                      setSelectedNews(current => current?.url === item.url && current.naverUrl === item.naverUrl ? updated : current)
+                      setNewsResults(rows => rows.map(row => row.url === item.url && row.naverUrl === item.naverUrl ? updated : row))
                     })
-                    .catch(error => setSelectedNewsSummaryError(error instanceof Error ? error.message : "AI 요약을 불러오지 못했습니다."))
-                    .finally(() => setSelectedNewsSummaryLoading(false))
+                    .catch(error => { if (!controller.signal.aborted) setSelectedNewsSummaryError(error instanceof Error ? error.message : "AI 요약을 불러오지 못했습니다.") })
+                    .finally(() => { if (!controller.signal.aborted) setSelectedNewsSummaryLoading(false) })
                 }} className="grid w-full grid-cols-[112px_minmax(0,1fr)] items-start gap-4 px-4 py-5 text-left transition-colors hover:bg-emerald-50/30 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-6 sm:px-6 sm:py-6">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}</div><h3 className="mt-1 line-clamp-2 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-600">{item.description}</p>{item.crmLabel && <p className="mt-3 border-t border-slate-100 pt-3 text-sm leading-6 text-emerald-800">CRM · {item.crmLabel}</p>}{!!item.crmMatches?.length && <p className="mt-2 text-sm leading-6 text-emerald-800">CRM 부서 후보: {item.crmMatches.slice(0, 2).map((match) => `${match.company} · ${match.department || "부서 미기재"} · ${match.product || "상품 미기재"} 등록 ${match.registeredRows}행`).join(" / ")} <span className="text-slate-500">(대수 아님)</span></p>}<span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-[#087f5b]">{item.aiSummary ? "AI 핵심 요약 보기" : newsAiLoading ? "AI 분석 진행 중 · 요약 보기" : "AI 핵심 요약 요청"} <ArrowUpRight className="h-3.5 w-3.5" /></span></div>

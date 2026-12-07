@@ -7,7 +7,7 @@ export async function enqueueBatch(kind:string, items:{url:string;title:string;c
   for (const item of items) {
     const id = createHash("sha256").update((kind === "job" ? "job-v2" : kind) + "|" + item.url).digest("hex")
     const title = [item.company,item.title,item.description].filter(Boolean).join(" ").slice(0,8000)
-    args.push(id, JSON.stringify({id,payload:{url:item.url,title}}))
+    args.push(id, JSON.stringify({id,payload:{kind,url:item.url,title}}))
   }
   const result = await run(`
     local results = {}
@@ -17,7 +17,9 @@ export async function enqueueBatch(kind:string, items:{url:string;title:string;c
         results[#results+1] = cjson.decode(stored).result or cjson.null
       else
         redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1])
-        redis.call('ZADD',KEYS[2],ARGV[1],ARGV[i])
+        local job = cjson.decode(ARGV[i+1])
+        local when = tonumber(ARGV[1])
+        redis.call('ZADD',KEYS[2],job.payload.kind == 'news-summary-v1' and when - 2000000000000 or when,ARGV[i])
         results[#results+1] = cjson.null
       end
     end
