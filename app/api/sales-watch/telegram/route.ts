@@ -1,3 +1,4 @@
+import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { NextResponse } from "next/server"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 
@@ -125,7 +126,22 @@ export async function GET() {
       }
     }
 
-    const sorted = items.sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 120)
+    const snapshot = await readSalesWatchCrmSnapshot().catch(() => null)
+    const normalizeCompany = (value: string) => value.toLowerCase().replace(/주식회사|㈜|\(주\)|[\s·.,()（）\-_/]/g, "")
+    const crmByCompany = new Map<string, typeof snapshot extends null ? never : NonNullable<typeof snapshot>["records"]>()
+    for (const row of snapshot?.records || []) {
+      const key = normalizeCompany(row.company)
+      const rows = crmByCompany.get(key) || []
+      rows.push(row)
+      crmByCompany.set(key, rows)
+    }
+    const withCrm = items.map(item => {
+      const rows = crmByCompany.get(normalizeCompany(item.company)) || []
+      const related = rows.filter(row => row.department && item.title.replace(/\s/g,"").includes(row.department.replace(/\s/g,"")))
+      const matches = related.length ? related : rows
+      return {...item, crmLabel: matches.length ? matches.slice(0,2).map(row => [row.company, row.department, row.product, row.recordCount+"등록건"].filter(Boolean).join(" · ")).join(" / ") : "", crmMatchLevel: related.length ? "부서 매칭" : rows.length ? "회사 매칭" : ""}
+    })
+    const sorted = withCrm.sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 120)
     return NextResponse.json({ source: "금융권 채용공고 텔레그램", channel: "https://t.me/KrFinJobPostings", fetchedAt: new Date().toISOString(), items: await localPull("job",sorted) }, {
       headers: { "Cache-Control": "no-store" },
     })
