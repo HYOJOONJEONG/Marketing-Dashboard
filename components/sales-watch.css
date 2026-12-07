@@ -1,0 +1,10 @@
+.sales-watch-ui { font-family: Inter, Pretendard, "Segoe UI", "Malgun Gothic", sans-serif; font-variant-numeric: tabular-nums; background: #f6f6f7; }
+.sales-watch-ui main { padding: 12px; }
+.sales-watch-ui h1 { color: #18181b; letter-spacing: 0; }
+.sales-watch-ui .sw-territory { margin-top: 16px; padding: 12px 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; background: #252529; color: #fafafa; font-size: 13px; border-radius: 6px; }
+.sales-watch-ui .sw-territory strong { color: #d8d0ff; }
+.sales-watch-ui section[aria-label] { border-color: #d4d4d8; }
+.sales-watch-ui section[aria-label] > div:first-child:has(h2) { background: #27272a; color: #eeeef0; }
+.sales-watch-ui section[aria-label] > div:first-child :is(h2,h2 + p) { color: #fafafa; }
+.sales-watch-ui section[aria-label] [role="tablist"], .sales-watch-ui section[aria-label] [role="group"] { color: #27272a; }
+.sales-watch-ui :is(input,select,button):focus-visible { outline: 2px solid #7662ba; outline-offset: 2px; }

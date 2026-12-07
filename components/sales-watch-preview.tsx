@@ -1,5 +1,8 @@
 "use client"
 
+import "./sales-watch.css"
+import territories from "@/lib/sales-watch-territories.json"
+
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2, ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Filter, LayoutDashboard, LoaderCircle, Newspaper, Search, Settings2, Users, X, Target, BadgeCheck, CircleDot, ExternalLink, CalendarDays, Lightbulb, Image as ImageIcon } from "lucide-react"
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
@@ -404,7 +407,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const updateStatus = (id: number, status: Signal["status"]) => setSignals((rows) => rows.map((row) => row.id === id ? { ...row, status } : row))
 
   return (
-    <div className={`${embedded ? "" : "min-h-screen"} bg-[#f5f6f8] text-[#202124]`}>
+    <div className={`sales-watch-ui ${embedded ? "" : "min-h-screen"} bg-[#f5f6f8] text-[#202124]`}>
       <div className={`${embedded ? "" : "flex min-h-screen"}`}>
         {!embedded && <aside className="hidden w-[248px] shrink-0 flex-col border-r border-[#e4e5e8] bg-[#f5f6f8] px-4 py-5 lg:flex">
           <div className="flex items-center gap-3 px-2">
@@ -436,6 +439,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               <div className="flex flex-wrap gap-2">{canManageCrm && <><input ref={crmFileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={selectCRMFile} /><button disabled={crmBusy} onClick={() => crmFileRef.current?.click()} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#dfe1e5] bg-white px-3 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><FileSpreadsheet className="h-4 w-4 text-emerald-700" />{crmBusy ? "처리 중" : crmSnapshot ? "CRM 갱신" : "CRM 등록"}</button></>}</div>
             </div>
 
+            <div className="sw-territory"><strong>내 담당영역</strong><span>{currentUser ? currentUser.name : "담당자 확인 중"}</span>{currentUser && ((territories[currentUser.name as keyof typeof territories] ?? currentUser.assignedIndustries ?? []).join(" · ") || "등록된 담당 업종 없음")}</div>
             {notice && <div role="status" className="mt-4 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-[12px] text-slate-600">{notice}<button onClick={() => setNotice("")} aria-label="알림 닫기"><X className="h-4 w-4" /></button></div>}
             {(crmMessage || crmError || crmDraft) && <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-[11px] ${crmError ? "border-rose-200 bg-rose-50 text-rose-700" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
               <span role={crmError ? "alert" : "status"}>{crmError || crmMessage}{crmDraft && <span className="ml-1 text-emerald-700">· 현재 CRM 데이터는 저장 전까지 유지됩니다.</span>}</span>

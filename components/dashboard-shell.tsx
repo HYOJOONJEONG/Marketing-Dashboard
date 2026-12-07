@@ -9741,8 +9741,9 @@ export function DashboardShell({
             {currentUser ? (
               <div>
                 <div className="flex items-center gap-2.5 px-3 py-2.5 text-[15px] font-bold text-slate-900">
-                  <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />서류 업무
+                  <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />영업지원
                 </div>
+                {canViewSalesWatch && <button type="button" onClick={() => { navigateToView("sales-watch"); setIsSidebarOpen(false) }} className={`mt-2 flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "sales-watch" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>{viewTitles["sales-watch"]}</button>}
                 <button type="button" onClick={() => { navigateToView("documents"); setIsSidebarOpen(false) }}
                   className={`mt-2 flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "documents" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>
                   보고서 작성
@@ -9750,14 +9751,6 @@ export function DashboardShell({
               </div>
             ) : null}
 
-            {canViewSalesWatch ? (
-              <div>
-                <div className="mb-2 px-3 text-[12px] font-bold uppercase tracking-[0.16em] text-slate-400">영업지원</div>
-                <button type="button" onClick={() => navigateToView("sales-watch")} className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "sales-watch" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>
-                  {viewTitles["sales-watch"]}
-                </button>
-              </div>
-            ) : null}
 
             {canViewAdminPage ? (
               <div>
