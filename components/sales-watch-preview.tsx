@@ -26,7 +26,7 @@ function parseCRMWorkbook(file: File, onProgress: (rows: number) => void) {
   })
 }
 
-function NewsThumbnail({ articleUrl, providedImage, kind: _kind }: { articleUrl: string; providedImage?: string; kind: NewsResult["kind"] }) {
+function NewsThumbnail({ articleUrl, providedImage, kind }: { articleUrl: string; providedImage?: string; kind: NewsResult["kind"] }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [image, setImage] = useState(providedImage || "")
   const [failed, setFailed] = useState(false)
