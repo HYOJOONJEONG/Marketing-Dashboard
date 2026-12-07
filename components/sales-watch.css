@@ -8,3 +8,7 @@
 .sales-watch-ui section[aria-label] > div:first-child :is(h2,h2 + p) { color: #fafafa; }
 .sales-watch-ui section[aria-label] [role="tablist"], .sales-watch-ui section[aria-label] [role="group"] { color: #27272a; }
 .sales-watch-ui :is(input,select,button):focus-visible { outline: 2px solid #7662ba; outline-offset: 2px; }
+.sales-watch-ui section :is(button,article) h3 { font-size: 16px; line-height: 1.5; }
+.sales-watch-ui section :is(article,button) p { font-size: 14px; line-height: 1.6; }
+.sales-watch-ui section [class*="text-[9px]"], .sales-watch-ui section [class*="text-[10px]"], .sales-watch-ui section [class*="text-[11px]"] { font-size: 13px; line-height: 1.5; }
+.sales-watch-ui .sw-crm-label { order: 1; grid-column: 1 / -1; color: #185448; font-size: 14px; text-align: left; overflow-wrap: anywhere; }

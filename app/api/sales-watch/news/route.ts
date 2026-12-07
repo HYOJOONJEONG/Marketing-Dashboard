@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 
 export const runtime = "nodejs"
@@ -76,7 +77,29 @@ export async function GET(request: Request) {
       thumbnail: item.thumbnail || item.image || item.imageUrl || "",
       publishedAt: item.pubDate || "",
     }})
-    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: await localPull("news",items) })
+    const snapshot = await readSalesWatchCrmSnapshot().catch(() => null)
+    const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "")
+    const companies = new Map<string, NonNullable<typeof snapshot>["records"]>()
+    for (const row of snapshot?.records ?? []) {
+      const key = normalize(row.company)
+      if (key.length < 2) continue
+      if (!companies.has(key)) companies.set(key, [])
+      companies.get(key)!.push(row)
+    }
+    const enriched = items.map(item => {
+      const text = normalize(item.title + " " + item.description)
+      const labels: string[] = []
+      for (const [key, rows] of companies) {
+        if (!text.includes(key)) continue
+        const departments = new Map<string, number>()
+        for (const row of rows) {
+          if (row.department && text.includes(normalize(row.department))) departments.set(row.department, (departments.get(row.department) ?? 0) + row.recordCount)
+        }
+        labels.push(departments.size ? Array.from(departments, ([dept, count]) => rows[0].company + " · " + dept + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
+      }
+      return { ...item, crmLabel: labels.join(" / ") || (snapshot ? "일치 업체 없음" : "자료 조회 불가") }
+    })
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, localPull: !!process.env.SW_WORKER_KEY, items: await localPull("news",enriched) })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
     console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")
