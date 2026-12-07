@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 
-const { JSDOM } = require("jsdom") as { JSDOM: new (html: string) => { window: { document: Document } } }
+const { parse } = require("next/dist/compiled/node-html-parser") as { parse: (html: string) => Document }
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -65,7 +65,7 @@ export async function GET() {
     })
     if (!response.ok) return NextResponse.json({ error: `텔레그램 채널을 읽지 못했습니다. (HTTP ${response.status})` }, { status: 502 })
     const html = await response.text()
-    const document = new JSDOM(html).window.document
+    const document = parse(html)
     const items: TelegramJob[] = []
     const seen = new Set<string>()
 
@@ -76,11 +76,11 @@ export async function GET() {
       if (!postId || !messageText) continue
       const telegramUrl = `https://t.me/${postId}`
       const time = wrap.querySelector<HTMLTimeElement>(".tgme_widget_message_date time")
-      const postedAt = time?.dateTime || ""
+      const postedAt = time?.getAttribute("datetime") || ""
       const anchors = Array.from(wrap.querySelectorAll<HTMLAnchorElement>(".tgme_widget_message_text a[href], .tgme_widget_message_link_preview a[href]"))
       const outbound = anchors.filter((anchor) => {
         try {
-          const url = new URL(anchor.href)
+          const url = new URL((anchor.getAttribute("href") || ""))
           return ["http:", "https:"].includes(url.protocol) && !/(^|\.)t\.me$|telegram\.me$/i.test(url.hostname)
         } catch { return false }
       })
@@ -93,7 +93,7 @@ export async function GET() {
         const title = !generic && anchorTitle.length >= 5 ? anchorTitle : firstLine
         if (!isLikelyJob(title, messageText)) continue
         if (outbound.length > 1 && !generic && !isLikelyJob(anchorTitle, anchorTitle) && !/^\[[^\]]+\]/.test(anchorTitle)) continue
-        const key = anchor?.href || `${postId}:${title}`
+        const key = anchor?.getAttribute("href") || `${postId}:${title}`
         if (seen.has(key)) continue
         seen.add(key)
         const sourceText = `${title} ${messageText}`
@@ -118,7 +118,7 @@ export async function GET() {
           ownerReason: owner.reason,
           postedAt,
           deadline,
-          url: anchor?.href || telegramUrl,
+          url: anchor?.getAttribute("href") || telegramUrl,
           description: outbound.length > 1 ? title : messageText.slice(0, 6500),
           telegramUrl,
         })
