@@ -128,7 +128,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [telegramJobs, setTelegramJobs] = useState<TelegramJob[]>(() => cached?.items ?? [])
   const [telegramLoading, setTelegramLoading] = useState(true)
   const [telegramError, setTelegramError] = useState("")
-  const [jobOwnerFilter, setJobOwnerFilter] = useState<"mine" | "all">("all")
+  const [jobOwnerFilter, setJobOwnerFilter] = useState<"mine" | "all">("mine")
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string; role?: string; assignedIndustries: string[] } | null>(embeddedUser || null)
   const [sessionReady, setSessionReady] = useState(false)
   const [crmSnapshot, setCrmSnapshot] = useState<CRMMetadata | null>(null)
@@ -318,7 +318,6 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     } finally { setFinanceLoading(false) }
   }
 
-  const categorizedNews = newsResults.filter((item) => newsCategory === "전체" || item.kind === newsCategory)
   const matchNewsOwner = (item: NewsResult) => {
     const rawText = `${item.title} ${item.description}`
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
@@ -343,6 +342,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     if (/기업|법인|제조|it|데이터|플랫폼/i.test(rawText)) return { company: "기업", owner: "이홍민", sector: true }
     return undefined
   }
+  const categorizedNews = newsResults.filter(item =>
+    (newsCategory === "전체" || item.kind === newsCategory) &&
+    (jobOwnerFilter === "all" || !currentUser || (matchNewsOwner(item)?.owner || item.aiOwner || item.assignedOwner) === currentUser.name))
   const visibleFinanceJobs = financeJobs.filter((job) => financeCategory === "전체 금융 시그널" || job.category === financeCategory)
   const visibleTelegramJobs = telegramJobs.map((job) => {
     const text = `${job.company} ${job.title}`
@@ -422,7 +424,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
 
           <div className={`mx-auto max-w-[1440px] ${embedded ? "px-0 py-0" : "px-4 py-6 sm:px-7 sm:py-8"}`}>
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <div><div className="text-[11px] font-semibold tracking-[0.12em] text-slate-400">SIGNAL MONITOR</div><h1 className="mt-1 text-[24px] font-bold tracking-[-0.02em]">세일즈워치</h1><p className="mt-1.5 text-[13px] text-slate-500">고객사의 변화 신호를 먼저 발견하고 영업 기회로 연결합니다.</p></div>
+              <div className="flex flex-wrap items-center gap-2"><h1 className="mr-2 text-xl font-bold">세일즈워치</h1>
+                <button className="rounded-full border bg-white px-3 py-1 text-xs" onClick={()=>setNotice("오늘 게시된 수집 뉴스와 채용공고의 합계입니다.")}>오늘 신규 {newsResults.filter(x=>new Date(x.publishedAt).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})===new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})).length + telegramJobs.filter(x=>new Date(x.postedAt).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})===new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})).length}</button>
+                <button className="rounded-full border bg-white px-3 py-1 text-xs" onClick={()=>setNotice(crmSnapshot ? "CRM 기준일 "+new Date(crmSnapshot.importedAt).toLocaleDateString("ko-KR") : "CRM 미등록")}>CRM 매칭 {newsResults.filter(x=>x.crmMatches?.length).length}</button></div>
               <div className="flex flex-wrap gap-2">{canManageCrm && <><input ref={crmFileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={selectCRMFile} /><button disabled={crmBusy} onClick={() => crmFileRef.current?.click()} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#dfe1e5] bg-white px-3 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><FileSpreadsheet className="h-4 w-4 text-emerald-700" />{crmBusy ? "처리 중" : crmSnapshot ? "CRM 갱신" : "CRM 등록"}</button></>}</div>
             </div>
 
@@ -432,16 +436,11 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               {crmDraft && <div className="flex shrink-0 items-center gap-2"><button type="button" disabled={crmBusy} onClick={() => { setCrmDraft(null); setCrmMessage("") }} className="h-8 rounded-md border border-slate-200 bg-white px-3 font-semibold text-slate-600 disabled:opacity-60">취소</button><button type="button" disabled={crmBusy} onClick={() => void saveCRM()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#087f5b] px-3 font-semibold text-white disabled:opacity-60">{crmBusy && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}{crmBusy ? "DB 저장 중" : "DB에 저장"}</button></div>}
             </div>}
 
-            <section aria-label="오늘의 현황" className="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
-              <Kpi icon={<Activity className="h-4 w-4" />} label="오늘 신규 시그널" value={`${todayCount}건`} hint="최근 24시간" accent="blue" />
-              <Kpi icon={<Building2 className="h-4 w-4" />} label="CRM 매칭" value={`${matchedCount}건`} hint={`전체 ${signals.length}건 중`} accent="violet" />
-              <Kpi icon={<Users className="h-4 w-4" />} label="담당자 확인 대기" value={`${signals.filter((item) => item.status === "미확인").length}건`} hint="미확인 시그널" accent="amber" />
-              <div className="rounded-lg border border-[#e4e5e8] bg-white p-4">
-                <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500"><Clock3 className="h-4 w-4" />CRM 기준일</div><div className="mt-2 text-[19px] font-bold tabular-nums">{crmSnapshot ? new Date(crmSnapshot.importedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" }) : "미등록"}</div><div className={`mt-1 text-[11px] ${crmSnapshot ? "text-emerald-700" : "text-amber-700"}`}>{crmSnapshot ? `DB 저장 · ${crmSnapshot.companyCount.toLocaleString()}개 고객사 · 단말기 등록 ${crmSnapshot.sourceRowCount.toLocaleString()}건` : "CRM 등록 후 부서별 보유현황을 연결합니다."}</div>
-              </div>
-            </section>
 
-            <section aria-label="네이버 뉴스" className="mt-7 border-y border-[#e4e5e8] bg-white">
+
+            <div className="mt-4 flex items-center gap-3"><div role="group" aria-label="뉴스와 채용 담당영역 필터" className="inline-flex rounded-md bg-slate-100 p-1"><button type="button" aria-pressed={jobOwnerFilter === "mine"} onClick={() => setJobOwnerFilter("mine")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "mine" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>내 담당</button><button type="button" aria-pressed={jobOwnerFilter === "all"} onClick={() => setJobOwnerFilter("all")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>전체</button></div></div>
+            <div className="grid items-start gap-3 lg:grid-cols-2">
+            <section aria-label="네이버 뉴스" className="mt-3 max-h-[72vh] overflow-auto rounded-lg border border-[#e4e5e8] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
                 <div className="flex items-center gap-2"><Newspaper className="h-4 w-4 text-emerald-700" /><h2 className="text-[14px] font-bold">뉴스 시그널</h2><span className="text-[10px] text-slate-400">{newsLoading ? "불러오는 중" : `${categorizedNews.length}건`}</span>{newsAiLoading && <span className="inline-flex items-center gap-1 rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700"><LoaderCircle className="h-3 w-3 animate-spin" />AI 분석 중</span>}</div>
                 <div role="tablist" aria-label="뉴스 유형" className="inline-flex items-center rounded-md bg-slate-100 p-1">
@@ -490,10 +489,10 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               </div>
             })()}
 
-            <section aria-label="텔레그램 금융권 채용공고" className="mt-7 overflow-hidden rounded-lg border border-[#dfe5ef] bg-white">
+            <section aria-label="텔레그램 금융권 채용공고" className="mt-3 max-h-[72vh] overflow-auto rounded-lg border border-[#dfe5ef] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8edf4] bg-[#f8faff] px-4 py-4 sm:px-5">
                 <div className="min-w-0"><div className="flex items-center gap-2"><BriefcaseBusiness className="h-4 w-4 text-[#2456a6]" /><span className="text-[10px] font-bold uppercase tracking-wide text-[#2456a6]">TELEGRAM · FINANCE JOBS</span></div><h2 className="mt-1 text-[17px] font-bold text-slate-900">금융권 채용공고</h2><p className="mt-1 text-[11px] text-slate-600">KrFinJobPostings 최신 게시글 · {currentUser?.name ? `${currentUser.name} 담당영역 우선` : sessionReady ? "로그인 정보 없음 · 전체 담당영역 표시" : "로그인 사용자 확인 중"}</p></div>
-                <div className="flex items-center gap-2"><div className="text-right"><div className="text-[16px] font-bold tabular-nums text-slate-900">{visibleTelegramJobs.length}<span className="ml-1 text-[10px] font-medium">건</span></div><div className="text-[10px] text-slate-500">{telegramLoading ? "새 공고 확인 중" : jobOwnerFilter === "mine" && currentUser ? "내 담당영역" : "전체 공고"}</div></div><div role="group" aria-label="채용공고 담당영역 필터" className="inline-flex rounded-md bg-slate-100 p-1"><button type="button" aria-pressed={jobOwnerFilter === "mine"} onClick={() => setJobOwnerFilter("mine")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "mine" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>내 담당</button><button type="button" aria-pressed={jobOwnerFilter === "all"} onClick={() => setJobOwnerFilter("all")} className={`h-8 rounded px-2.5 text-[10px] font-semibold ${jobOwnerFilter === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>전체</button></div></div>
+                <div className="flex items-center gap-2"><div className="text-right"><div className="text-[16px] font-bold tabular-nums text-slate-900">{visibleTelegramJobs.length}<span className="ml-1 text-[10px] font-medium">건</span></div><div className="text-[10px] text-slate-500">{telegramLoading ? "새 공고 확인 중" : jobOwnerFilter === "mine" && currentUser ? "내 담당영역" : "전체 공고"}</div></div></div>
               </div>
               {telegramError && <div role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">{telegramError}<span className="ml-2 text-rose-600">잠시 후 자동으로 다시 확인합니다.</span></div>}
               {telegramLoading && !telegramJobs.length && <div className="flex items-center justify-center gap-2 px-4 py-10 text-[12px] text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />텔레그램 채용공고를 불러오는 중입니다.</div>}
@@ -505,35 +504,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[10px] text-slate-400 sm:px-5"><a href="https://t.me/KrFinJobPostings" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-500 hover:underline">@KrFinJobPostings</a><span>15분마다 새 게시글 확인</span></div>
             </section>
 
-            <section aria-label="금융권 영업기회" className="mt-7 overflow-hidden rounded-lg border border-[#dfe5ef] bg-white">
-              <div className="border-b border-[#e8edf4] bg-[#f8faff] px-4 py-4 sm:px-5">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div><div className="flex items-center gap-2"><Target className="h-4 w-4 text-[#2456a6]" /><span className="text-[10px] font-bold uppercase tracking-wide text-[#2456a6]">SALES OPPORTUNITIES</span></div><h2 className="mt-1 text-[17px] font-bold text-slate-900">금융권 영업기회</h2><p className="mt-1 text-[11px] text-slate-600">채용 직무에서 시장 데이터·단말 수요 신호를 찾아 먼저 접촉할 회사를 고릅니다.</p></div>
-                  <div className="flex gap-2"><div className="min-w-[86px] rounded-md border border-slate-200 bg-white px-3 py-2"><div className="text-[10px] text-slate-500">검색된 기회</div><div className="mt-0.5 text-[18px] font-bold text-slate-900">{financeJobs.length}<span className="ml-1 text-[11px] font-medium">건</span></div></div><div className="min-w-[86px] rounded-md border border-rose-100 bg-white px-3 py-2"><div className="text-[10px] text-slate-500">우선 접촉</div><div className="mt-0.5 text-[18px] font-bold text-rose-700">{financeJobs.filter((job) => assessFinanceOpportunity(job).level === "우선 접촉").length}<span className="ml-1 text-[11px] font-medium">건</span></div></div></div>
-                </div>
-                <form onSubmit={searchFinanceJobs} className="mt-4 flex gap-2">
-                  <label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={financeQuery} onChange={(event) => setFinanceQuery(event.target.value)} placeholder="회사 또는 영업 신호 검색 (예: 증권사 FICC, 은행 퀀트)" aria-label="금융권 영업기회 검색어" className="h-10 w-full rounded-md border border-[#d8deea] bg-white pl-9 pr-3 text-[12px] outline-none focus:border-[#2456a6]" /></label>
-                  <button type="submit" disabled={financeLoading} className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-[#2456a6] px-4 text-[11px] font-semibold text-white disabled:opacity-60">{financeLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}{financeLoading ? "검색 중" : "기회 찾기"}</button>
-                </form>
-                <div role="tablist" aria-label="금융 직무 유형" className="flex max-w-full gap-1 overflow-x-auto rounded-md bg-slate-100 p-1">
-                  {(["시장·트레이딩", "퀀트·리스크", "금융데이터·디지털자산", "전체 금융 시그널"] as const).map((category) => <button key={category} type="button" role="tab" aria-selected={financeCategory === category} onClick={() => setFinanceCategory(category)} className={`h-7 shrink-0 rounded px-2.5 text-[10px] sm:px-3 sm:text-[11px] ${financeCategory === category ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>{category}</button>)}
-                </div>
-              </div>
-              {financeError && <p role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-[11px] text-rose-700 sm:px-5">{financeError}</p>}
-              {!!financeJobs.length && <div>
-                <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5"><span>‘{financeQuery.trim()}’ 검색 결과 · {financeJobs.length}개 공고에서 기회 분석</span><span>{financeCategory} {visibleFinanceJobs.length}건</span></div>
-                <div className="divide-y divide-slate-100">{visibleFinanceJobs.map((job) => { const opportunity = assessFinanceOpportunity(job); return <article key={job.id} className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(230px,0.62fr)] sm:px-5">
-                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${opportunity.tone}`}><CircleDot className="h-3 w-3" />{opportunity.level}</span><span className="text-[10px] font-semibold text-[#2456a6]">{job.category}</span><span className="text-[10px] text-slate-400">{job.postedAt.slice(0, 10).replace("T", " ")}</span></div><div className="mt-2 flex flex-wrap items-baseline gap-x-2"><h3 className="text-[14px] font-bold text-slate-900">{job.company}</h3><span className="text-[10px] text-slate-500">{job.location || "근무지 미표기"}</span></div><p className="mt-1 text-[12px] font-semibold leading-5 text-slate-800">{job.title}</p><div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500"><span>{job.experience || "경력 무관"}</span><span>{job.employmentType || "고용형태 확인"}</span><span>마감 {job.deadline.slice(0, 10).replace("T", " ") || "상시/미표기"}</span></div></div>
-                  <div className="rounded-md border border-[#e7ebf2] bg-[#fafbfd] p-3"><div className="text-[10px] font-bold text-[#2456a6]">영업 포인트</div><p className="mt-1 text-[11px] font-semibold leading-4 text-slate-800">{opportunity.reason}</p><p className="mt-1 text-[10px] leading-4 text-slate-600"><span className="font-semibold text-slate-700">첫 확인:</span> {opportunity.action}</p><div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200 pt-2"><span className="inline-flex items-center gap-1 text-[9px] text-slate-500"><BadgeCheck className="h-3 w-3" />채용 신호 기반 가설 · 담당자 확인 필요</span><a href={job.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#2456a6] hover:underline">공고 확인 <ArrowUpRight className="h-3 w-3" /></a></div></div>
-                </article>})}</div>
-                {!visibleFinanceJobs.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">이 유형으로 분류된 금융권 공고가 없습니다. 다른 직무 탭이나 검색어를 확인해주세요.</p>}
-              </div>}
-              {!financeJobs.length && !financeLoading && !embedded && <div className="px-4 py-4 sm:px-5">
-                {financeError ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2"><span className="text-[10px] leading-4 text-amber-800">실제 공고 조회는 API 연결 후 표시됩니다. 아래는 기회 판단 방식 예시입니다.</span><span className="shrink-0 text-[9px] font-bold text-amber-800">분석 예시 · 실제 공고 아님</span></div> : <p className="mb-3 text-[10px] text-slate-500">검색 전 미리보기 · 실제 공고가 아닌 영업기회 분석 예시</p>}
-                <article className="grid gap-3 rounded-md border border-slate-200 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(230px,0.62fr)]"><div><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[9px] font-bold text-rose-700">우선 접촉</span><span className="text-[9px] font-semibold text-[#2456a6]">시장·트레이딩</span><span className="text-[9px] text-slate-400">분석 예시</span></div><h3 className="mt-2 text-[14px] font-bold text-slate-900">예시 증권사</h3><p className="mt-1 text-[12px] font-semibold text-slate-800">FICC·채권 트레이더 채용</p><p className="mt-1 text-[10px] leading-4 text-slate-500">시장 데이터를 직접 다루는 조직의 인력 충원 신호</p></div><div className="rounded-md bg-[#f7f9fc] p-3"><div className="text-[10px] font-bold text-[#2456a6]">영업 포인트</div><p className="mt-1 text-[11px] font-semibold text-slate-800">시세 단말·실시간 데이터 추가 수요 가능성</p><p className="mt-1 text-[10px] leading-4 text-slate-600">첫 확인: 팀의 단말 수와 사용 중인 데이터 범위, 신규 입사자 배정 계획</p></div></article>
-              </div>}
-            </section>
 
+
+            </div>
             {!embedded && <section className="mt-6 overflow-hidden rounded-lg border border-[#e4e5e8] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ececef] px-4 py-3 sm:px-5">
                 <div><h2 className="text-[14px] font-bold">영업 시그널</h2><p className="mt-0.5 text-[11px] text-slate-500">뉴스·공시·채용에서 감지한 잠재 수요</p></div>
