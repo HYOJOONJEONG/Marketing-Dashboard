@@ -4,8 +4,6 @@ import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import dns from "node:dns/promises"
 import { isIP } from "node:net"
-// @ts-expect-error jsdom is installed for HTML parsing; its type package is not part of this project.
-import { JSDOM } from "jsdom"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -32,15 +30,38 @@ function isPublicAddress(address: string, family: number) {
 }
 
 function htmlToText(html: string) {
-  const dom = new JSDOM(html) as { window: { document: Document; close: () => void } }
-  try {
-    const document = dom.window.document
-    document.querySelectorAll("script,style,noscript,svg,header,footer,nav,aside,form,button,[aria-hidden='true']").forEach((node) => node.remove())
-    const selectors = ["#dic_area", "#newsct_article", ".newsct_article", "[itemprop='articleBody']", "#articleBody", ".article_body", ".article-view", ".article_view", ".article_txt", "article", "main", "[role='main']", "body"]
-    const candidates = selectors.flatMap((selector) => Array.from(document.querySelectorAll(selector)))
-    const preferred = candidates.map((node) => (node.textContent || "").trim()).find((text) => text.length >= 400) || document.body.textContent || ""
-    return preferred.replace(/[\t\u00a0 ]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
-  } finally { dom.window.close() }
+  const clean = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|header|footer|nav|aside|form|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+  const findElement = (tag: string, openingIndex: number) => {
+    const tokens = new RegExp(`<\\/?${tag}\\b[^>]*>`, "gi")
+    tokens.lastIndex = openingIndex
+    let depth = 1
+    let token: RegExpExecArray | null
+    while ((token = tokens.exec(clean))) {
+      if (/^<\//.test(token[0])) depth--
+      else if (!/\/>$/.test(token[0])) depth++
+      if (depth === 0) return clean.slice(openingIndex + token[0].length, token.index)
+    }
+    return ""
+  }
+  let preferred = ""
+  const openings = /<(article|main|div|section)\b[^>]*>/gi
+  let opening: RegExpExecArray | null
+  while ((opening = openings.exec(clean))) {
+    const tag = opening[1].toLowerCase()
+    const attributes = opening[0]
+    const isArticleBody = /(?:id|class)\s*=\s*["'][^"']*(?:dic_area|newsct_article|articleBody|article_body|article-view|article_view|article_txt|article-body|article_content)[^"']*["']/i.test(attributes) || /itemprop\s*=\s*["']articleBody["']/i.test(attributes)
+    const isSemanticArticle = tag === "article" || tag === "main"
+    if (!isArticleBody && !isSemanticArticle) continue
+    const text = findElement(tag, opening.index + opening[0].length).replace(/<br\s*\/?>|<\/(?:p|div|li|h[1-6])\s*>/gi, "\n").replace(/<[^>]+>/g, " ")
+    if (text.trim().length > preferred.trim().length) preferred = text
+    if (preferred.trim().length >= 400 && isArticleBody) break
+  }
+  if (!preferred) preferred = clean
+  return preferred
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/[\t\u00a0 ]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
 }
 
 async function readArticleText(rawUrl: string) {
