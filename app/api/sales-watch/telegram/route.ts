@@ -35,7 +35,7 @@ function ownerFor(company: string) {
   if (/자산운용|투자신탁운용|연기금|연금/.test(value)) return { owner: "조홍희", industry: /연기금|연금/.test(value) ? "연기금" : "자산운용", reason: "자산운용·연기금 담당영역" }
   if (/증권/.test(value)) {
     const firstHangul = [...company].find((char) => /[가-힣]/.test(char)) || ""
-    const group = firstHangul && firstHangul >= "가" && firstHangul <= "사" ? "국내증권 가~사" : "국내증권 아~하"
+    const group = firstHangul && Math.floor((firstHangul.charCodeAt(0) - 0xac00) / 588) <= 10 ? "국내증권 가~사" : "국내증권 아~하"
     return group === "국내증권 가~사"
       ? { owner: "이상철", industry: group, reason: "증권사명 초성 ㄱ~ㅅ 담당영역" }
       : { owner: "신무길", industry: group, reason: "증권사명 초성 ㅇ~ㅎ 담당영역" }
@@ -96,7 +96,7 @@ export async function GET() {
         const key = anchor?.getAttribute("href") || `${postId}:${title}`
         if (seen.has(key)) continue
         seen.add(key)
-        const sourceText = `${title} ${messageText}`
+        const sourceText = outbound.length > 1 ? title : `${title} ${messageText}`
         const bracketAt = sourceText.indexOf("[")
         const bracketEnd = bracketAt >= 0 ? sourceText.indexOf("]", bracketAt + 1) : -1
         const bracketCompany = bracketEnd - bracketAt > 2 && bracketEnd - bracketAt <= 62 ? sourceText.slice(bracketAt + 1, bracketEnd) : ""
@@ -105,7 +105,7 @@ export async function GET() {
         const titleBracketAt = title.indexOf("[")
         const titleBracketEnd = titleBracketAt >= 0 ? title.indexOf("]", titleBracketAt + 1) : -1
         const cleanTitle = titleBracketEnd >= 0 ? title.slice(titleBracketEnd + 1).trim() : title
-        const owner = ownerFor(`${company} ${sourceText}`)
+        const owner = ownerFor(company)
         const deadline = messageText.match(/(?:~|마감\s*)?(\d{1,2}[./]\d{1,2}(?:\([^)]*\))?|채용\s*시까지)/)?.[1] || ""
         const marketSignal = /(트레이딩|trading|채권|주식운용|파생|ficc|외환|시장리스크|퀀트|데이터|디지털자산|리서치|market|quant)/i.test(`${title} ${messageText}`)
         items.push({

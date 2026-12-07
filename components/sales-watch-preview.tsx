@@ -338,9 +338,21 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const visibleFinanceJobs = financeJobs.filter((job) => financeCategory === "전체 금융 시그널" || job.category === financeCategory)
   const visibleTelegramJobs = telegramJobs.map((job) => {
     const text = `${job.company} ${job.title}`
+    const employer = job.company.trim()
+    const digitalRole = /디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(job.title)
+    if (!digitalRole && /자산운용|투자신탁운용/.test(employer)) {
+      return { ...job, industry: "자산운용", assignedOwner: "조홍희", ownerReason: "채용회사 기준 · 자산운용 담당" }
+    }
+    if (!digitalRole && /증권(?:주식회사|\(주\))?$/.test(employer)) {
+      const initial = employer.replace(/주식회사|㈜|\(주\)/g, "").match(/[가-힣]/)?.[0]
+      if (initial) {
+        const early = Math.floor((initial.charCodeAt(0) - 0xac00) / 588) <= 10
+        return { ...job, industry: "국내증권", assignedOwner: early ? "이상철" : "신무길", ownerReason: "채용회사 기준 · 증권사명 초성 배정" }
+      }
+    }
     if (job.industry === "일반기업" && job.assignedOwner === "이홍민") return job
     const sectorOwner = /디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(text)
-      ? { owner: "정효준", industry: "디지털자산", reason: "디지털자산 담당영역 · 정효준 배정 기준" }
+      ? { assignedOwner: "정효준", industry: "디지털자산", ownerReason: "디지털자산 담당영역 · 정효준 배정 기준" }
       : null
     const matchedCompany = [...companyOwners].sort((a, b) => b.company.length - a.company.length).find(({ company }) => {
       const normalizedText = text.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
@@ -350,7 +362,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   }).filter((job) => {
     if (!sessionReady && jobOwnerFilter === "mine") return false
     if (jobOwnerFilter === "all" || !currentUser?.name) return true
-    return job.assignedOwner === currentUser.name || currentUser.assignedIndustries.includes(job.industry)
+    return job.assignedOwner === currentUser.name
   })
   const assessFinanceOpportunity = (job: FinanceJob) => {
     const highIntent = /S&T|트레이딩|FICC|파생|채권|외환|시장조성|마켓메이킹/i.test(`${job.title} ${job.category}`)
