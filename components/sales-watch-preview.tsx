@@ -508,10 +508,22 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               {telegramError && <div role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">{telegramError}<span className="ml-2 text-rose-600">잠시 후 자동으로 다시 확인합니다.</span></div>}
               {telegramLoading && !telegramJobs.length && <div className="flex items-center justify-center gap-2 px-4 py-10 text-[12px] text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />텔레그램 채용공고를 불러오는 중입니다.</div>}
               {!telegramLoading && !telegramError && !visibleTelegramJobs.length && <div className="px-4 py-10 text-center text-[12px] text-slate-500">{!sessionReady ? "로그인 담당영역을 확인하고 있습니다." : jobOwnerFilter === "mine" && currentUser ? "내 담당영역에 해당하는 최신 공고가 없습니다. 전체 공고에서 확인할 수 있습니다." : "현재 확인할 채용공고가 없습니다."}</div>}
-              {!!visibleTelegramJobs.length && <div className="grid grid-cols-1 gap-2 bg-slate-50/60 p-2 sm:p-3">{visibleTelegramJobs.map((job) => <article key={job.id} className="grid gap-2 bg-white px-5 py-3 sm:grid-cols-[minmax(0,1fr)_240px]">
-                <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-sky-100 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">{job.category}</span>{job.industry && <span className="text-[10px] text-slate-500">{job.industry}</span>}<span className="text-[10px] text-slate-400">{job.postedAt ? new Date(job.postedAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "게시일 미표기"}</span></div><h3 className="mt-1 text-sm font-bold text-slate-900">{job.company}</h3><p className="mt-1 text-sm font-medium leading-5 text-slate-800">{job.title}</p>{job.deadline && <p className="mt-1 text-[10px] text-slate-500">공고 내 마감 표기: {job.deadline}</p>}</div>
-                <div className="flex flex-col justify-between gap-1 rounded-md bg-blue-50/50 px-3 py-2"><div><div className="text-[10px] font-bold text-[#2456a6]">담당자 배정</div><p className="mt-1 text-[12px] font-bold text-slate-900">{job.assignedOwner === "미배정" ? "담당 확인 필요" : `${job.assignedOwner === "이홍민" ? "이홍민 부장" : job.assignedOwner}${job.assignedOwner === currentUser?.name ? " · 내 담당" : ""}`}</p></div><div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2"><a href={job.telegramUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-semibold text-slate-600 hover:underline">텔레그램 원문</a><a href={job.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2456a6] hover:underline">채용 원문 <ArrowUpRight className="h-3 w-3" /></a></div></div>
-                {job.crmLabel && <div className="border-t border-dashed border-slate-200 pt-1 text-xs text-emerald-800 sm:col-span-2">{job.crmMatchLevel} · {job.crmLabel} · 담당 {job.assignedOwner} <span className="text-slate-500">(등록 건수 기준)</span></div>}
+              {!!visibleTelegramJobs.length && <div className="divide-y divide-slate-200">{visibleTelegramJobs.map((job) => <article key={job.id} className="px-4 py-2.5 sm:px-5">
+                <div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-xs font-medium text-emerald-700">채용</span>
+                  <span className="text-xs text-slate-500">{formatNewsDate(job.postedAt)}</span>
+                  <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-xs font-semibold text-blue-700">{[job.industry, jobOwnerFilter === "all" && job.assignedOwner !== "미배정" ? job.assignedOwner : ""].filter(Boolean).join(" · ") || "담당 확인 필요"}</span>
+                  <a href={job.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-[#087f5b]">채용 원문 <ArrowUpRight className="h-3.5 w-3.5" /></a>
+                </div>
+                <h3 className="mt-1 font-semibold text-slate-900">{job.company} · {job.title}</h3>
+                <p className="mt-0.5 text-xs text-slate-600">{[job.category, job.deadline ? `마감 ${job.deadline}` : ""].filter(Boolean).join(" · ")}</p>
+                <details className="sw-crm-details">
+                  <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{job.crmLabel ? job.crmMatchLevel || "매칭 결과" : "일치 기록 없음"}</span></summary>
+                  <dl>
+                    <dt>CRM 집계</dt><dd>{job.crmLabel ? `${job.crmLabel} · 등록 건수 기준` : "이 공고에 표시할 CRM 집계가 없습니다."}</dd>
+                    <dt>담당 근거</dt><dd>{job.ownerReason || "확인된 배정 근거 없음"}</dd>
+                  </dl>
+                </details>
               </article>)}</div>}
               <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[10px] text-slate-400 sm:px-5"><a href="https://t.me/KrFinJobPostings" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-500 hover:underline">@KrFinJobPostings</a><span>15분마다 새 게시글 확인</span></div>
             </section>

@@ -112,7 +112,15 @@ export async function GET(request: Request) {
     }
     const enriched = items.map(item => {
       const fields = [normalize(item.title), normalize(item.description)]
-      const executive = /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
+      const bankExecutive = /(?:부행장|은행장|행장)/.test(item.title)
+      const executive = bankExecutive || /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
+      const executiveOrder = /부행장/.test(item.title)
+        ? [/^부행장(?:실)?$/, /^임원실$/, /^(?:은행장|행장)(?:실)?$/]
+        : [/^(?:은행장|행장)(?:실)?$/, /^임원실$/, /^부행장(?:실)?$/]
+      const roomPriority = (name: string) => {
+        const rank = executiveOrder.findIndex(pattern => pattern.test(normalize(name)))
+        return rank < 0 ? executiveOrder.length : rank
+      }
       const labels: string[] = []
       for (const [key, rows] of companies) {
         const names = aliases.find(group => group.includes(key)) ?? [key]
@@ -126,11 +134,12 @@ export async function GET(request: Request) {
           }
         }
         const executiveRooms = executive && !departments.size ? rows.filter(row =>
-          /^(?:임원실|대표이사실|사장실|회장실)$/.test(normalize(row.department)) &&
+          (/^(?:임원실|대표이사실|사장실|회장실)$/.test(normalize(row.department)) ||
+            (bankExecutive && roomPriority(row.department) < executiveOrder.length && /은행/.test(row.company + row.industry))) &&
           normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약") : []
         const roomCounts = new Map<string, number>()
         for (const row of executiveRooms) roomCounts.set(row.department, (roomCounts.get(row.department) ?? 0) + row.recordCount)
-        const roomLabels = Array.from(roomCounts, ([name, count]) =>
+        const roomLabels = Array.from(roomCounts).sort(([a], [b]) => roomPriority(a) - roomPriority(b)).map(([name, count]) =>
           `${rows[0].company} · ${name} 후보 · ${snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `등록 ${count}행`}`)
         labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || companyTotal(rows, rows[0].company))
       }
