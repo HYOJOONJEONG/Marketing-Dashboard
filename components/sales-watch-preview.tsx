@@ -62,6 +62,12 @@ const newsDateFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23",
 })
 
+const seoulDate = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul" })
+function localDate(value: string | number) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? "" : seoulDate.format(date)
+}
+
 function formatNewsDate(value: string) {
   const timestamp = Date.parse(value)
   if (!Number.isFinite(timestamp)) return "날짜 정보 없음"
@@ -198,6 +204,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string; role?: string; assignedIndustries: string[] } | null>(embeddedUser || null)
   const [sessionReady, setSessionReady] = useState(false)
   const [crmSnapshot, setCrmSnapshot] = useState<CRMMetadata | null>(null)
+  const [crmLookup, setCrmLookup] = useState<"loading" | "ready" | "empty" | "error">("loading")
+  const [crmLookupVersion, setCrmLookupVersion] = useState(0)
   const [crmDraft, setCrmDraft] = useState<CRMDraft | null>(null)
   const [crmBusy, setCrmBusy] = useState(false)
   const [crmMessage, setCrmMessage] = useState("")
@@ -220,12 +228,24 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
 
   useEffect(() => {
     let cancelled = false
-    fetch("/api/sales-watch/crm", { cache: "no-store" }).then((response) => response.json()).then((payload) => {
-      if (!cancelled && payload?.available && payload.snapshot) setCrmSnapshot(payload.snapshot)
-      if (!cancelled) setCanManageCrm(payload?.canManage === true)
-    }).catch(() => {})
+    setCrmLookup("loading")
+    fetch("/api/sales-watch/crm", { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) throw new Error("CRM lookup failed")
+      const payload = await response.json()
+      if (cancelled) return
+      if (payload?.available === true && payload.snapshot && localDate(payload.snapshot.importedAt)) {
+        setCrmSnapshot(payload.snapshot)
+        setCrmLookup("ready")
+      } else if (payload?.available === false && payload.snapshot === null) {
+        setCrmSnapshot(null)
+        setCrmLookup("empty")
+      } else {
+        throw new Error("Invalid CRM response")
+      }
+      setCanManageCrm(payload.canManage === true)
+    }).catch(() => { if (!cancelled) setCrmLookup("error") })
     return () => { cancelled = true }
-  }, [])
+  }, [crmLookupVersion])
 
   const selectCRMFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -260,8 +280,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || "CRM DB 저장에 실패했습니다.")
-      const latest = await fetch("/api/sales-watch/crm", { cache: "no-store" }).then((result) => result.json())
-      if (latest?.snapshot) setCrmSnapshot(latest.snapshot)
+      setCrmLookupVersion(version => version + 1)
       setCrmMessage(`CRM DB 저장 완료 · ${Number(payload.companyCount).toLocaleString()}개 고객사 · ${Number(payload.departmentPairCount).toLocaleString()}개 부서 조합`)
       setCrmDraft(null)
     } catch (error) {
@@ -331,7 +350,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       setNewsError(error instanceof Error ? error.message : "뉴스를 불러오지 못했습니다.")
 
       setNewsAiLoading(false)
-    } finally { setNewsLoading(false) }
+    } finally { if (requestId === newsRequestId.current) setNewsLoading(false) }
   }
 
   useEffect(() => { void requestNews("금융") }, [])
@@ -452,9 +471,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const todayCount = signals.filter((signal) => signal.publishedAt.startsWith("오늘")).length
   const matchedCount = signals.filter((signal) => signal.crm).length
   const updateStatus = (id: number, status: Signal["status"]) => setSignals((rows) => rows.map((row) => row.id === id ? { ...row, status } : row))
-  const localDate = (value: string | number) => new Date(value).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })
   const today = localDate(Date.now())
-  const newItems = newsResults.filter(item => localDate(item.publishedAt) === today).length + telegramJobs.filter(item => localDate(item.postedAt) === today).length
+  const newItems = useMemo(() => newsResults.filter(item => localDate(item.publishedAt) === today).length + telegramJobs.filter(item => localDate(item.postedAt) === today).length, [newsResults, telegramJobs, today])
   const territory = currentUser ? territories[currentUser.name as keyof typeof territories] ?? currentUser.assignedIndustries ?? [] : []
 
   return (
@@ -495,9 +513,12 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               <div className="sw-overview-stats">
                 <div><span>오늘 신규</span><strong>{newItems}</strong></div>
                 <div><span>CRM 매칭 기사</span><strong>{newsResults.filter(item => item.crmStatus === "matched").length}</strong></div>
-                <div><span>CRM 기준일</span><strong className="sw-crm-date">{crmSnapshot ? localDate(crmSnapshot.importedAt) : "미등록"}</strong></div>
+                <div><span>CRM 기준일</span>
+                  <strong className="sw-crm-date" role="status">{crmLookup === "loading" ? "조회 중" : crmLookup === "error" ? "조회 실패" : crmLookup === "empty" ? "미등록" : crmSnapshot && localDate(crmSnapshot.importedAt)}</strong>
+                  {crmLookup === "error" && <button type="button" className="sw-crm-retry" onClick={() => setCrmLookupVersion(version => version + 1)}>다시 조회</button>}
+                </div>
               </div>
-              {canManageCrm && <><input ref={crmFileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={selectCRMFile} /><button type="button" disabled={crmBusy} onClick={() => crmFileRef.current?.click()} className="sw-upload"><FileSpreadsheet className="h-4 w-4 shrink-0" />{crmBusy ? "처리 중" : crmSnapshot ? "CRM 갱신" : "CRM 등록"}</button></>}
+              {canManageCrm && <><input ref={crmFileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={selectCRMFile} /><button type="button" disabled={crmBusy || crmLookup === "loading" || crmLookup === "error"} onClick={() => crmFileRef.current?.click()} className="sw-upload"><FileSpreadsheet className="h-4 w-4 shrink-0" />{crmBusy ? "처리 중" : crmSnapshot ? "CRM 갱신" : crmLookup === "empty" ? "CRM 등록" : "CRM 관리"}</button></>}
             </header>
             {notice && <div role="status" className="mt-4 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-[12px] text-slate-600">{notice}<button onClick={() => setNotice("")} aria-label="알림 닫기"><X className="h-4 w-4" /></button></div>}
             {(crmMessage || crmError || crmDraft) && <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-[11px] ${crmError ? "border-rose-200 bg-rose-50 text-rose-700" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
@@ -517,6 +538,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 <div className="sw-feed-title"><span className="sw-feed-icon"><Newspaper className="h-4 w-4" /></span><h2>{jobOwnerFilter === "mine" ? "내 영역 뉴스" : "전체 뉴스"}</h2><span className="sw-feed-count">{newsLoading ? "불러오는 중" : `${categorizedNews.length}건`}</span>{newsAiLoading && <span className="sw-feed-count inline-flex items-center gap-1"><LoaderCircle className="h-3 w-3 animate-spin" />AI 분석 중</span>}</div>
               </div>
               {newsAiError && <p role="status" className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 sm:px-5">AI 분석 대기 · {newsAiError}</p>}
+              <span className="sr-only" role="status">{newsLoading ? "뉴스 불러오는 중" : newsError ? "" : `뉴스 ${categorizedNews.length}건`}</span>
               <form onSubmit={searchNews} className="sw-search">
                 <label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} placeholder="회사·뉴스 키워드 검색" aria-label="네이버 뉴스 검색어" className="h-9 w-full rounded-md border border-[#dfe1e5] bg-white pl-8 pr-3 text-[11px] outline-none focus:border-emerald-600" /></label>
                 <button type="submit" disabled={newsLoading} className="sw-search-button">{newsLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}{newsLoading ? "검색 중" : "검색"}</button>

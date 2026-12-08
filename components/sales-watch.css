@@ -40,6 +40,7 @@
 .sw-overview-stats > div { display: grid; align-content: center; gap: 2px; padding-inline: 16px; border-inline-start: 1px solid #d8e4e1; }
 .sw-overview-stats strong { font-size: 20px; font-weight: 700; line-height: 1.2; color: var(--sw-ink); }
 .sw-overview-stats .sw-crm-date { font-size: 14px; }
+.sw-crm-retry { justify-self: start; min-height: 28px; color: var(--sw-accent); font-size: 12px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .sw-upload, .sw-source, .sw-search-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; font-weight: 650; }
 .sw-upload { min-height: 36px; padding-inline: 10px; border: 1px solid #cddbd7; background: #fff; color: var(--sw-accent); font-size: 12px; white-space: nowrap; }
 .sw-upload:hover { background: #eef6f2; }
@@ -105,5 +106,6 @@
   .sw-news-row { grid-template-columns: 66px minmax(0, 1fr); gap: 10px; }
   .sw-news-image { align-self: start; margin-top: 5px; }
   .sw-news-byline { flex-wrap: wrap; }
-  .sw-source { margin-inline-start: auto; }
+  .sw-source { margin-inline-start: auto; min-height: 44px; min-width: 44px; padding-inline: 8px; }
+  .sw-scope .sw-segments button, .sw-crm-retry { min-height: 44px; min-width: 44px; }
 }
