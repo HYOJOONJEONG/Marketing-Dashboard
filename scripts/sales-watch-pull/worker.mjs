@@ -53,9 +53,13 @@ do {
     if(job.payload.kind==='news-summary-v1' && !summary) throw Error('Ollama returned no summary')
     const sourceCharacters = original === job.payload.title ? original.length : original.length-job.payload.title.length-1
     const matched = match?match(original,result):result
-    if (/(?:SK|에스케이)\s*케미칼/i.test(job.payload.headline || "")) {
+    if (/(?:SK|에스케이)\s*케미칼|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(job.payload.headline || "")) {
       matched.owner = '이홍민'
       matched.industry = '일반기업'
+    }
+    if (/신협재단|신협사회공헌재단|신협중앙회/.test(job.payload.headline || "")) {
+      matched.owner = '정진영'
+      matched.industry = '기타금융'
     }
     if (/(?:나이스|NICE)\s*신용\s*평가/i.test(job.payload.title)) {
       matched.owner = '정진영'

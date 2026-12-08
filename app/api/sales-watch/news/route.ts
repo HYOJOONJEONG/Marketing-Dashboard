@@ -91,6 +91,8 @@ export async function GET(request: Request) {
       ["나이스신용평가", "NICE신용평가"],
       ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
       ["하나은행", "KEB하나은행"],
+      ["HK이노엔", "에이치케이이노엔"],
+      ["신협", "신용협동조합중앙회", "신협중앙회", "신협재단", "신협사회공헌재단"],
     ].map(group => group.map(companyKey))
     const companies = new Map<string, NonNullable<typeof snapshot>["records"]>()
     for (const row of snapshot?.records ?? []) {
@@ -101,10 +103,11 @@ export async function GET(request: Request) {
     }
     const enriched = items.map(item => {
       const fields = [normalize(item.title), normalize(item.description)]
+      const executive = /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
       const labels: string[] = []
       for (const [key, rows] of companies) {
         const names = aliases.find(group => group.includes(key)) ?? [key]
-        if (!names.some(name => fields.some(field => field.includes(name)))) continue
+        if (!names.some(name => fields[0].includes(name))) continue
         const departments = new Map<string, { name: string; count: number }>()
         for (const row of rows) {
           const department = normalize(row.department)
@@ -113,7 +116,14 @@ export async function GET(request: Request) {
             departments.set(department, { name: existing?.name ?? row.department, count: (existing?.count ?? 0) + row.recordCount })
           }
         }
-        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
+        const executiveRooms = executive && !departments.size ? rows.filter(row =>
+          /^(?:임원실|대표이사실|사장실|회장실)$/.test(normalize(row.department)) &&
+          normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약") : []
+        const roomCounts = new Map<string, number>()
+        for (const row of executiveRooms) roomCounts.set(row.department, (roomCounts.get(row.department) ?? 0) + row.recordCount)
+        const roomLabels = Array.from(roomCounts, ([name, count]) =>
+          `${rows[0].company} · ${name} 후보 · ${snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `등록 ${count}행`}`)
+        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || rows[0].company + " · 회사 일치 (부서 미확인)")
       }
       return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
     })
