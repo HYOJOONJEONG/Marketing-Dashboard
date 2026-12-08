@@ -3,6 +3,7 @@ import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import { localPull } from "@/lib/sales-watch-local-pull"
 import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment, type CrmSignal } from "@/lib/sales-watch-crm-index"
+import { groupCrmSignals, industryCrmSignal, resolveArticleGroup, resolveSgcArticleSubjects } from "@/lib/sales-watch-crm-context"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -85,10 +86,11 @@ export async function GET(request: Request) {
       crmAvailable = false
       console.error("Sales Watch CRM snapshot read failed", error instanceof Error ? error.message : "unknown error")
     }
-    const index = getSalesWatchCrmIndex(snapshot)
-    const lookupCompany = createCrmCompanyLookup(index)
+    const crmIndex = getSalesWatchCrmIndex(snapshot)
+    const lookupCompany = createCrmCompanyLookup(crmIndex)
     const unit = snapshot?.quantitySource
-    const headlineCompanies = items.map(item => /(?:SGC|에스지씨)\s*에너지/i.test(item.title) ? "SGC에너지" : "")
+    const headlineSubjects = items.map(item => resolveSgcArticleSubjects(item.title, item.description))
+    const articleGroups = items.map(item => resolveArticleGroup(item.title, item.description))
     const visibleCompanies = items.map(item => {
       const title = crmKey(item.title)
       const bankExecutive = /부행장|은행장|행장/.test(item.title)
@@ -97,7 +99,7 @@ export async function GET(request: Request) {
         ["KB국민은행", /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu],
         ["하나은행", /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
       ] as const : []
-      const candidates = index.companies.filter(company => company.keys.some(key => title.includes(key)))
+      const candidates = crmIndex.companies.filter(company => company.keys.some(key => title.includes(key)))
       // A short alias contained in a longer matched company name is not a separate subject.
       const headlineMatches = candidates.filter(company => company.keys.some(key => {
         if (!title.includes(key)) return false
@@ -112,6 +114,11 @@ export async function GET(request: Request) {
     })
 
     const enriched = items.map((item, index) => {
+      const group = articleGroups[index]
+      if (group) {
+        const crmSignals = groupCrmSignals(crmIndex, group, snapshot, !crmAvailable)
+        return { ...item, crmSignals, crmStatus: crmSignals.some(signal => signal.status === "matched") ? "matched" : "unmatched", crmLabel: "" }
+      }
       const text = [crmKey(item.title), crmKey(item.description)]
       const bankExecutive = /부행장|은행장|행장/.test(item.title)
       const executive = bankExecutive || /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
@@ -123,8 +130,8 @@ export async function GET(request: Request) {
         return match < 0 ? roomOrder.length : match
       }
       const signals: CrmSignal[] = []
-      const subject = headlineCompanies[index]
-      const subjects = subject ? [lookupCompany(subject)].filter(company => company != null) : visibleCompanies[index]
+      const subject = headlineSubjects[index]
+      const subjects = subject ? subject.companies.map(lookupCompany).filter(company => company != null) : visibleCompanies[index]
       const labels = subjects.map(company => {
         const direct = company.departments.filter(dept => {
           const key = crmKey(dept.name)
@@ -142,21 +149,34 @@ export async function GET(request: Request) {
         signals.push(createCrmSignal(company.name, company, snapshot, { candidates: direct.length ? direct : rooms }))
         return direct.length ? direct.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ") : rooms.length ? rooms.map(dept => `${company.name} · ${dept.name} 후보 · ${crmAmount(dept.count, unit)}`).join(" / ") : crmCompanyTotal(company, unit)
       })
-      if (!signals.length) signals.push(createCrmSignal(subject, undefined, snapshot, { unavailable: !crmAvailable }))
+      if (subject) {
+        for (const name of subject.companies) if (!lookupCompany(name)) signals.push(createCrmSignal(name, undefined, snapshot, { unavailable: !crmAvailable }))
+        if (subject.note) for (const signal of signals) signal.companyNote = subject.note
+      }
+      if (!signals.length) signals.push(industryCrmSignal(crmIndex, item.title, item.description, snapshot) ||
+        createCrmSignal("", undefined, snapshot, { unavailable: !crmAvailable }))
       const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : signals.some(signal => signal.status === "matched") ? "matched" : "unmatched"
       return { ...item, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
     const priority = (await localPull("news-v4", enriched.slice(0, 8))).map((item, index) => {
-      const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
+      const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string; newsIndustry?: string }
+      if (articleGroups[index]) return item
       const headlineMatches = visibleCompanies[index]
-      const subject = headlineCompanies[index]
-      const company = evidence.newsCompany ? lookupCompany(evidence.newsCompany) : undefined
+      const subject = headlineSubjects[index]
+      const aiCompany = typeof evidence.newsCompany === "string" ? evidence.newsCompany : ""
+      const aiDepartment = typeof evidence.newsDepartment === "string" ? evidence.newsDepartment : ""
+      const company = aiCompany ? lookupCompany(aiCompany) : undefined
       // Do not replace independently matched companies in a multi-company headline.
-      if (subject && (!company || company !== lookupCompany(subject))) return item
-      if (!evidence.newsCompany || headlineMatches.length > 1 || (headlineMatches.length === 1 && headlineMatches[0] !== company)) return item
-      if (!company) return { ...item, crmSignals: [createCrmSignal(evidence.newsCompany, undefined, snapshot, { unavailable: !crmAvailable })] }
-      const { exact, candidates } = matchCrmDepartment(company, evidence.newsDepartment || "")
+      if (subject && (subject.note || subject.companies.length !== 1 || !company || company !== lookupCompany(subject.companies[0]))) return item
+      if (!aiCompany) {
+        const sector = !subject && !headlineMatches.length && industryCrmSignal(crmIndex, item.title, item.description, snapshot, evidence.newsIndustry)
+        return sector ? { ...item, crmStatus: "matched", crmSignals: [sector] } : item
+      }
+      if (headlineMatches.length > 1 || (headlineMatches.length === 1 && headlineMatches[0] !== company)) return item
+      if (!company && item.crmSignals.some(signal => signal.scope === "industry")) return item
+      if (!company) return { ...item, crmSignals: [createCrmSignal(aiCompany, undefined, snapshot, { unavailable: !crmAvailable })] }
+      const { exact, candidates } = matchCrmDepartment(company, aiDepartment)
       if (exact) return { ...item, crmStatus: "matched", crmSignals: [createCrmSignal(company.name, company, snapshot, { exact, source: "ai" })], crmLabel: `${company.name} · ${exact.name} · ${crmAmount(exact.count, unit)}` }
       const similar = candidates.map(dept => `${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
       const fallback = item.crmLabel || crmCompanyTotal(company, unit)

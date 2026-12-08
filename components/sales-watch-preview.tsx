@@ -24,15 +24,23 @@ function CrmSignalBadges({ signals, fallback }: { signals?: CrmSignal[]; fallbac
     ? `유료 ${count.toLocaleString("ko-KR")}대`
     : `유료 등록 ${count.toLocaleString("ko-KR")}행`
 
-  return <div className="sw-crm-labels" aria-label="CRM 매칭 결과">
+  return <div className={signals.some(signal => signal.scope) ? "sw-crm-labels sw-crm-labels-context" : "sw-crm-labels"} aria-label="CRM 매칭 결과">
     {signals.map(signal => <div className="sw-crm-label-group" key={signal.company}>
-      {signal.company && <span className="sw-crm-badge"><Building2 className="h-3.5 w-3.5 shrink-0" /><span className="text-slate-500">회사명(CRM 조회)</span><strong>{signal.company}</strong></span>}
+      {signal.company && <span className="sw-crm-badge"><Building2 className="h-3.5 w-3.5 shrink-0" /><span className="text-slate-500">{signal.scope === "group" ? "그룹 참고" : signal.scope === "industry" ? "업종 참고" : "회사명(CRM 조회)"}</span><strong>{signal.company}</strong></span>}
+      {signal.companyNote && <span className="sw-crm-badge">{signal.companyNote}</span>}
+      {signal.scopeNote && <span className="sw-crm-badge">{signal.scopeNote}</span>}
       {signal.count !== null
         ? <span className="sw-crm-badge sw-crm-badge-paid" title={signal.unit === "row-count" ? "등록 행수입니다. 실제 단말기 대수는 확인되지 않았습니다." : undefined}>
-          <strong>{quantity(signal.count, signal.unit)}</strong>{!signal.department && <span>회사 전체</span>}
+          <strong>{quantity(signal.count, signal.unit)}</strong>{!signal.department && !signal.scope && <span>회사 전체</span>}
         </span>
-        : <span className="sw-crm-badge">{crmStatusLabel[signal.status]}</span>}
+        : signal.scope && signal.status === "unknown" ? null : <span className="sw-crm-badge">{signal.scope && signal.status === "unregistered" ? "조회 범위 내 계약 없음" : crmStatusLabel[signal.status]}</span>}
       {signal.department && <span className="sw-crm-badge sw-crm-badge-dept"><span>{signal.departmentSource === "ai" ? "AI 매칭부서" : "기사 확인 부서"}</span><strong>{signal.department}</strong></span>}
+      {signal.confirmedDepartments?.map(dept => <span key={dept.name} className="sw-crm-badge sw-crm-badge-dept">
+        <span>{dept.source === "ai" ? "AI 매칭부서" : "공고 확인 부서"}</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
+      </span>)}
+      {signal.unmatchedDepartments?.map(name => <span key={name} className="sw-crm-badge">
+        <strong>{name}</strong><span>CRM 부서 미확인</span>
+      </span>)}
       {signal.candidates.map(dept => <span key={dept.name} className="sw-crm-badge sw-crm-badge-dept">
         <span>부서 후보</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
       </span>)}
@@ -348,9 +356,10 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const matchNewsOwner = (item: NewsResult) => {
     const rawText = item.title
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
+    if (item.crmSignals?.some(signal => signal.companyNote === "이우성 대표 소속 후보")) return { company: "기업", owner: "이홍민", sector: true }
     if (/한투\s*운용|한국투자\s*신탁운용/.test(item.title)) return { company: "자산운용", owner: "조홍희", sector: true }
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
-    if (/(?:SK|에스케이)\s*케미칼|(?:SGC|에스지씨)\s*에너지|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
+    if (/(?:SK|에스케이)\s*케미칼|(?:SGC|에스지씨)\s*(?:에너지|이앤씨|E\s*&\s*C)|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
     if (/신협재단|신협사회공헌재단|신협중앙회/.test(item.title)) return { company: "신협", owner: "정진영", sector: true }
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
     if (/(?:나이스|NICE)\s*신용\s*평가/i.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
@@ -387,9 +396,11 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     return undefined
   }
   const resolveNewsOwner = (item: NewsResult) => matchNewsOwner(item)?.owner || item.aiOwner || item.assignedOwner
+  const inOwnerView = (assignedOwner?: string) => jobOwnerFilter === "all" ||
+    (Boolean(currentUser?.name) && assignedOwner !== "미배정" && assignedOwner === currentUser?.name)
   const categorizedNews = newsResults.filter(item =>
     (newsCategory === "전체" || item.kind === newsCategory) &&
-    (jobOwnerFilter === "all" || !currentUser || (!resolveNewsOwner(item) || resolveNewsOwner(item) === "미배정" || resolveNewsOwner(item) === currentUser.name)))
+    inOwnerView(resolveNewsOwner(item)))
   const visibleFinanceJobs = financeJobs.filter((job) => financeCategory === "전체 금융 시그널" || job.category === financeCategory)
   const visibleTelegramJobs = telegramJobs.map((job) => {
     const text = `${job.company} ${job.title}`
@@ -414,11 +425,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       return company.replace(/[\s·.,()（）]/g, "").length >= 2 && normalizedText.includes(company.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase())
     })
     return sectorOwner ? { ...job, ...sectorOwner } : matchedCompany ? { ...job, assignedOwner: matchedCompany.owner, ownerReason: "유형분석의 업체별 기존 담당자 매칭" } : job
-  }).filter((job) => {
-    if (!sessionReady && jobOwnerFilter === "mine") return false
-    if (jobOwnerFilter === "all" || !currentUser?.name) return true
-    return job.assignedOwner === currentUser.name
-  })
+  }).filter(job => inOwnerView(job.assignedOwner))
   const assessFinanceOpportunity = (job: FinanceJob) => {
     const highIntent = /S&T|트레이딩|FICC|파생|채권|외환|시장조성|마켓메이킹/i.test(`${job.title} ${job.category}`)
     const mediumIntent = /퀀트|리스크|데이터|디지털자산|애널리스트|시세/i.test(`${job.title} ${job.category}`)
@@ -500,7 +507,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               </form>
               {newsError && <p role="alert" className="mx-4 mb-3 text-[12px] text-rose-700 sm:mx-5">{newsError}</p>}
               {!!newsResults.length && <div className="border-t border-slate-100">
-                <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {newsTotal || newsResults.length}건</span><span>담당 확인 전 기사 포함 · 최신순</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 px-4 py-2 text-[10px] text-slate-500 sm:px-5"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {jobOwnerFilter === "mine" ? categorizedNews.length : newsTotal || newsResults.length}건</span><span>{jobOwnerFilter === "all" ? "미배정 포함 · 최신순" : "최신순"}</span></div>
                 <div className="divide-y divide-slate-200 bg-white">{categorizedNews.map((item, index) => {
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
                 const imageUrl = safeUrl(item.thumbnail || "")

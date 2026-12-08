@@ -51,7 +51,7 @@ do {
     if (original === job.payload.title && job.payload.naverUrl && job.payload.naverUrl !== job.payload.url) original = await originalText(job.payload, job.payload.url)
     const instruction = '기사 제목: ' + JSON.stringify(job.payload.headline || '') + '. 제목과 본문을 읽고 인사·조직 변경의 주체인 회사의 본업으로 분류. 금융기관은 인용·자문·투자자이거나 인물의 이전 직장이면 주체에서 제외. 제조업 회사는 일반기업. 저축은행은 기타금융이며 담당자는 정진영.' + (legacySummary ? ' 핵심 사실을 한국어로 요약.' : ' 기사 요약은 작성하지 말 것.')
     const fields=['company','department','owner','industry','reason',...(legacySummary ? ['summary'] : [])]
-    const departmentInstruction = ' department는 주체 회사의 현 부서 또는 채용 대상 조직 명칭을 기사에서 그대로 인용. 본부장·팀장 등 직책 접미사는 제외하되 본부·실·부·팀 등 조직 단위는 유지. 이전 직장 부서, 타사 부서, 기자 소속은 제외하고 근거가 없으면 빈 문자열.'
+    const departmentInstruction = ' department는 주체 회사의 현 부서 또는 채용 대상 조직 명칭을 기사에서 그대로 인용. 본부장·팀장 등 직책 접미사는 제외하되 본부·실·부·팀 등 조직 단위는 유지. 이전 직장 부서, 타사 부서, 기자 소속은 제외하고 근거가 없으면 빈 문자열. 대표·임원 이름을 회사명으로 쓰지 말 것. 기사 주체가 여러 그룹이나 업계 전체라면 예시로 언급된 개별 회사를 골라내지 말고 company와 department는 비우고, 근거가 분명한 경우에만 업종을 반환.'
     console.info('Stage', jobId, stage, Date.now()-started, original === job.payload.title ? 'snippet' : 'article')
     stage = 'ai'
     started = Date.now()

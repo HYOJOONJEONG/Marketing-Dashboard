@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildSalesWatchCrmIndex, createCrmCompanyLookup, createCrmSignal, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment } from "../../lib/sales-watch-crm-index.ts"
+import { buildSalesWatchCrmIndex, createCrmCompanyLookup, createCrmSignal, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment, matchCrmJobDepartments } from "../../lib/sales-watch-crm-index.ts"
 
 const record = (company, department, recordCount, additions = {}) => ({
   company, department, recordCount, industry: "자산운용", product: "단말기", customerCategory: "계약", ...additions,
@@ -61,4 +61,21 @@ test("inline labels distinguish executive candidates, absent contracts, and unav
   assert.equal(createCrmSignal("SGC에너지", undefined, snapshot).status, "unregistered")
   assert.equal(createCrmSignal("SGC에너지", undefined, null).status, "missing-snapshot")
   assert.equal(createCrmSignal("SGC에너지", undefined, null, { unavailable: true }).status, "unavailable")
+})
+
+test("reconciles each hiring department without replacing it with a single AI result", () => {
+  const title = "경영기획본부 디지털혁신부 경력 직원 채용"
+  const lookup = createCrmCompanyLookup(buildSalesWatchCrmIndex([
+    record("한양증권", "경영기획본부", 8),
+    record("한양증권", "디지털 혁신부", 3),
+    record("한양증권", "전략기획부", 2),
+    record("타증권", "디지털혁신부", 40),
+  ]))
+  const company = lookup("한양증권")
+  const result = matchCrmJobDepartments(company, title, "경영기획본부")
+  assert.deepEqual(result.confirmed.map(({ name, count }) => [name, count]), [["경영기획본부", 8], ["디지털 혁신부", 3]])
+  assert.deepEqual(result.unmatchedDepartments, [])
+  const partial = matchCrmJobDepartments({ ...company, departments: [company.departments[0]] }, title)
+  assert.deepEqual(partial.unmatchedDepartments, ["디지털혁신부"])
+  assert.deepEqual(partial.confirmed.map(dept => dept.count), [8])
 })

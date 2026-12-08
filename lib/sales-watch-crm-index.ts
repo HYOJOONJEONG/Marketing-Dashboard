@@ -5,20 +5,27 @@ export const crmCompanyKey = (text: string) => crmKey(text.normalize("NFKC").rep
 const departmentKey = (text: string) => crmKey(text).replace(/&/g, "")
 const companyAliases = [
   ["KB국민은행", "국민은행"],
+  ["KB금융지주", "KB금융"],
+  ["신한금융지주", "신한금융지주회사"],
+  ["하나금융지주", "하나금융"],
+  ["우리금융지주", "우리금융"],
   ["나이스신용평가", "NICE신용평가"],
   ["한국투자신탁운용", "한투운용"],
   ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
   ["하나은행", "KEB하나은행"],
   ["HK이노엔", "에이치케이이노엔"],
   ["SGC에너지", "에스지씨에너지"],
+  ["SGC이앤씨", "SGC E&C", "에스지씨이앤씨"],
   ["신협중앙회", "신용협동조합중앙회", "신협"],
   ["신협사회공헌재단", "신협재단"],
 ]
 const aliasesByKey = new Map(companyAliases.flatMap(group => group.map(name => [crmCompanyKey(name), group] as const)))
 
 export type CrmDepartment = { name: string; count: number }
+type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
-export type SalesWatchCrmIndex = { version: 2; companies: CrmCompany[] }
+type CrmIndustryTotal = { name: string; count: number; companyCount: number }
+export type SalesWatchCrmIndex = { version: 3; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string
   status: "matched" | "unregistered" | "unavailable" | "missing-snapshot" | "unknown"
@@ -27,6 +34,11 @@ export type CrmSignal = {
   department: string | null
   departmentSource: "ai" | "text" | null
   candidates: CrmDepartment[]
+  confirmedDepartments?: ConfirmedCrmDepartment[]
+  unmatchedDepartments?: string[]
+  scope?: "group" | "industry"
+  scopeNote?: string
+  companyNote?: string
 }
 
 export function createCrmSignal(
@@ -50,6 +62,7 @@ export function createCrmSignal(
 
 export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWatchCrmIndex {
   const byCompany = new Map<string, { company: CrmCompany; departments: Map<string, CrmDepartment>; industries: Set<string> }>()
+  const byIndustry = new Map<string, { name: string; count: number; companies: Set<string> }>()
   for (const row of records) {
     const key = crmCompanyKey(row.company)
     if (key.length < 2) continue
@@ -63,20 +76,28 @@ export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWa
     if (row.industry.trim()) entry.industries.add(row.industry.trim())
     if (crmKey(row.product) !== "단말기" || crmKey(row.customerCategory) !== "계약") continue
     entry.company.total += row.recordCount
+    const industry = row.industry.trim()
+    const industryKey = crmKey(industry)
+    if (industryKey) {
+      const aggregate = byIndustry.get(industryKey) ?? { name: industry, count: 0, companies: new Set<string>() }
+      aggregate.count += row.recordCount
+      aggregate.companies.add(canonical)
+      byIndustry.set(industryKey, aggregate)
+    }
     const dept = crmKey(row.department)
     if (dept.length < 2) continue
     const existing = entry.departments.get(dept)
     if (existing) existing.count += row.recordCount
     else entry.departments.set(dept, { name: row.department, count: row.recordCount })
   }
-  return { version: 2, companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
+  return { version: 3, industries: [...byIndustry.values()].map(({ name, count, companies }) => ({ name, count, companyCount: companies.size })), companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
     ...company, industries: [...industries].sort(), departments: [...departments.values()],
   })) }
 }
 
 export function getSalesWatchCrmIndex(snapshot: SalesWatchCrmSnapshot | null) {
   if (!snapshot) return buildSalesWatchCrmIndex([])
-  return snapshot.matchIndex?.version === 2 ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
+  return snapshot.matchIndex?.version === 3 ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
 }
 
 export function createCrmCompanyLookup(index: SalesWatchCrmIndex) {
@@ -108,6 +129,44 @@ export function matchCrmDepartment(company: CrmCompany, value: string) {
     return { dept, score }
   }).filter(candidate => candidate.score > 0) : []
   return { exact: null, candidates: candidates.sort((a, b) => b.score - a.score || b.dept.count - a.dept.count || a.dept.name.localeCompare(b.dept.name, "ko")).slice(0, 3).map(candidate => candidate.dept) }
+}
+
+export function matchCrmJobDepartments(company: CrmCompany, title: string, aiDepartment?: string) {
+  const confirmed = new Map<string, ConfirmedCrmDepartment>()
+  const candidates = new Map<string, CrmDepartment>()
+  const unmatchedDepartments: string[] = []
+  const titleKey = crmKey(title)
+  for (const dept of company.departments) {
+    const key = crmKey(dept.name)
+    if (key.length >= 2 && titleKey.includes(key)) confirmed.set(key, { ...dept, source: "text" })
+  }
+
+  // Keep each organization named in the posting rather than letting one AI result replace the list.
+  const requested = [...new Set(title.match(/[가-힣A-Za-z0-9&]{2,}(?:본부|센터|그룹|파트|실|부|팀|단)(?![가-힣A-Za-z0-9&])/g) ?? [])].slice(0, 6)
+  for (const name of requested) {
+    const match = matchCrmDepartment(company, name)
+    if (match.exact) {
+      confirmed.set(crmKey(match.exact.name), { ...match.exact, source: "text" })
+    } else if (![...confirmed.keys()].some(key => key.includes(crmKey(name)))) {
+      unmatchedDepartments.push(name)
+      for (const dept of match.candidates) candidates.set(crmKey(dept.name), dept)
+    }
+  }
+
+  if (aiDepartment) {
+    const match = matchCrmDepartment(company, aiDepartment)
+    if (match.exact) {
+      const key = crmKey(match.exact.name)
+      if (!confirmed.has(key)) confirmed.set(key, { ...match.exact, source: "ai" })
+    } else {
+      for (const dept of match.candidates) candidates.set(crmKey(dept.name), dept)
+    }
+  }
+  return {
+    confirmed: [...confirmed.values()],
+    candidates: [...candidates].filter(([key]) => !confirmed.has(key)).map(([, dept]) => dept).slice(0, 3),
+    unmatchedDepartments,
+  }
 }
 
 export function crmAmount(count: number, quantitySource?: SalesWatchCrmSnapshot["quantitySource"]) {

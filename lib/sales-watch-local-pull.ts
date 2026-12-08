@@ -12,7 +12,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
         if(!r)return item
         const detail=[r.reason,r.newsDepartment].filter(Boolean).join(" · ")
         const crmMatches = /^news-v\d+$/.test(kind) || r.registeredRows == null ? [] : [{company:r.company, department:r.department, product:"단말기", registeredRows:r.registeredRows}]
-        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
+        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,newsIndustry:r.industry,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
       })
     } catch { return items }
   }

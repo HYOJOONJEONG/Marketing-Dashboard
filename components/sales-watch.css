@@ -25,6 +25,7 @@
 .sales-watch-ui .sw-news-byline { min-height: 20px; }
 .sales-watch-ui .sw-news-row > div > span { margin-top: 4px; font-size: 12px; }
 .sales-watch-ui .sw-crm-labels { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; line-height: 1.4; color: #475467; }
+.sales-watch-ui .sw-crm-labels-context { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .sales-watch-ui .sw-crm-label-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .sales-watch-ui .sw-crm-badge { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; max-width: 100%; padding: 2px 6px; border: 1px solid #e1e6ed; border-radius: 4px; background: #f7f8fa; overflow-wrap: anywhere; }
 .sales-watch-ui .sw-crm-badge-paid { border-color: #ccede2; background: #edf8f4; color: #145744; }
