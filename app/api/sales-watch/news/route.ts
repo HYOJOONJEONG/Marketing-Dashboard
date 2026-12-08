@@ -84,24 +84,35 @@ export async function GET(request: Request) {
       crmAvailable = false
       console.error("Sales Watch CRM snapshot read failed", error instanceof Error ? error.message : "unknown error")
     }
-    const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "")
+    const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s·.,()（）\-_/]/g, "")
+    const companyKey = (name: string) => normalize(name.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
+    const aliases = [
+      ["KB국민은행", "국민은행"],
+      ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
+      ["하나은행", "KEB하나은행"],
+    ].map(group => group.map(companyKey))
     const companies = new Map<string, NonNullable<typeof snapshot>["records"]>()
     for (const row of snapshot?.records ?? []) {
-      const key = normalize(row.company)
+      const key = companyKey(row.company)
       if (key.length < 2) continue
       if (!companies.has(key)) companies.set(key, [])
       companies.get(key)!.push(row)
     }
     const enriched = items.map(item => {
-      const text = normalize(item.title + " " + item.description)
+      const fields = [normalize(item.title), normalize(item.description)]
       const labels: string[] = []
       for (const [key, rows] of companies) {
-        if (!text.includes(key)) continue
-        const departments = new Map<string, number>()
+        const names = aliases.find(group => group.includes(key)) ?? [key]
+        if (!names.some(name => fields.some(field => field.includes(name)))) continue
+        const departments = new Map<string, { name: string; count: number }>()
         for (const row of rows) {
-          if (row.department && text.includes(normalize(row.department))) departments.set(row.department, (departments.get(row.department) ?? 0) + row.recordCount)
+          const department = normalize(row.department)
+          if (department.length >= 2 && fields.some(field => field.includes(department))) {
+            const existing = departments.get(department)
+            departments.set(department, { name: existing?.name ?? row.department, count: (existing?.count ?? 0) + row.recordCount })
+          }
         }
-        labels.push(departments.size ? Array.from(departments, ([dept, count]) => rows[0].company + " · " + dept + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
+        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
       }
       return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
     })
