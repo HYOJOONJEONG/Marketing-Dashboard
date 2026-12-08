@@ -5,6 +5,10 @@ import { readSalesWatchCrmSnapshot, writeSalesWatchCrmSnapshot, type SalesWatchC
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
+function canManageCrm(user: { role: string; loginId: string }) {
+  return user.role === "admin" || user.role === "director" || user.loginId === "정효준"
+}
+
 function localPreview() {
   return process.env.NODE_ENV === "development" && process.env.VERCEL !== "1" && process.env.LOCAL_ANNUAL_SANDBOX === "1"
 }
@@ -27,18 +31,20 @@ function safeRecord(value: unknown): SalesWatchCrmRecord | null {
 }
 
 export async function GET() {
+  let canManage = true
   if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
     const session = await resolveRequestSession()
     if (!session) return NextResponse.json({ error: "로그인이 필요합니다." }, { status: 401 })
+    canManage = canManageCrm(session.user)
   } else if (!localPreview()) {
     return NextResponse.json({ error: "로컬 세일즈워치 미리보기에서만 사용할 수 있습니다." }, { status: 404 })
   }
 
   try {
     const snapshot = await readSalesWatchCrmSnapshot()
-    if (!snapshot) return NextResponse.json({ available: false, snapshot: null }, { headers: { "Cache-Control": "no-store" } })
+    if (!snapshot) return NextResponse.json({ available: false, snapshot: null, canManage }, { headers: { "Cache-Control": "no-store" } })
     const { records: _privateRecords, ...metadata } = snapshot
-    return NextResponse.json({ available: true, snapshot: metadata }, { headers: { "Cache-Control": "no-store" } })
+    return NextResponse.json({ available: true, snapshot: metadata, canManage }, { headers: { "Cache-Control": "no-store" } })
   } catch {
     return NextResponse.json({ error: "CRM 저장 정보를 읽지 못했습니다." }, { status: 500 })
   }
@@ -49,8 +55,8 @@ export async function POST(request: Request) {
   if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
     const session = await resolveRequestSession()
     if (!session) return NextResponse.json({ error: "로그인이 필요합니다." }, { status: 401 })
-    if (session.user.role !== "admin" && session.user.role !== "director") {
-      return NextResponse.json({ error: "CRM 파일은 관리자 또는 임원만 등록할 수 있습니다." }, { status: 403 })
+    if (!canManageCrm(session.user)) {
+      return NextResponse.json({ error: "CRM 등록 권한이 없습니다." }, { status: 403 })
     }
     actor = session.user.name || session.user.loginId
   } else if (!localPreview()) {

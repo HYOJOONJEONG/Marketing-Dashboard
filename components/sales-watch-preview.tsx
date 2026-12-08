@@ -139,7 +139,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [crmMessage, setCrmMessage] = useState("")
   const [crmError, setCrmError] = useState("")
   const crmFileRef = useRef<HTMLInputElement>(null)
-  const canManageCrm = currentUser?.role === "admin" || currentUser?.role === "director" || /관리자|임원/.test(currentUser?.role || "")
+  const [canManageCrm, setCanManageCrm] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -158,6 +158,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     let cancelled = false
     fetch("/api/sales-watch/crm", { cache: "no-store" }).then((response) => response.json()).then((payload) => {
       if (!cancelled && payload?.available && payload.snapshot) setCrmSnapshot(payload.snapshot)
+      if (!cancelled) setCanManageCrm(payload?.canManage === true)
     }).catch(() => {})
     return () => { cancelled = true }
   }, [])
