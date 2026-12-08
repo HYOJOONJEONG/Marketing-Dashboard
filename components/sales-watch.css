@@ -25,6 +25,14 @@
 .sales-watch-ui .sw-news-byline { min-height: 20px; }
 .sales-watch-ui .sw-news-row > div > span { margin-top: 4px; font-size: 12px; }
 .sales-watch-ui .sw-news-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; line-height: 20px; }
+.sales-watch-ui .sw-crm-details { margin-top: 4px; font-size: 12px; color: #344054; }
+.sales-watch-ui .sw-crm-details summary { display: flex; align-items: center; gap: 5px; width: fit-content; cursor: pointer; font-weight: 600; color: #087f5b; list-style: none; }
+.sales-watch-ui .sw-crm-details summary::-webkit-details-marker { display: none; }
+.sales-watch-ui .sw-crm-details summary span { margin-left: 3px; color: #475467; font-weight: 400; }
+.sales-watch-ui .sw-crm-details[open] summary svg { transform: rotate(180deg); }
+.sales-watch-ui .sw-crm-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin-top: 5px; padding: 6px 9px; border-left: 2px solid #99cdbd; background: #f6faf8; line-height: 1.5; }
+.sales-watch-ui .sw-crm-details dt { font-weight: 600; }
+.sales-watch-ui .sw-crm-details dd { margin: 0; overflow-wrap: anywhere; }
 .sales-watch-ui .sw-news-row:focus-visible { outline: 2px solid #087f5b; outline-offset: -2px; }
 @media (max-width: 480px) {
   .sales-watch-ui .sw-news-row { grid-template-columns: 72px minmax(0, 1fr); gap: 10px; padding-inline: 12px; }

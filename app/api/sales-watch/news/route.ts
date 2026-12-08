@@ -134,7 +134,8 @@ export async function GET(request: Request) {
           `${rows[0].company} · ${name} 후보 · ${snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `등록 ${count}행`}`)
         labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || companyTotal(rows, rows[0].company))
       }
-      return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
+      const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : labels.length ? "matched" : "unmatched"
+      return { ...item, crmStatus, crmLabel: labels.join(" / ") }
     })
     const priority = (await localPull("news-v2", enriched.slice(0, 8))).map(item => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
@@ -145,12 +146,12 @@ export async function GET(request: Request) {
       const department = normalize(evidence.newsDepartment || "")
       const matches = department ? companyRows.filter(row => normalize(row.department) === department && isTerminalContract(row)) : []
       if (!matches.length) {
-        if (!companyRows.length || (item.crmLabel && item.crmLabel !== "일치 업체 없음")) return item
-        return { ...item, crmLabel: companyTotal(companyRows, companyRows[0].company) }
+        if (!companyRows.length || item.crmLabel) return item
+        return { ...item, crmStatus: "matched", crmLabel: companyTotal(companyRows, companyRows[0].company) }
       }
       const count = matches.reduce((total, row) => total + row.recordCount, 0)
       const unit = snapshot?.quantitySource === "explicit" ? `CRM 수량 합계 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
-      return { ...item, crmLabel: `${matches[0].company} · ${matches[0].department} · ${unit}` }
+      return { ...item, crmStatus: "matched", crmLabel: `${matches[0].company} · ${matches[0].department} · ${unit}` }
     })
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })
   } catch (error) {

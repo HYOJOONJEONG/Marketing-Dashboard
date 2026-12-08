@@ -481,14 +481,15 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                       const crm = item.crmMatches?.length
                         ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")
                         : item.crmLabel
-                      const evidence = item as NewsResult & { newsCompany?: string; newsDepartment?: string }
-                      return crm || evidence.newsCompany ? <details className="mt-1 text-xs text-slate-600">
-                        <summary className="w-fit cursor-pointer font-semibold text-emerald-800">CRM 정보</summary>
-                        <div className="mt-1 space-y-1 leading-5">
-                          {evidence.newsCompany && <div>AI 확인 · {evidence.newsCompany} · {evidence.newsDepartment || "부서 확인 안 됨"}</div>}
-                          <div>CRM 집계 · {crm || "일치 기록 없음"}</div>
-                        </div>
-                      </details> : null
+                      const evidence = item as NewsResult & { newsCompany?: string; newsDepartment?: string; crmStatus?: string }
+                      const status = crm ? "매칭 결과" : evidence.crmStatus === "unregistered" ? "CRM 미등록" : evidence.crmStatus === "unavailable" ? "조회 실패" : "일치 기록 없음"
+                      return <details className="sw-crm-details">
+                        <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{status}</span></summary>
+                        <dl>
+                          <dt>CRM 집계</dt><dd>{crm || (evidence.crmStatus === "unregistered" ? "운영 CRM 스냅샷이 등록되지 않았습니다." : evidence.crmStatus === "unavailable" ? "현재 CRM 데이터를 읽을 수 없습니다." : "기사의 회사와 일치하는 CRM 기록을 찾지 못했습니다.")}</dd>
+                          <dt>AI 확인</dt><dd>{evidence.newsCompany ? `${evidence.newsCompany} · ${evidence.newsDepartment || "부서 미확인"}` : "회사·부서 확인 결과 없음"}</dd>
+                        </dl>
+                      </details>
                     })()}
                   </div>
                 </article>
