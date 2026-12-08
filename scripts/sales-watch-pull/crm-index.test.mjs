@@ -1,0 +1,49 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { buildSalesWatchCrmIndex, createCrmCompanyLookup, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment } from "../../lib/sales-watch-crm-index.ts"
+
+const record = (company, department, recordCount, additions = {}) => ({
+  company, department, recordCount, industry: "자산운용", product: "단말기", customerCategory: "계약", ...additions,
+})
+const records = [
+  record("한국투자신탁운용(주)", "채권운용본부", 4),
+  record("한투운용", "채권 운용 본부", 2),
+  record("한국투자신탁운용", "채권팀", 3),
+  record("한국투자신탁운용", "", 1),
+  record("한국투자신탁운용", "채권운용본부", 30, { product: "데이터" }),
+  record("한국투자신탁운용", "채권운용본부", 10, { customerCategory: "잠재" }),
+  record("나이스피앤아이", "채권운용본부", 99),
+  record("신협중앙회", "임원실", 2),
+  record("신협사회공헌재단", "임원실", 1),
+]
+
+test("normalizes aliases, excludes other products and preserves the unit", () => {
+  const index = buildSalesWatchCrmIndex(records)
+  const lookup = createCrmCompanyLookup(index)
+  const company = lookup("한투운용")
+  assert.equal(company, lookup("한국투자신탁운용"))
+  assert.equal(company.total, 10)
+  assert.deepEqual(company.industries, ["자산운용"])
+  assert.match(crmCompanyTotal(company, "explicit"), /10대/)
+  assert.match(crmCompanyTotal(company, "row-count"), /10행 · 실제 대수 미확인/)
+  assert.equal(lookup("나이스신용평가"), undefined)
+  assert.equal(lookup("신협").total, 2)
+  assert.equal(lookup("신협재단").total, 1)
+})
+
+test("confirms evidence-backed names and keeps similar departments as candidates", () => {
+  const company = createCrmCompanyLookup(buildSalesWatchCrmIndex(records))("한투운용")
+  assert.equal(matchCrmDepartment(company, "채권 운용 본부장").exact.count, 6)
+  const similar = matchCrmDepartment(company, "채권운용실")
+  assert.equal(similar.exact, null)
+  assert.deepEqual(similar.candidates.map(dept => dept.name), ["채권운용본부", "채권팀"])
+  assert.deepEqual(matchCrmDepartment(company, "본부장"), { exact: null, candidates: [] })
+  assert.deepEqual(matchCrmDepartment(company, "리스크실"), { exact: null, candidates: [] })
+})
+
+test("existing snapshots work without a write and saved indexes are reused", () => {
+  const old = { records }
+  assert.deepEqual(getSalesWatchCrmIndex(old), buildSalesWatchCrmIndex(records))
+  const saved = { records, matchIndex: buildSalesWatchCrmIndex(records) }
+  assert.equal(getSalesWatchCrmIndex(saved), saved.matchIndex)
+})

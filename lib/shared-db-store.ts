@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import path from "path"
 import { redisCommand } from "@/lib/redis-client"
 import { CONTRACT_SELECTION_CAS, mergeContractSelectionJson, appendContractHistory } from "@/lib/contract-weekly-selection"
+import { buildSalesWatchCrmIndex, type SalesWatchCrmIndex } from "@/lib/sales-watch-crm-index"
 
 const DEFAULT_STORE_PATH = path.join(process.cwd(), "data", "shared-kv-store.json")
 const CENTRAL_DB_API_URL = process.env.CENTRAL_DB_API_URL?.trim() || ""
@@ -83,6 +84,7 @@ export type SalesWatchCrmSnapshot = {
   missingDepartmentCount: number
   quantitySource: "explicit" | "row-count"
   records: SalesWatchCrmRecord[]
+  matchIndex?: SalesWatchCrmIndex
 }
 
 const DASHBOARD_SLICE_KEYS = {
@@ -804,7 +806,7 @@ export async function readSalesWatchCrmSnapshot() {
 }
 
 export async function writeSalesWatchCrmSnapshot(snapshot: SalesWatchCrmSnapshot) {
-  await writeRawValue(STORE_KEYS.salesWatchCrm, JSON.stringify(snapshot), {
+  await writeRawValue(STORE_KEYS.salesWatchCrm, JSON.stringify({ ...snapshot, matchIndex: buildSalesWatchCrmIndex(snapshot.records) }), {
     menuLabel: "영업지원 > 세일즈워치",
     changeLabel: "CRM 스냅샷 가져오기",
   })

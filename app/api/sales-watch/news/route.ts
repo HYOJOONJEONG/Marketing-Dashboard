@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import { localPull } from "@/lib/sales-watch-local-pull"
+import { createCrmCompanyLookup, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment } from "@/lib/sales-watch-crm-index"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -84,94 +85,69 @@ export async function GET(request: Request) {
       crmAvailable = false
       console.error("Sales Watch CRM snapshot read failed", error instanceof Error ? error.message : "unknown error")
     }
-    const normalize = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s·.,()（）\-_/]/g, "")
-    const companyKey = (name: string) => normalize(name.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
-    const aliases = [
-      ["KB국민은행", "국민은행"],
-      ["신한은행"],
-      ["나이스신용평가", "NICE신용평가"],
-      ["한국투자신탁운용", "한투운용"],
-      ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
-      ["하나은행", "KEB하나은행"],
-      ["HK이노엔", "에이치케이이노엔"],
-      ["신협", "신용협동조합중앙회", "신협중앙회", "신협재단", "신협사회공헌재단"],
-    ].map(group => group.map(companyKey))
-    const companies = new Map<string, NonNullable<typeof snapshot>["records"]>()
-    for (const row of snapshot?.records ?? []) {
-      const key = companyKey(row.company)
-      if (key.length < 2) continue
-      if (!companies.has(key)) companies.set(key, [])
-      companies.get(key)!.push(row)
-    }
-    const isTerminalContract = (row: NonNullable<typeof snapshot>["records"][number]) =>
-      normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약"
-    const companyTotal = (rows: NonNullable<typeof snapshot>["records"], name: string) => {
-      const contracts = rows.filter(isTerminalContract)
-      if (!contracts.length) return `${name} · 회사 일치 (단말기 계약 집계 없음)`
-      const count = contracts.reduce((total, row) => total + row.recordCount, 0)
-      const amount = snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
-      return `${name} · 부서 미확인 · 회사 전체 ${amount}`
-    }
-    const enriched = items.map(item => {
-      const fields = [normalize(item.title), normalize(item.description)]
-      const bankExecutive = /(?:부행장|은행장|행장)/.test(item.title)
-      const bankAliases = bankExecutive ? [
-        { key: companyKey("신한은행"), token: /(?:^|[^\p{L}\p{N}])신한(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u },
-        { key: companyKey("KB국민은행"), token: /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu },
-        { key: companyKey("하나은행"), token: /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u },
-      ] : []
+    const index = getSalesWatchCrmIndex(snapshot)
+    const lookupCompany = createCrmCompanyLookup(index)
+    const unit = snapshot?.quantitySource
+    const visibleCompanies = items.map(item => {
+      const title = crmKey(item.title)
+      const bankExecutive = /부행장|은행장|행장/.test(item.title)
+      const bankNames = bankExecutive ? [
+        ["신한은행", /(?:^|[^\p{L}\p{N}])신한(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
+        ["KB국민은행", /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu],
+        ["하나은행", /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
+      ] as const : []
+      const candidates = index.companies.filter(company => company.keys.some(key => title.includes(key)))
+      // A short alias contained in a longer matched company name is not a separate subject.
+      const headlineMatches = candidates.filter(company => company.keys.some(key => {
+        if (!title.includes(key)) return false
+        const longer = candidates.flatMap(other => other === company ? [] : other.keys.filter(alias => alias.length > key.length && alias.includes(key)))
+        return longer.reduce((remaining, alias) => remaining.replaceAll(alias, ""), title).includes(key)
+      }))
+      for (const [name, token] of bankNames) {
+        const company = token.test(item.title) ? lookupCompany(name) : undefined
+        if (company && !headlineMatches.includes(company)) headlineMatches.push(company)
+      }
+      return headlineMatches
+    })
+
+    const enriched = items.map((item, index) => {
+      const text = [crmKey(item.title), crmKey(item.description)]
+      const bankExecutive = /부행장|은행장|행장/.test(item.title)
       const executive = bankExecutive || /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
-      const executiveOrder = /부행장/.test(item.title) && !/은행장/.test(item.title)
+      const roomOrder = /부행장/.test(item.title) && !/은행장/.test(item.title)
         ? [/^부행장(?:실)?$/, /^임원실$/, /^(?:은행장|행장)(?:실)?$/]
         : [/^(?:은행장|행장)(?:실)?$/, /^임원실$/, /^부행장(?:실)?$/]
-      const roomPriority = (name: string) => {
-        const rank = executiveOrder.findIndex(pattern => pattern.test(normalize(name)))
-        return rank < 0 ? executiveOrder.length : rank
+      const rank = (name: string) => {
+        const match = roomOrder.findIndex(pattern => pattern.test(crmKey(name)))
+        return match < 0 ? roomOrder.length : match
       }
-      const labels: string[] = []
-      for (const [key, rows] of companies) {
-        const names = aliases.find(group => group.includes(key)) ?? [key]
-        const contextualBank = bankAliases.some(alias => names.includes(alias.key) && alias.token.test(item.title))
-        if (!contextualBank && !names.some(name => fields[0].includes(name))) continue
-        const departments = new Map<string, { name: string; count: number }>()
-        for (const row of rows) {
-          const department = normalize(row.department)
-          const bareTitle = bankExecutive && /^(?:은행장|행장|부행장)$/.test(department)
-          if (department.length >= 2 && !bareTitle && fields.some(field => field.includes(department))) {
-            const existing = departments.get(department)
-            departments.set(department, { name: existing?.name ?? row.department, count: (existing?.count ?? 0) + row.recordCount })
-          }
-        }
-        const executiveRooms = executive && !departments.size ? rows.filter(row =>
-          (/^(?:임원실|대표이사실|사장실|회장실)$/.test(normalize(row.department)) ||
-            (bankExecutive && roomPriority(row.department) < executiveOrder.length && /은행/.test(row.company + row.industry))) &&
-          normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약") : []
-        const roomCounts = new Map<string, number>()
-        for (const row of executiveRooms) roomCounts.set(row.department, (roomCounts.get(row.department) ?? 0) + row.recordCount)
-        const roomLabels = Array.from(roomCounts).sort(([a], [b]) => roomPriority(a) - roomPriority(b)).map(([name, count]) =>
-          `${rows[0].company} · ${name} 후보 · ${snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `등록 ${count}행`}`)
-        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || companyTotal(rows, rows[0].company))
-      }
+      const labels = visibleCompanies[index].map(company => {
+        const direct = company.departments.filter(dept => {
+          const key = crmKey(dept.name)
+          return !(bankExecutive && /^(?:은행장|행장|부행장)$/.test(key)) && text.some(field => field.includes(key))
+        })
+        if (direct.length) return direct.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
+        const rooms = executive ? company.departments.filter(dept =>
+          /^(?:임원실|대표이사실|사장실|회장실)$/.test(crmKey(dept.name)) ||
+          (bankExecutive && rank(dept.name) < roomOrder.length && /은행/.test(company.name + company.industries.join(" "))),
+        ).sort((a, b) => rank(a.name) - rank(b.name)) : []
+        return rooms.length ? rooms.map(dept => `${company.name} · ${dept.name} 후보 · ${crmAmount(dept.count, unit)}`).join(" / ") : crmCompanyTotal(company, unit)
+      })
       const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : labels.length ? "matched" : "unmatched"
-      return { ...item, crmStatus, crmLabel: labels.join(" / ") }
+      return { ...item, crmStatus, crmLabel: labels.join(" / "), crmIndustries: [...new Set(visibleCompanies[index].flatMap(company => company.industries))] }
     })
-    const departmentKey = (name: string) => normalize(name).replace(/&/g, "")
-    const priority = (await localPull("news-v4", enriched.slice(0, 8))).map(item => {
+
+    const priority = (await localPull("news-v4", enriched.slice(0, 8))).map((item, index) => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
-      if (!evidence.newsCompany) return item
-      const key = companyKey(evidence.newsCompany)
-      const keys = aliases.find(group => group.includes(key)) ?? [key]
-      const companyRows = keys.flatMap(name => companies.get(name) ?? [])
-      const department = departmentKey(evidence.newsDepartment || "")
-      const candidates = department.length >= 2 ? companyRows.filter(row => departmentKey(row.department) === department && isTerminalContract(row)) : []
-      const matches = new Set(candidates.map(row => normalize(row.department))).size > 1 ? [] : candidates
-      if (!matches.length) {
-        if (!companyRows.length || item.crmLabel) return item
-        return { ...item, crmStatus: "matched", crmLabel: companyTotal(companyRows, companyRows[0].company) }
-      }
-      const count = matches.reduce((total, row) => total + row.recordCount, 0)
-      const unit = snapshot?.quantitySource === "explicit" ? `CRM 수량 합계 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
-      return { ...item, crmStatus: "matched", crmLabel: `${matches[0].company} · ${matches[0].department} · ${unit}` }
+      const headlineCompanies = visibleCompanies[index]
+      const company = evidence.newsCompany ? lookupCompany(evidence.newsCompany) : undefined
+      // Do not replace independently matched companies in a multi-company headline.
+      if (!company || headlineCompanies.length > 1 || (headlineCompanies.length === 1 && headlineCompanies[0] !== company)) return item
+      const { exact, candidates } = matchCrmDepartment(company, evidence.newsDepartment || "")
+      if (exact) return { ...item, crmStatus: "matched", crmIndustries: company.industries, crmLabel: `${company.name} · ${exact.name} · ${crmAmount(exact.count, unit)}` }
+      const similar = candidates.map(dept => `${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
+      const fallback = item.crmLabel || crmCompanyTotal(company, unit)
+      return { ...item, crmStatus: "matched", crmIndustries: company.industries, crmLabel: similar ? `${fallback} / 유사 부서 후보: ${similar}` : fallback }
     })
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })
   } catch (error) {

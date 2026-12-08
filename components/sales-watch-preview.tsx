@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2, ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Filter, LayoutDashboard, LoaderCircle, Newspaper, Search, Settings2, Users, X, Target, BadgeCheck, CircleDot, ExternalLink, CalendarDays, Lightbulb, Image as ImageIcon } from "lucide-react"
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 
-type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; crmStatus?: "matched" | "unmatched" | "unavailable" | "unregistered"; crmIndustries?: string[]; newsCompany?: string; newsDepartment?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 
 const newsDateFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23",
@@ -440,7 +440,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="flex flex-wrap items-center gap-2"><h1 className="mr-2 text-xl font-bold">세일즈워치</h1>
                 <button className="rounded-full border bg-white px-3 py-1 text-xs" onClick={()=>setNotice("오늘 게시된 수집 뉴스와 채용공고의 합계입니다.")}>오늘 신규 {newsResults.filter(x=>new Date(x.publishedAt).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})===new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})).length + telegramJobs.filter(x=>new Date(x.postedAt).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})===new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})).length}</button>
-                <button className="rounded-full border bg-white px-3 py-1 text-xs" onClick={()=>setNotice(crmSnapshot ? "CRM 기준일 "+new Date(crmSnapshot.importedAt).toLocaleDateString("ko-KR") : "CRM 미등록")}>CRM 매칭 {newsResults.filter(x=>x.crmMatches?.length).length}</button></div>
+                <button className="rounded-full border bg-white px-3 py-1 text-xs" onClick={()=>setNotice(crmSnapshot ? "CRM 기준일 "+new Date(crmSnapshot.importedAt).toLocaleDateString("ko-KR") : "CRM 미등록")}>CRM 매칭 {newsResults.filter(x=>x.crmStatus === "matched").length}</button></div>
               <div className="flex flex-wrap gap-2">{canManageCrm && <><input ref={crmFileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={selectCRMFile} /><button disabled={crmBusy} onClick={() => crmFileRef.current?.click()} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#dfe1e5] bg-white px-3 text-[12px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><FileSpreadsheet className="h-4 w-4 text-emerald-700" />{crmBusy ? "처리 중" : crmSnapshot ? "CRM 갱신" : "CRM 등록"}</button></>}</div>
             </div>
 
@@ -482,13 +482,14 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                       const crm = item.crmMatches?.length
                         ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")
                         : item.crmLabel
-                      const evidence = item as NewsResult & { newsCompany?: string; newsDepartment?: string; crmStatus?: string }
+                      const evidence = item
                       const status = crm ? "매칭 결과" : evidence.crmStatus === "unregistered" ? "CRM 미등록" : evidence.crmStatus === "unavailable" ? "조회 실패" : "일치 기록 없음"
                       return <details className="sw-crm-details">
                         <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{status}</span></summary>
                         <dl>
                           <dt>CRM 집계</dt><dd>{crm || (evidence.crmStatus === "unregistered" ? "운영 CRM 스냅샷이 등록되지 않았습니다." : evidence.crmStatus === "unavailable" ? "현재 CRM 데이터를 읽을 수 없습니다." : "기사의 회사와 일치하는 CRM 기록을 찾지 못했습니다.")}</dd>
                           <dt>AI 확인</dt><dd>{evidence.newsCompany ? `${evidence.newsCompany} · ${evidence.newsDepartment || "부서 미확인"}` : "회사·부서 확인 결과 없음"}</dd>
+                          {!!item.crmIndustries?.length && <><dt>CRM 업종</dt><dd>{item.crmIndustries.join(" · ")}</dd></>}
                         </dl>
                       </details>
                     })()}
@@ -521,7 +522,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 <details className="sw-crm-details">
                   <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{job.crmLabel ? job.crmMatchLevel || "매칭 결과" : "일치 기록 없음"}</span></summary>
                   <dl>
-                    <dt>CRM 집계</dt><dd>{job.crmLabel ? `${job.crmLabel} · 등록 건수 기준` : "이 공고에 표시할 CRM 집계가 없습니다."}</dd>
+                    <dt>CRM 집계</dt><dd>{job.crmLabel || "이 공고에 표시할 CRM 집계가 없습니다."}</dd>
                     <dt>담당 근거</dt><dd>{job.ownerReason || "확인된 배정 근거 없음"}</dd>
                   </dl>
                 </details>

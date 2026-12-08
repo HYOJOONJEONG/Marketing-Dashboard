@@ -43,7 +43,7 @@ export async function GET() {
   try {
     const snapshot = await readSalesWatchCrmSnapshot()
     if (!snapshot) return NextResponse.json({ available: false, snapshot: null, canManage }, { headers: { "Cache-Control": "no-store" } })
-    const { records: _privateRecords, ...metadata } = snapshot
+    const { records: _privateRecords, matchIndex: _privateIndex, ...metadata } = snapshot
     return NextResponse.json({ available: true, snapshot: metadata, canManage }, { headers: { "Cache-Control": "no-store" } })
   } catch {
     return NextResponse.json({ error: "CRM 저장 정보를 읽지 못했습니다." }, { status: 500 })
