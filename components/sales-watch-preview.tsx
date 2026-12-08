@@ -6,8 +6,39 @@ import territories from "@/lib/sales-watch-territories.json"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2, ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Filter, LayoutDashboard, LoaderCircle, Newspaper, Search, Settings2, Users, X, Target, BadgeCheck, CircleDot, ExternalLink, CalendarDays, Lightbulb, Image as ImageIcon } from "lucide-react"
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
+import type { CrmSignal } from "@/lib/sales-watch-crm-index"
 
-type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; crmStatus?: "matched" | "unmatched" | "unavailable" | "unregistered"; crmIndustries?: string[]; newsCompany?: string; newsDepartment?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; crmStatus?: "matched" | "unmatched" | "unavailable" | "unregistered"; crmSignals?: CrmSignal[]; newsCompany?: string; newsDepartment?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+
+const crmStatusLabel: Record<CrmSignal["status"], string> = {
+  matched: "",
+  unregistered: "CRM 미등록업체",
+  unavailable: "CRM 조회 실패",
+  "missing-snapshot": "CRM 자료 미등록",
+  unknown: "회사 확인 필요",
+}
+
+function CrmSignalBadges({ signals, fallback }: { signals?: CrmSignal[]; fallback?: string }) {
+  if (!signals?.length) return <div className="sw-crm-labels">{fallback || "CRM 확인 결과 없음"}</div>
+  const quantity = (count: number, unit: CrmSignal["unit"]) => unit === "explicit"
+    ? `유료 ${count.toLocaleString("ko-KR")}대`
+    : `유료 등록 ${count.toLocaleString("ko-KR")}행`
+
+  return <div className="sw-crm-labels" aria-label="CRM 매칭 결과">
+    {signals.map(signal => <div className="sw-crm-label-group" key={signal.company}>
+      {signal.company && <span className="sw-crm-badge"><Building2 className="h-3.5 w-3.5 shrink-0" /><span className="text-slate-500">회사명(CRM 조회)</span><strong>{signal.company}</strong></span>}
+      {signal.count !== null
+        ? <span className="sw-crm-badge sw-crm-badge-paid" title={signal.unit === "row-count" ? "등록 행수입니다. 실제 단말기 대수는 확인되지 않았습니다." : undefined}>
+          <strong>{quantity(signal.count, signal.unit)}</strong>{!signal.department && <span>회사 전체</span>}
+        </span>
+        : <span className="sw-crm-badge">{crmStatusLabel[signal.status]}</span>}
+      {signal.department && <span className="sw-crm-badge sw-crm-badge-dept"><span>{signal.departmentSource === "ai" ? "AI 매칭부서" : "기사 확인 부서"}</span><strong>{signal.department}</strong></span>}
+      {signal.candidates.map(dept => <span key={dept.name} className="sw-crm-badge sw-crm-badge-dept">
+        <span>부서 후보</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
+      </span>)}
+    </div>)}
+  </div>
+}
 
 const newsDateFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23",
@@ -78,7 +109,7 @@ function NewsThumbnail({ articleUrl, providedImage, kind }: { articleUrl: string
   </div>
 }
 type FinanceJob = { id: string; company: string; title: string; category: "시장·트레이딩" | "퀀트·리스크" | "금융데이터·디지털자산"; location: string; experience: string; employmentType: string; postedAt: string; deadline: string; active: boolean; url: string }
-type TelegramJob = { crmLabel?: string; crmMatchLevel?: string; id: string; company: string; title: string; category: string; industry: string; assignedOwner: string; ownerReason: string; postedAt: string; deadline: string; url: string; telegramUrl: string }
+type TelegramJob = { crmSignals?: CrmSignal[]; crmLabel?: string; crmMatchLevel?: string; id: string; company: string; title: string; category: string; industry: string; assignedOwner: string; ownerReason: string; postedAt: string; deadline: string; url: string; telegramUrl: string }
 type FinanceJobCategory = FinanceJob["category"] | "전체 금융 시그널"
 
 type Signal = {
@@ -319,7 +350,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (/한투\s*운용|한국투자\s*신탁운용/.test(item.title)) return { company: "자산운용", owner: "조홍희", sector: true }
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
-    if (/(?:SK|에스케이)\s*케미칼|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
+    if (/(?:SK|에스케이)\s*케미칼|(?:SGC|에스지씨)\s*에너지|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
     if (/신협재단|신협사회공헌재단|신협중앙회/.test(item.title)) return { company: "신협", owner: "정진영", sector: true }
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
     if (/(?:나이스|NICE)\s*신용\s*평가/i.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
@@ -478,21 +509,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 return <article key={`${item.naverUrl}-${index}`} className="sw-news-row grid w-full items-start text-left">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
                   <div className="min-w-0"><div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{formatNewsDate(item.publishedAt)}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}{articleHref && <a href={articleHref} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></a>}</div><h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-1 line-clamp-2 text-sm leading-5 text-slate-600">{item.description}</p>
-                    {(() => {
-                      const crm = item.crmMatches?.length
-                        ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")
-                        : item.crmLabel
-                      const evidence = item
-                      const status = crm ? "매칭 결과" : evidence.crmStatus === "unregistered" ? "CRM 미등록" : evidence.crmStatus === "unavailable" ? "조회 실패" : "일치 기록 없음"
-                      return <details className="sw-crm-details">
-                        <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{status}</span></summary>
-                        <dl>
-                          <dt>CRM 집계</dt><dd>{crm || (evidence.crmStatus === "unregistered" ? "운영 CRM 스냅샷이 등록되지 않았습니다." : evidence.crmStatus === "unavailable" ? "현재 CRM 데이터를 읽을 수 없습니다." : "기사의 회사와 일치하는 CRM 기록을 찾지 못했습니다.")}</dd>
-                          <dt>AI 확인</dt><dd>{evidence.newsCompany ? `${evidence.newsCompany} · ${evidence.newsDepartment || "부서 미확인"}` : "회사·부서 확인 결과 없음"}</dd>
-                          {!!item.crmIndustries?.length && <><dt>CRM 업종</dt><dd>{item.crmIndustries.join(" · ")}</dd></>}
-                        </dl>
-                      </details>
-                    })()}
+                    <CrmSignalBadges signals={item.crmSignals} fallback={item.crmLabel} />
                   </div>
                 </article>
               })}</div>
@@ -519,13 +536,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 </div>
                 <h3 className="mt-1 font-semibold text-slate-900">{job.company} · {job.title}</h3>
                 <p className="mt-0.5 text-xs text-slate-600">{[job.category, job.deadline ? `마감 ${job.deadline}` : ""].filter(Boolean).join(" · ")}</p>
-                <details className="sw-crm-details">
-                  <summary><ChevronDown className="h-3.5 w-3.5" />CRM 정보 <span>{job.crmLabel ? job.crmMatchLevel || "매칭 결과" : "일치 기록 없음"}</span></summary>
-                  <dl>
-                    <dt>CRM 집계</dt><dd>{job.crmLabel || "이 공고에 표시할 CRM 집계가 없습니다."}</dd>
-                    <dt>담당 근거</dt><dd>{job.ownerReason || "확인된 배정 근거 없음"}</dd>
-                  </dl>
-                </details>
+                <CrmSignalBadges signals={job.crmSignals} fallback={job.crmLabel} />
               </article>)}</div>}
               <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[10px] text-slate-400 sm:px-5"><a href="https://t.me/KrFinJobPostings" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-500 hover:underline">@KrFinJobPostings</a><span>15분마다 새 게시글 확인</span></div>
             </section>

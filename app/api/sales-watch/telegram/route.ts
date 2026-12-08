@@ -1,7 +1,7 @@
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { NextResponse } from "next/server"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
-import { createCrmCompanyLookup, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment } from "@/lib/sales-watch-crm-index"
+import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment } from "@/lib/sales-watch-crm-index"
 
 const { parse } = require("next/dist/compiled/node-html-parser") as { parse: (html: string) => Document }
 
@@ -128,14 +128,15 @@ export async function GET() {
       }
     }
 
-    const snapshot = await readSalesWatchCrmSnapshot().catch(() => null)
+    let crmUnavailable = false
+    const snapshot = await readSalesWatchCrmSnapshot().catch(() => { crmUnavailable = true; return null })
     const lookup = createCrmCompanyLookup(getSalesWatchCrmIndex(snapshot))
     const sorted = items.sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 120)
     const withCrm = (await localPull("job", sorted)).map(item => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
       const aiCompany = evidence.newsCompany ? lookup(evidence.newsCompany) : undefined
       const company = lookup(item.company) ?? aiCompany
-      if (!company) return item
+      if (!company) return { ...item, crmSignals: [createCrmSignal(item.company, undefined, snapshot, { unavailable: crmUnavailable })] }
       const unit = snapshot?.quantitySource
       const match = aiCompany === company ? matchCrmDepartment(company, evidence.newsDepartment || "") : null
       const title = crmKey(item.title)
@@ -145,7 +146,12 @@ export async function GET() {
       const crmLabel = exact.length
         ? exact.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
         : crmCompanyTotal(company, unit) + (similar ? ` / 유사 부서 후보: ${similar}` : "")
-      return { ...item, crmLabel, crmMatchLevel: exact.length ? "부서 매칭" : similar ? "유사 부서 후보" : "회사 매칭" }
+      const crmSignals = [createCrmSignal(company.name, company, snapshot, {
+        exact: exact.length === 1 ? exact[0] : undefined,
+        source: match?.exact ? "ai" : "text",
+        candidates: exact.length > 1 ? exact : match?.candidates,
+      })]
+      return { ...item, crmSignals, crmLabel, crmMatchLevel: exact.length ? "부서 매칭" : similar ? "유사 부서 후보" : "회사 매칭" }
     })
     return NextResponse.json({ source: "금융권 채용공고 텔레그램", channel: "https://t.me/KrFinJobPostings", fetchedAt: new Date().toISOString(), items: withCrm }, {
       headers: { "Cache-Control": "no-store" },

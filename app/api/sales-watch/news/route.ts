@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import { localPull } from "@/lib/sales-watch-local-pull"
-import { createCrmCompanyLookup, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment } from "@/lib/sales-watch-crm-index"
+import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment, type CrmSignal } from "@/lib/sales-watch-crm-index"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -88,6 +88,7 @@ export async function GET(request: Request) {
     const index = getSalesWatchCrmIndex(snapshot)
     const lookupCompany = createCrmCompanyLookup(index)
     const unit = snapshot?.quantitySource
+    const headlineCompanies = items.map(item => /(?:SGC|에스지씨)\s*에너지/i.test(item.title) ? "SGC에너지" : "")
     const visibleCompanies = items.map(item => {
       const title = crmKey(item.title)
       const bankExecutive = /부행장|은행장|행장/.test(item.title)
@@ -121,33 +122,48 @@ export async function GET(request: Request) {
         const match = roomOrder.findIndex(pattern => pattern.test(crmKey(name)))
         return match < 0 ? roomOrder.length : match
       }
-      const labels = visibleCompanies[index].map(company => {
+      const signals: CrmSignal[] = []
+      const subject = headlineCompanies[index]
+      const subjects = subject ? [lookupCompany(subject)].filter(company => company != null) : visibleCompanies[index]
+      const labels = subjects.map(company => {
         const direct = company.departments.filter(dept => {
           const key = crmKey(dept.name)
-          return !(bankExecutive && /^(?:은행장|행장|부행장)$/.test(key)) && text.some(field => field.includes(key))
+          const evidence = executive ? text.slice(0, 1) : text
+          return !(bankExecutive && /^(?:은행장|행장|부행장)$/.test(key)) && evidence.some(field => field.includes(key))
         })
-        if (direct.length) return direct.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
+        if (direct.length === 1) {
+          signals.push(createCrmSignal(company.name, company, snapshot, { exact: direct[0], source: "text" }))
+          return `${company.name} · ${direct[0].name} · ${crmAmount(direct[0].count, unit)}`
+        }
         const rooms = executive ? company.departments.filter(dept =>
           /^(?:임원실|대표이사실|사장실|회장실)$/.test(crmKey(dept.name)) ||
           (bankExecutive && rank(dept.name) < roomOrder.length && /은행/.test(company.name + company.industries.join(" "))),
         ).sort((a, b) => rank(a.name) - rank(b.name)) : []
-        return rooms.length ? rooms.map(dept => `${company.name} · ${dept.name} 후보 · ${crmAmount(dept.count, unit)}`).join(" / ") : crmCompanyTotal(company, unit)
+        signals.push(createCrmSignal(company.name, company, snapshot, { candidates: direct.length ? direct : rooms }))
+        return direct.length ? direct.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ") : rooms.length ? rooms.map(dept => `${company.name} · ${dept.name} 후보 · ${crmAmount(dept.count, unit)}`).join(" / ") : crmCompanyTotal(company, unit)
       })
-      const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : labels.length ? "matched" : "unmatched"
-      return { ...item, crmStatus, crmLabel: labels.join(" / "), crmIndustries: [...new Set(visibleCompanies[index].flatMap(company => company.industries))] }
+      if (!signals.length) signals.push(createCrmSignal(subject, undefined, snapshot, { unavailable: !crmAvailable }))
+      const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : signals.some(signal => signal.status === "matched") ? "matched" : "unmatched"
+      return { ...item, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
     const priority = (await localPull("news-v4", enriched.slice(0, 8))).map((item, index) => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
-      const headlineCompanies = visibleCompanies[index]
+      const headlineMatches = visibleCompanies[index]
+      const subject = headlineCompanies[index]
       const company = evidence.newsCompany ? lookupCompany(evidence.newsCompany) : undefined
       // Do not replace independently matched companies in a multi-company headline.
-      if (!company || headlineCompanies.length > 1 || (headlineCompanies.length === 1 && headlineCompanies[0] !== company)) return item
+      if (subject && (!company || company !== lookupCompany(subject))) return item
+      if (!evidence.newsCompany || headlineMatches.length > 1 || (headlineMatches.length === 1 && headlineMatches[0] !== company)) return item
+      if (!company) return { ...item, crmSignals: [createCrmSignal(evidence.newsCompany, undefined, snapshot, { unavailable: !crmAvailable })] }
       const { exact, candidates } = matchCrmDepartment(company, evidence.newsDepartment || "")
-      if (exact) return { ...item, crmStatus: "matched", crmIndustries: company.industries, crmLabel: `${company.name} · ${exact.name} · ${crmAmount(exact.count, unit)}` }
+      if (exact) return { ...item, crmStatus: "matched", crmSignals: [createCrmSignal(company.name, company, snapshot, { exact, source: "ai" })], crmLabel: `${company.name} · ${exact.name} · ${crmAmount(exact.count, unit)}` }
       const similar = candidates.map(dept => `${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
       const fallback = item.crmLabel || crmCompanyTotal(company, unit)
-      return { ...item, crmStatus: "matched", crmIndustries: company.industries, crmLabel: similar ? `${fallback} / 유사 부서 후보: ${similar}` : fallback }
+      const existing = item.crmSignals.find(signal => signal.company === company.name)
+      const combined = [...new Map([...(existing?.candidates ?? []), ...candidates].map(dept => [dept.name, dept])).values()]
+      const crmSignals = existing?.department ? [existing] : [createCrmSignal(company.name, company, snapshot, { candidates: combined })]
+      return { ...item, crmStatus: crmSignals[0].status === "matched" ? "matched" : "unmatched", crmSignals, crmLabel: similar ? `${fallback} / 유사 부서 후보: ${similar}` : fallback }
     })
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })
   } catch (error) {

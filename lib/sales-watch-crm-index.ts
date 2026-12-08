@@ -10,6 +10,7 @@ const companyAliases = [
   ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
   ["하나은행", "KEB하나은행"],
   ["HK이노엔", "에이치케이이노엔"],
+  ["SGC에너지", "에스지씨에너지"],
   ["신협중앙회", "신용협동조합중앙회", "신협"],
   ["신협사회공헌재단", "신협재단"],
 ]
@@ -17,7 +18,35 @@ const aliasesByKey = new Map(companyAliases.flatMap(group => group.map(name => [
 
 export type CrmDepartment = { name: string; count: number }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
-export type SalesWatchCrmIndex = { version: 1; companies: CrmCompany[] }
+export type SalesWatchCrmIndex = { version: 2; companies: CrmCompany[] }
+export type CrmSignal = {
+  company: string
+  status: "matched" | "unregistered" | "unavailable" | "missing-snapshot" | "unknown"
+  count: number | null
+  unit: SalesWatchCrmSnapshot["quantitySource"]
+  department: string | null
+  departmentSource: "ai" | "text" | null
+  candidates: CrmDepartment[]
+}
+
+export function createCrmSignal(
+  companyName: string,
+  company: CrmCompany | undefined,
+  snapshot: Pick<SalesWatchCrmSnapshot, "quantitySource"> | null,
+  options: { exact?: CrmDepartment | null; source?: "ai" | "text"; candidates?: CrmDepartment[]; unavailable?: boolean } = {},
+): CrmSignal {
+  const exact = options.exact
+  const status = options.unavailable ? "unavailable" : !companyName ? "unknown" : !snapshot ? "missing-snapshot" : company?.total ? "matched" : "unregistered"
+  return {
+    company: company?.name ?? companyName,
+    status,
+    count: status === "matched" ? exact?.count ?? company?.total ?? null : null,
+    unit: snapshot?.quantitySource ?? "row-count",
+    department: status === "matched" ? exact?.name ?? null : null,
+    departmentSource: status === "matched" && exact ? options.source ?? null : null,
+    candidates: status === "matched" ? (options.candidates ?? []).slice(0, 3) : [],
+  }
+}
 
 export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWatchCrmIndex {
   const byCompany = new Map<string, { company: CrmCompany; departments: Map<string, CrmDepartment>; industries: Set<string> }>()
@@ -40,14 +69,14 @@ export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWa
     if (existing) existing.count += row.recordCount
     else entry.departments.set(dept, { name: row.department, count: row.recordCount })
   }
-  return { version: 1, companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
+  return { version: 2, companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
     ...company, industries: [...industries].sort(), departments: [...departments.values()],
   })) }
 }
 
 export function getSalesWatchCrmIndex(snapshot: SalesWatchCrmSnapshot | null) {
   if (!snapshot) return buildSalesWatchCrmIndex([])
-  return snapshot.matchIndex?.version === 1 ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
+  return snapshot.matchIndex?.version === 2 ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
 }
 
 export function createCrmCompanyLookup(index: SalesWatchCrmIndex) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildSalesWatchCrmIndex, createCrmCompanyLookup, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment } from "../../lib/sales-watch-crm-index.ts"
+import { buildSalesWatchCrmIndex, createCrmCompanyLookup, createCrmSignal, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment } from "../../lib/sales-watch-crm-index.ts"
 
 const record = (company, department, recordCount, additions = {}) => ({
   company, department, recordCount, industry: "자산운용", product: "단말기", customerCategory: "계약", ...additions,
@@ -46,4 +46,19 @@ test("existing snapshots work without a write and saved indexes are reused", () 
   assert.deepEqual(getSalesWatchCrmIndex(old), buildSalesWatchCrmIndex(records))
   const saved = { records, matchIndex: buildSalesWatchCrmIndex(records) }
   assert.equal(getSalesWatchCrmIndex(saved), saved.matchIndex)
+})
+
+test("inline labels distinguish executive candidates, absent contracts, and unavailable CRM", () => {
+  const snapshot = { quantitySource: "explicit" }
+  const company = createCrmCompanyLookup(buildSalesWatchCrmIndex([
+    record("에스지씨에너지", "임원실", 3), record("SGC에너지", "영업팀", 5),
+  ]))("SGC에너지")
+  const candidate = createCrmSignal("SGC에너지", company, snapshot, { candidates: [company.departments[0]] })
+  assert.equal(candidate.company, "SGC에너지")
+  assert.equal(candidate.count, 8)
+  assert.equal(candidate.department, null)
+  assert.deepEqual(candidate.candidates, [{ name: "임원실", count: 3 }])
+  assert.equal(createCrmSignal("SGC에너지", undefined, snapshot).status, "unregistered")
+  assert.equal(createCrmSignal("SGC에너지", undefined, null).status, "missing-snapshot")
+  assert.equal(createCrmSignal("SGC에너지", undefined, null, { unavailable: true }).status, "unavailable")
 })
