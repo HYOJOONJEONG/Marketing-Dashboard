@@ -88,6 +88,7 @@ export async function GET(request: Request) {
     const companyKey = (name: string) => normalize(name.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
     const aliases = [
       ["KB국민은행", "국민은행"],
+      ["신한은행"],
       ["나이스신용평가", "NICE신용평가"],
       ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
       ["하나은행", "KEB하나은행"],
@@ -113,8 +114,13 @@ export async function GET(request: Request) {
     const enriched = items.map(item => {
       const fields = [normalize(item.title), normalize(item.description)]
       const bankExecutive = /(?:부행장|은행장|행장)/.test(item.title)
+      const bankAliases = bankExecutive ? [
+        { key: companyKey("신한은행"), token: /(?:^|[^\p{L}\p{N}])신한(?=$|[^\p{L}\p{N}])/u },
+        { key: companyKey("KB국민은행"), token: /(?:^|[^\p{L}\p{N}])KB(?=$|[^\p{L}\p{N}])/iu },
+        { key: companyKey("하나은행"), token: /(?:^|[^\p{L}\p{N}])하나(?=$|[^\p{L}\p{N}])/u },
+      ] : []
       const executive = bankExecutive || /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
-      const executiveOrder = /부행장/.test(item.title)
+      const executiveOrder = /부행장/.test(item.title) && !/은행장/.test(item.title)
         ? [/^부행장(?:실)?$/, /^임원실$/, /^(?:은행장|행장)(?:실)?$/]
         : [/^(?:은행장|행장)(?:실)?$/, /^임원실$/, /^부행장(?:실)?$/]
       const roomPriority = (name: string) => {
@@ -124,11 +130,13 @@ export async function GET(request: Request) {
       const labels: string[] = []
       for (const [key, rows] of companies) {
         const names = aliases.find(group => group.includes(key)) ?? [key]
-        if (!names.some(name => fields[0].includes(name))) continue
+        const contextualBank = bankAliases.some(alias => names.includes(alias.key) && alias.token.test(item.title))
+        if (!contextualBank && !names.some(name => fields[0].includes(name))) continue
         const departments = new Map<string, { name: string; count: number }>()
         for (const row of rows) {
           const department = normalize(row.department)
-          if (department.length >= 2 && fields.some(field => field.includes(department))) {
+          const bareTitle = bankExecutive && /^(?:은행장|행장|부행장)$/.test(department)
+          if (department.length >= 2 && !bareTitle && fields.some(field => field.includes(department))) {
             const existing = departments.get(department)
             departments.set(department, { name: existing?.name ?? row.department, count: (existing?.count ?? 0) + row.recordCount })
           }
