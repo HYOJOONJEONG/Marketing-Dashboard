@@ -504,7 +504,6 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
             <header className="sw-overview" aria-label="AI 세일즈 워치 현황">
               {!embedded && <h1 className="text-xl font-bold">AI 세일즈 워치</h1>}
               <div className="sw-territory">
-                <span className="sw-overview-icon"><Users className="h-[18px] w-[18px]" aria-hidden="true" /></span>
                 <div className="min-w-0">
                   <div className="sw-territory-heading"><span>내 담당영역</span><strong>{currentUser?.name ?? "담당자 확인 중"}</strong></div>
                   {currentUser && <p>{territory.length ? territory.join(" · ") : "등록된 담당 업종 없음"}</p>}
@@ -535,7 +534,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
             <div className="flex flex-col gap-6">
             <section aria-label="네이버 뉴스" className="sw-feed">
               <div className="sw-feed-head">
-                <div className="sw-feed-title"><span className="sw-feed-icon"><Newspaper className="h-4 w-4" /></span><h2>{jobOwnerFilter === "mine" ? "내 영역 뉴스" : "전체 뉴스"}</h2><span className="sw-feed-count">{newsLoading ? "불러오는 중" : `${categorizedNews.length}건`}</span>{newsAiLoading && <span className="sw-feed-count inline-flex items-center gap-1"><LoaderCircle className="h-3 w-3 animate-spin" />AI 분석 중</span>}</div>
+                <div className="sw-feed-title"><h2>{jobOwnerFilter === "mine" ? "내 영역 뉴스" : "전체 뉴스"}</h2><span className="sw-feed-count">{newsLoading ? "불러오는 중" : `${categorizedNews.length}건`}</span>{newsAiLoading && <span className="sw-feed-count inline-flex items-center gap-1"><LoaderCircle className="h-3 w-3 animate-spin" />AI 분석 중</span>}</div>
               </div>
               {newsAiError && <p role="status" className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 sm:px-5">AI 분석 대기 · {newsAiError}</p>}
               <span className="sr-only" role="status">{newsLoading ? "뉴스 불러오는 중" : newsError ? "" : `뉴스 ${categorizedNews.length}건`}</span>
@@ -553,14 +552,14 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const articleHref = safeUrl(item.url) || safeUrl(item.naverUrl)
                 return <article key={`${item.naverUrl}-${index}`} className="sw-news-row grid w-full items-start text-left">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
-                  <div className="min-w-0"><div className="sw-news-byline">
+                  <div className="min-w-0">
+                    <h3 className="sw-article-title">{item.title}</h3>
+                    <div className="sw-news-byline">
                     <div className="sw-news-meta"><span className="sw-kind">{item.kind}</span><span>{formatNewsDate(item.publishedAt)}</span>
-                      {typeof item.aiScore === "number" && <span className="sw-owner">AI {item.aiScore}</span>}
                       {ownerMatch ? <span className="sw-owner">{jobOwnerFilter === "all" ? `${ownerMatch.company} · ${ownerMatch.owner}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="sw-owner">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="sw-owner sw-owner-unassigned">담당 확인 필요</span>}
                     </div>
                     {articleHref && <a href={articleHref} target="_blank" rel="noopener noreferrer" className="sw-source">기사 원문 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" /></a>}
                   </div>
-                    <h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3>
                     {item.description && <p className="mt-1 line-clamp-2 text-sm leading-5 text-slate-600">{item.description}</p>}
                     <CrmSignalBadges signals={item.crmSignals} fallback={item.crmLabel} />
                   </div>
@@ -574,7 +573,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
 
             <section aria-label="텔레그램 금융권 채용공고" className="sw-feed sw-jobs">
               <div className="sw-feed-head">
-                <div className="sw-feed-title"><span className="sw-feed-icon"><BriefcaseBusiness className="h-4 w-4" /></span><h2>{jobOwnerFilter === "mine" ? "내 영역 채용공고" : "전체 채용공고"}</h2><span className="sw-feed-count">{telegramLoading ? "불러오는 중" : `${visibleTelegramJobs.length}건`}</span></div>
+                <div className="sw-feed-title"><h2>{jobOwnerFilter === "mine" ? "내 영역 채용공고" : "전체 채용공고"}</h2><span className="sw-feed-count">{telegramLoading ? "불러오는 중" : `${visibleTelegramJobs.length}건`}</span></div>
               </div>
               {telegramError && <div role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">{telegramError}<span className="ml-2 text-rose-600">잠시 후 자동으로 다시 확인합니다.</span></div>}
               {telegramLoading && !telegramJobs.length && <div className="flex items-center justify-center gap-2 px-4 py-10 text-[12px] text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />텔레그램 채용공고를 불러오는 중입니다.</div>}
