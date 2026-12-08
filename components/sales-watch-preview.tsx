@@ -41,10 +41,10 @@ function CrmSignalBadges({ signals, fallback }: { signals?: CrmSignal[]; fallbac
       {signal.scopeNote && <span className="sw-crm-badge">{signal.scopeNote}</span>}
       {signal.count !== null
         ? <span className="sw-crm-badge sw-crm-badge-paid" title={signal.unit === "row-count" ? "등록 행수입니다. 실제 단말기 대수는 확인되지 않았습니다." : undefined}>
+          {signal.department && <><span>{signal.departmentSource === "ai" ? "AI 매칭부서" : "기사 확인 부서"}</span><strong>{signal.department}</strong></>}
           <strong>{quantity(signal.count, signal.unit)}</strong>{!signal.department && !signal.scope && <span>회사 전체</span>}
         </span>
         : signal.scope && signal.status === "unknown" ? null : <span className="sw-crm-badge">{(signal.scope === "group" || signal.scope === "industry") && signal.status === "unregistered" ? "조회 범위 내 계약 없음" : crmStatusLabel[signal.status]}</span>}
-      {signal.department && <span className="sw-crm-badge sw-crm-badge-dept"><span>{signal.departmentSource === "ai" ? "AI 매칭부서" : "기사 확인 부서"}</span><strong>{signal.department}</strong></span>}
       {signal.confirmedDepartments?.map(dept => <span key={dept.name} className="sw-crm-badge sw-crm-badge-dept">
         <span>{dept.source === "ai" ? "AI 매칭부서" : "공고 확인 부서"}</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
       </span>)}
@@ -377,7 +377,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     } finally { setFinanceLoading(false) }
   }
 
-  const matchNewsOwner = (item: NewsResult & { headlineIndustry?: "기업" | "기타금융" }) => {
+  const matchNewsOwner = (item: NewsResult & { headlineIndustry?: "기업" | "기타금융"; newsIndustry?: string }) => {
     const rawText = item.title
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (item.headlineIndustry) return { company: item.headlineIndustry, owner: item.headlineIndustry === "기업" ? "이홍민" : "정진영", sector: true }
@@ -389,6 +389,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
     if (/(?:나이스|NICE)\s*신용\s*평가/i.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
     if (/저축\s*은행/.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
+    if (/SC\s*제일은행|스탠다드\s*차타드|한국씨티은행|씨티은행|HSBC|외국계|외은\s*지점/i.test(rawText) ||
+        /외국계|외은지점/.test(item.newsIndustry ?? "")) return { company: "외국계", owner: "정진영", sector: true }
     const companyPattern = /[가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)/
     const namedCompany = item.title.match(companyPattern)?.[0]
     if (namedCompany) {

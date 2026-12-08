@@ -166,17 +166,24 @@ export async function GET(request: Request) {
       return { ...item, headlineIndustry: subject?.industry, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
-    const priority = (await localPull("news-v4", enriched.slice(0, 8))).map((item, index) => {
+    const eligible = enriched.map((_, index) => index).filter(index => !articleGroups[index] && enriched[index].url)
+    const needsDepartment = eligible.filter(index => {
+      const [signal, second] = enriched[index].crmSignals
+      return signal?.status === "matched" && !second && !signal.scope && !signal.department
+    })
+    const priority = [...new Set([...eligible.slice(0, 3), ...needsDepartment, ...eligible])].slice(0, 8)
+    const analyzed = (await localPull("news-v4", priority.map(index => enriched[index]))).map((item, position) => {
+      const index = priority[position]
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string; newsIndustry?: string }
       if (articleGroups[index]) return item
       const headlineMatches = visibleCompanies[index]
       const subject = headlineSubjects[index]
       const aiCompany = typeof evidence.newsCompany === "string" ? evidence.newsCompany : ""
       const aiDepartment = typeof evidence.newsDepartment === "string" ? evidence.newsDepartment : ""
-      const company = aiCompany ? lookupCompany(aiCompany) : undefined
+      const company = aiCompany ? lookupCompany(aiCompany) : aiDepartment && headlineMatches.length === 1 ? headlineMatches[0] : undefined
       // Do not replace independently matched companies in a multi-company headline.
       if (subject && (subject.note || subject.companies.length !== 1 || !company || company !== lookupCompany(subject.companies[0]))) return item
-      if (!aiCompany) {
+      if (!aiCompany && !company) {
         const sector = !subject && !headlineMatches.length && industryCrmSignal(crmIndex, item.title, item.description, snapshot, evidence.newsIndustry)
         return sector ? { ...item, crmStatus: "matched", crmSignals: [sector] } : item
       }
@@ -184,6 +191,7 @@ export async function GET(request: Request) {
       if (!company && item.crmSignals.some(signal => signal.scope === "industry")) return item
       if (!company) return { ...item, crmSignals: [createCrmSignal(aiCompany, undefined, snapshot, { unavailable: !crmAvailable })] }
       const { exact, candidates } = matchCrmDepartment(company, aiDepartment)
+      if (item.crmSignals.some(signal => signal.company === company.name && signal.departmentSource === "text")) return item
       if (exact) return { ...item, crmStatus: "matched", crmSignals: [createCrmSignal(company.name, company, snapshot, { exact, source: "ai" })], crmLabel: `${company.name} · ${exact.name} · ${crmAmount(exact.count, unit)}` }
       const similar = candidates.map(dept => `${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ")
       const fallback = item.crmLabel || crmCompanyTotal(company, unit)
@@ -192,7 +200,8 @@ export async function GET(request: Request) {
       const crmSignals = existing?.department ? [existing] : [createCrmSignal(company.name, company, snapshot, { candidates: combined })]
       return { ...item, crmStatus: crmSignals[0].status === "matched" ? "matched" : "unmatched", crmSignals, crmLabel: similar ? `${fallback} / 유사 부서 후보: ${similar}` : fallback }
     })
-    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })
+    const byIndex = new Map(priority.map((index, position) => [index, analyzed[position]] as const))
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: enriched.map((item, index) => byIndex.get(index) ?? item) })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
     console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")
