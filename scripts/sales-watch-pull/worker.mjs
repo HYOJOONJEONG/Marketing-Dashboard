@@ -53,6 +53,11 @@ do {
     if(job.payload.kind==='news-summary-v1' && !summary) throw Error('Ollama returned no summary')
     const sourceCharacters = original === job.payload.title ? original.length : original.length-job.payload.title.length-1
     const matched = match?match(original,result):result
+    const koreaInvestmentManagement = /한투\s*운용|한국투자\s*신탁운용/.test(job.payload.headline || "")
+    if (koreaInvestmentManagement) {
+      matched.owner = '조홍희'
+      matched.industry = '자산운용'
+    }
     if (/(?:SK|에스케이)\s*케미칼|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(job.payload.headline || "")) {
       matched.owner = '이홍민'
       matched.industry = '일반기업'
@@ -76,7 +81,7 @@ do {
     const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[\s·.,()\-_/]/g,'')
     const evidence = normalize(original)
     const supported = value => normalize(value).length >= 2 && evidence.includes(normalize(value)) ? String(value).slice(0,160) : ""
-    const newsCompany = supported(result.company)
+    const newsCompany = koreaInvestmentManagement ? '한국투자신탁운용' : supported(result.company)
     const newsDepartment = supported(result.department)
     await post({op:'finish',id:job.id,token:job.token,result:{...matched,newsCompany,newsDepartment,summary,model:process.env.SW_LOCAL_MODEL||'qwen2.5:latest',sourceCharacters,sourceType:original===job.payload.title?'검색 설명':'기사 원문'}})
     console.info('Completed', job.id, job.payload.kind, sourceCharacters)

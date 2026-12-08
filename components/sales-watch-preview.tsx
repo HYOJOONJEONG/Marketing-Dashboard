@@ -317,6 +317,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const matchNewsOwner = (item: NewsResult) => {
     const rawText = item.title
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
+    if (/한투\s*운용|한국투자\s*신탁운용/.test(item.title)) return { company: "자산운용", owner: "조홍희", sector: true }
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
     if (/(?:SK|에스케이)\s*케미칼|한미약품|(?:HK|에이치케이)\s*이노엔/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
     if (/신협재단|신협사회공헌재단|신협중앙회/.test(item.title)) return { company: "신협", owner: "정진영", sector: true }
