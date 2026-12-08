@@ -155,14 +155,16 @@ export async function GET(request: Request) {
       const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : labels.length ? "matched" : "unmatched"
       return { ...item, crmStatus, crmLabel: labels.join(" / ") }
     })
-    const priority = (await localPull("news-v2", enriched.slice(0, 8))).map(item => {
+    const departmentKey = (name: string) => normalize(name).replace(/&/g, "")
+    const priority = (await localPull("news-v3", enriched.slice(0, 8))).map(item => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
       if (!evidence.newsCompany) return item
       const key = companyKey(evidence.newsCompany)
       const keys = aliases.find(group => group.includes(key)) ?? [key]
       const companyRows = keys.flatMap(name => companies.get(name) ?? [])
-      const department = normalize(evidence.newsDepartment || "")
-      const matches = department ? companyRows.filter(row => normalize(row.department) === department && isTerminalContract(row)) : []
+      const department = departmentKey(evidence.newsDepartment || "")
+      const candidates = department.length >= 2 ? companyRows.filter(row => departmentKey(row.department) === department && isTerminalContract(row)) : []
+      const matches = new Set(candidates.map(row => normalize(row.department))).size > 1 ? [] : candidates
       if (!matches.length) {
         if (!companyRows.length || item.crmLabel) return item
         return { ...item, crmStatus: "matched", crmLabel: companyTotal(companyRows, companyRows[0].company) }
