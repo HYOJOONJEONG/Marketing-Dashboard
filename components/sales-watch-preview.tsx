@@ -9,6 +9,15 @@ import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 
 type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 
+const newsDateFormat = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+})
+
+function formatNewsDate(value: string) {
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? newsDateFormat.format(timestamp) : "날짜 정보 없음"
+}
+
 type CompanyOwner = { company: string; owner: string; sector?: boolean }
 type CRMMetadata = { importedAt: string; sourceFileName: string; sourceRowCount: number; companyCount: number; departmentPairCount: number; missingDepartmentCount: number; quantitySource: "explicit" | "row-count" }
 type CRMDraft = { sourceFileName: string; sourceRowCount: number; quantitySource: "explicit" | "row-count"; records: SalesWatchCrmRecord[] }
@@ -299,14 +308,15 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   }
 
   const matchNewsOwner = (item: NewsResult) => {
-    const rawText = `${item.title} ${item.description}`
+    const rawText = item.title
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
+    if (/(?:SK|에스케이)\s*케미칼/i.test(item.title)) return { company: "기업", owner: "이홍민", sector: true }
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
     if (/(?:나이스|NICE)\s*신용\s*평가/i.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
     if (/저축\s*은행/.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
     const companyPattern = /[가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)/
-    const namedCompany = item.title.match(companyPattern)?.[0] || item.description.match(companyPattern)?.[0]
+    const namedCompany = item.title.match(companyPattern)?.[0]
     if (namedCompany) {
       const exactOwner = [...companyOwners].sort((a, b) => b.company.length - a.company.length).find(({ company }) => namedCompany.includes(company) || company.includes(namedCompany))
       if (exactOwner) return exactOwner
@@ -457,7 +467,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const ownerMatch = matchNewsOwner(item)
                 return <a key={`${item.naverUrl}-${index}`} href={safeUrl(item.url) || safeUrl(item.naverUrl)} target="_blank" rel="noopener noreferrer" className="sw-news-row grid w-full items-start text-left hover:bg-slate-50">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
-                  <div className="min-w-0"><div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></span></div><h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{item.description}</p>
+                  <div className="min-w-0"><div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{formatNewsDate(item.publishedAt)}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></span></div><h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{item.description}</p>
                     {(() => {
                       const crm = item.crmMatches?.length
                         ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")

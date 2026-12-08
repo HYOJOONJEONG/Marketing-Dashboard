@@ -1,13 +1,13 @@
 import {createHash,randomUUID} from "node:crypto"
 import {salesWatchQueueEval as run} from "./shared-db-store"
 // One queue round trip per page. Preserve existing job IDs, leases and results.
-export async function enqueueBatch(kind:string, items:{url:string;title:string;company?:string;description?:string}[]) {
+export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:string;title:string;company?:string;description?:string}[]) {
   if (!items.length) return []
   const args = [String(Date.now())]
   for (const item of items) {
     const id = createHash("sha256").update((kind === "job" ? "job-v2" : kind) + "|" + item.url).digest("hex")
     const title = [item.company,item.title,item.description].filter(Boolean).join(" ").slice(0,8000)
-    args.push(id, JSON.stringify({id,payload:{kind,url:item.url,title}}))
+    args.push(id, JSON.stringify({id,payload:{kind,url:item.url,naverUrl:item.naverUrl,headline:item.title,title}}))
   }
   const result = await run(`
     local results = {}

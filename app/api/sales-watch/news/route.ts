@@ -117,7 +117,19 @@ export async function GET(request: Request) {
       }
       return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
     })
-    const priority = await localPull("news", enriched.slice(0, 8))
+    const priority = (await localPull("news-v2", enriched.slice(0, 8))).map(item => {
+      const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
+      if (!evidence.newsCompany || !evidence.newsDepartment) return item
+      const key = companyKey(evidence.newsCompany)
+      const keys = aliases.find(group => group.includes(key)) ?? [key]
+      const department = normalize(evidence.newsDepartment)
+      const matches = keys.flatMap(name => companies.get(name) ?? []).filter(row =>
+        normalize(row.department) === department && normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약")
+      if (!matches.length) return item
+      const count = matches.reduce((total, row) => total + row.recordCount, 0)
+      const unit = snapshot?.quantitySource === "explicit" ? `CRM 수량 합계 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
+      return { ...item, crmLabel: `${matches[0].company} · ${matches[0].department} · ${unit}` }
+    })
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
