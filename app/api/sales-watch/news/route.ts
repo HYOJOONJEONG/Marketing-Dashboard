@@ -88,6 +88,7 @@ export async function GET(request: Request) {
     const companyKey = (name: string) => normalize(name.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
     const aliases = [
       ["KB국민은행", "국민은행"],
+      ["나이스신용평가", "NICE신용평가"],
       ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
       ["하나은행", "KEB하나은행"],
     ].map(group => group.map(companyKey))

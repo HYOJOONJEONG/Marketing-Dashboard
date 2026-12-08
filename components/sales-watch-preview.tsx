@@ -302,6 +302,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
+    if (/(?:나이스|NICE)\s*신용\s*평가/i.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
     if (/저축\s*은행/.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
     const companyPattern = /[가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)/
     const namedCompany = item.title.match(companyPattern)?.[0] || item.description.match(companyPattern)?.[0]

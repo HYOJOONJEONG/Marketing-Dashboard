@@ -52,6 +52,10 @@ do {
     if(job.payload.kind==='news-summary-v1' && !summary) throw Error('Ollama returned no summary')
     const sourceCharacters = original === job.payload.title ? original.length : original.length-job.payload.title.length-1
     const matched = match?match(original,result):result
+    if (/(?:나이스|NICE)\s*신용\s*평가/i.test(job.payload.title)) {
+      matched.owner = '정진영'
+      matched.industry = '기타금융'
+    }
     if (/저축\s*은행/.test(result.company || "")) {
       matched.owner = '정진영'
       matched.industry = '기타금융'
