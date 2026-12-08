@@ -18,6 +18,10 @@ const companyAliases = [
   ["SGC이앤씨", "SGC E&C", "에스지씨이앤씨"],
   ["신협중앙회", "신용협동조합중앙회", "신협"],
   ["신협사회공헌재단", "신협재단"],
+  ["SK텔레콤", "에스케이텔레콤", "SKT"],
+  ["KT", "케이티"],
+  ["LG유플러스", "엘지유플러스", "LG U+"],
+  ["원프레딕트", "OnePredict"],
 ]
 const aliasesByKey = new Map(companyAliases.flatMap(group => group.map(name => [crmCompanyKey(name), group] as const)))
 
@@ -25,7 +29,8 @@ export type CrmDepartment = { name: string; count: number }
 type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
 type CrmIndustryTotal = { name: string; count: number; companyCount: number }
-export type SalesWatchCrmIndex = { version: 3; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
+const crmIndexVersion = 4
+export type SalesWatchCrmIndex = { version: typeof crmIndexVersion; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string
   status: "matched" | "unregistered" | "unavailable" | "missing-snapshot" | "unknown"
@@ -36,7 +41,7 @@ export type CrmSignal = {
   candidates: CrmDepartment[]
   confirmedDepartments?: ConfirmedCrmDepartment[]
   unmatchedDepartments?: string[]
-  scope?: "group" | "industry"
+  scope?: "group" | "industry" | "peer"
   scopeNote?: string
   companyNote?: string
 }
@@ -90,14 +95,14 @@ export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWa
     if (existing) existing.count += row.recordCount
     else entry.departments.set(dept, { name: row.department, count: row.recordCount })
   }
-  return { version: 3, industries: [...byIndustry.values()].map(({ name, count, companies }) => ({ name, count, companyCount: companies.size })), companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
+  return { version: crmIndexVersion, industries: [...byIndustry.values()].map(({ name, count, companies }) => ({ name, count, companyCount: companies.size })), companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
     ...company, industries: [...industries].sort(), departments: [...departments.values()],
   })) }
 }
 
 export function getSalesWatchCrmIndex(snapshot: SalesWatchCrmSnapshot | null) {
   if (!snapshot) return buildSalesWatchCrmIndex([])
-  return snapshot.matchIndex?.version === 3 ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
+  return snapshot.matchIndex?.version === crmIndexVersion ? snapshot.matchIndex : buildSalesWatchCrmIndex(snapshot.records)
 }
 
 export function createCrmCompanyLookup(index: SalesWatchCrmIndex) {

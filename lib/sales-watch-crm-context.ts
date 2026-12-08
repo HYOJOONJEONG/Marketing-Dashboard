@@ -3,7 +3,11 @@ import type { SalesWatchCrmSnapshot } from "./shared-db-store"
 
 type SnapshotUnit = Pick<SalesWatchCrmSnapshot, "quantitySource"> | null
 type GroupKind = "financial" | "corporate"
+export type HeadlineIndustry = "기업" | "기타금융"
+type ArticleSubjects = { companies: string[]; note: string; industry?: HeadlineIndustry }
 type Sector = { name: string; crmNames: string[]; evidence: RegExp }
+
+const telecomCompanies = ["SK텔레콤", "KT", "LG유플러스"]
 
 const financialGroups = [
   { name: "KB금융그룹", members: [["KB금융지주", "KB금융"], ["KB국민은행", "국민은행"]] },
@@ -42,8 +46,24 @@ export function resolveSgcArticleSubjects(title: string, description: string) {
   return { companies: stated.length ? stated : sgcCompanies.map(({ name }) => name), note: "이우성 대표 소속 후보" }
 }
 
-export function resolveArticleGroup(title: string, description: string): GroupKind | "ambiguous" | null {
+export function resolveKnownArticleSubjects(title: string, description: string): ArticleSubjects | null {
+  if (/원프레딕트|(?<![a-z0-9])onepredict(?![a-z0-9])/i.test(title)) {
+    return { companies: ["원프레딕트"], note: "", industry: "기업" }
+  }
+  if (/대전\s*투자\s*금융/.test(title)) return { companies: ["대전투자금융"], note: "", industry: "기타금융" }
+  return resolveSgcArticleSubjects(title, description)
+}
+
+export function mentionsShortTelecomAlias(title: string, key: "kt" | "skt") {
+  const pattern = key === "kt"
+    ? /(?:^|[^\p{L}\p{N}&+])kt(?:은|는|이|가|도|과|와|의)?(?=$|[^\p{L}\p{N}&+])/iu
+    : /(?:^|[^\p{L}\p{N}&+])skt(?:은|는|이|가|도|과|와|의)?(?=$|[^\p{L}\p{N}&+])/iu
+  return pattern.test(title.normalize("NFKC"))
+}
+
+export function resolveArticleGroup(title: string, description: string): GroupKind | "telecom" | "ambiguous" | null {
   const headline = crmKey(title)
+  if (/(?:이동통신|이통|통신)3(?:사|社)/.test(headline) && !/(?:이동통신|이통|통신)3(?:사|社)(?:중|가운데)/.test(headline)) return "telecom"
   if (!/4대(?:국내)?(?:금융그룹|금융지주|그룹|대기업|기업집단)|재계4대그룹/.test(headline)) return null
   if (/(?:그룹|지주|대기업|기업집단)중/.test(headline)) return null
   const financeHeadline = /4대(?:국내)?금융(?:그룹|지주)/.test(headline)
@@ -64,9 +84,13 @@ export function resolveArticleGroup(title: string, description: string): GroupKi
   return "ambiguous"
 }
 
-export function groupCrmSignals(index: SalesWatchCrmIndex, group: GroupKind | "ambiguous", snapshot: SnapshotUnit, unavailable: boolean): CrmSignal[] {
+export function groupCrmSignals(index: SalesWatchCrmIndex, group: GroupKind | "telecom" | "ambiguous", snapshot: SnapshotUnit, unavailable: boolean): CrmSignal[] {
   if (group === "ambiguous") return [{ ...createCrmSignal("", undefined, snapshot, { unavailable }), scope: "group", scopeNote: "4대 그룹 범위 확인 필요" }]
   const lookup = createCrmCompanyLookup(index)
+  if (group === "telecom") return telecomCompanies.map(name => ({
+    ...createCrmSignal(name, lookup(name), snapshot, { unavailable }),
+    scope: "peer",
+  }))
   return (group === "financial" ? financialGroups : corporateGroups).map(({ name, members }) => {
     const companies = [...new Set(members.map(aliases => aliases.map(lookup).find(Boolean)).filter(company => company != null))]
     const total = companies.reduce((count, company) => count + company.total, 0)

@@ -225,7 +225,7 @@ const viewTitles: Record<ViewKey, string> = {
   contracts: "신규계약 리스트",
   "weekly-selection": "주간 반영 리스트",
   "type-analysis": "신규/대체/해지 유형 분석",
-  "sales-watch": "세일즈워치",
+  "sales-watch": "AI 세일즈 워치",
   "manual-input": "수동 입력 리스트",
   collection: "계약서통합관리",
   "option-dashboard": "유료 옵션 정보 현황",

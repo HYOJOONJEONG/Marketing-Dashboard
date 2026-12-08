@@ -3,7 +3,7 @@ import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import { localPull } from "@/lib/sales-watch-local-pull"
 import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment, type CrmSignal } from "@/lib/sales-watch-crm-index"
-import { groupCrmSignals, industryCrmSignal, resolveArticleGroup, resolveSgcArticleSubjects } from "@/lib/sales-watch-crm-context"
+import { groupCrmSignals, industryCrmSignal, mentionsShortTelecomAlias, resolveArticleGroup, resolveKnownArticleSubjects } from "@/lib/sales-watch-crm-context"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -89,7 +89,7 @@ export async function GET(request: Request) {
     const crmIndex = getSalesWatchCrmIndex(snapshot)
     const lookupCompany = createCrmCompanyLookup(crmIndex)
     const unit = snapshot?.quantitySource
-    const headlineSubjects = items.map(item => resolveSgcArticleSubjects(item.title, item.description))
+    const headlineSubjects = items.map(item => resolveKnownArticleSubjects(item.title, item.description))
     const articleGroups = items.map(item => resolveArticleGroup(item.title, item.description))
     const visibleCompanies = items.map(item => {
       const title = crmKey(item.title)
@@ -99,10 +99,11 @@ export async function GET(request: Request) {
         ["KB국민은행", /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu],
         ["하나은행", /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
       ] as const : []
-      const candidates = crmIndex.companies.filter(company => company.keys.some(key => title.includes(key)))
+      const mentions = (key: string) => key === "kt" || key === "skt" ? mentionsShortTelecomAlias(item.title, key) : title.includes(key)
+      const candidates = crmIndex.companies.filter(company => company.keys.some(mentions))
       // A short alias contained in a longer matched company name is not a separate subject.
       const headlineMatches = candidates.filter(company => company.keys.some(key => {
-        if (!title.includes(key)) return false
+        if (!mentions(key)) return false
         const longer = candidates.flatMap(other => other === company ? [] : other.keys.filter(alias => alias.length > key.length && alias.includes(key)))
         return longer.reduce((remaining, alias) => remaining.replaceAll(alias, ""), title).includes(key)
       }))
@@ -117,7 +118,13 @@ export async function GET(request: Request) {
       const group = articleGroups[index]
       if (group) {
         const crmSignals = groupCrmSignals(crmIndex, group, snapshot, !crmAvailable)
-        return { ...item, crmSignals, crmStatus: crmSignals.some(signal => signal.status === "matched") ? "matched" : "unmatched", crmLabel: "" }
+        return {
+          ...item,
+          headlineIndustry: group === "telecom" ? "기업" as const : undefined,
+          crmSignals,
+          crmStatus: !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : crmSignals.some(signal => signal.status === "matched") ? "matched" : "unmatched",
+          crmLabel: "",
+        }
       }
       const text = [crmKey(item.title), crmKey(item.description)]
       const bankExecutive = /부행장|은행장|행장/.test(item.title)
@@ -156,7 +163,7 @@ export async function GET(request: Request) {
       if (!signals.length) signals.push(industryCrmSignal(crmIndex, item.title, item.description, snapshot) ||
         createCrmSignal("", undefined, snapshot, { unavailable: !crmAvailable }))
       const crmStatus = !crmAvailable ? "unavailable" : !snapshot ? "unregistered" : signals.some(signal => signal.status === "matched") ? "matched" : "unmatched"
-      return { ...item, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
+      return { ...item, headlineIndustry: subject?.industry, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
     const priority = (await localPull("news-v4", enriched.slice(0, 8))).map((item, index) => {
