@@ -115,9 +115,9 @@ export async function GET(request: Request) {
       const fields = [normalize(item.title), normalize(item.description)]
       const bankExecutive = /(?:부행장|은행장|행장)/.test(item.title)
       const bankAliases = bankExecutive ? [
-        { key: companyKey("신한은행"), token: /(?:^|[^\p{L}\p{N}])신한(?=$|[^\p{L}\p{N}])/u },
-        { key: companyKey("KB국민은행"), token: /(?:^|[^\p{L}\p{N}])KB(?=$|[^\p{L}\p{N}])/iu },
-        { key: companyKey("하나은행"), token: /(?:^|[^\p{L}\p{N}])하나(?=$|[^\p{L}\p{N}])/u },
+        { key: companyKey("신한은행"), token: /(?:^|[^\p{L}\p{N}])신한(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u },
+        { key: companyKey("KB국민은행"), token: /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu },
+        { key: companyKey("하나은행"), token: /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u },
       ] : []
       const executive = bankExecutive || /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
       const executiveOrder = /부행장/.test(item.title) && !/은행장/.test(item.title)
