@@ -103,7 +103,7 @@ export async function GET(request: Request) {
         }
         labels.push(departments.size ? Array.from(departments, ([dept, count]) => rows[0].company + " · " + dept + " · 등록 " + count + "행").join(" / ") : rows[0].company + " · 회사 일치 (부서 미확인)")
       }
-      return { ...item, crmLabel: labels.join(" / ") || (!crmAvailable ? "CRM DB 연결 실패" : !snapshot ? "CRM 미등록" : "일치 업체 없음") }
+      return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
     })
     const priority = await localPull("news", enriched.slice(0, 8))
     return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: [...priority, ...enriched.slice(8)] })

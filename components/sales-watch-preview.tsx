@@ -302,7 +302,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     const articleText = rawText.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase()
     if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(rawText)) return { company: "디지털자산", owner: "정효준", sector: true }
     if (/신한\s*(?:라이프|생명)/.test(item.title)) return { company: "보험", owner: "박혜리", sector: true }
-    const namedCompany = rawText.match(/(?:\[([^\]]{2,30})\]|([가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)))/)?.slice(1).find(Boolean)
+    if (/저축\s*은행/.test(item.title)) return { company: "기타금융", owner: "정진영", sector: true }
+    const companyPattern = /[가-힣A-Za-z0-9]+(?:카드|은행|증권|보험|생명|캐피탈|자산운용)/
+    const namedCompany = item.title.match(companyPattern)?.[0] || item.description.match(companyPattern)?.[0]
     if (namedCompany) {
       const exactOwner = [...companyOwners].sort((a, b) => b.company.length - a.company.length).find(({ company }) => namedCompany.includes(company) || company.includes(namedCompany))
       if (exactOwner) return exactOwner
@@ -316,7 +318,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       return normalizedCompany.length >= 2 && articleText.includes(normalizedCompany)
     })
     if (matchedCompany) return matchedCompany
-    if (/은행|저축은행/.test(rawText)) return { company: "은행", owner: "정효준", sector: true }
+    if (/저축\s*은행/.test(rawText)) return { company: "기타금융", owner: "정진영", sector: true }
+    if (/은행/.test(rawText)) return { company: "은행", owner: "정효준", sector: true }
     if (/보험|생명보험|손해보험/.test(rawText)) return { company: "보험", owner: "박혜리", sector: true }
     if (/자산운용|연기금|연금/.test(rawText)) return { company: "자산운용·연기금", owner: "조홍희", sector: true }
     if (/금융위원회|금융감독원|한국거래소|예탁결제원|정부기관/.test(rawText)) return { company: "정부기관", owner: "신무길", sector: true }
@@ -438,7 +441,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                   {(["인사·조직", "채용", "전체"] as const).map((category) => <button key={category} type="button" role="tab" aria-selected={newsCategory === category} onClick={() => changeNewsCategory(category)} className={`h-7 rounded px-3 text-[11px] ${newsCategory === category ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>{category}</button>)}
                 </div>
               </div>
-              {newsAiError && <p role="status" className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 sm:px-5">Ollama 분석 대기 · {newsAiError}</p>}
+              {newsAiError && <p role="status" className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-800 sm:px-5">AI 분석 대기 · {newsAiError}</p>}
               <form onSubmit={searchNews} className="flex gap-2 px-4 pb-3 sm:px-5">
                 <label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} placeholder="회사·뉴스 키워드 검색" aria-label="네이버 뉴스 검색어" className="h-9 w-full rounded-md border border-[#dfe1e5] bg-white pl-8 pr-3 text-[11px] outline-none focus:border-emerald-600" /></label>
                 <button type="submit" disabled={newsLoading} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-[#087f5b] px-3 text-[11px] font-semibold text-white disabled:opacity-60">{newsLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}{newsLoading ? "불러오는 중" : "검색"}</button>
@@ -452,7 +455,17 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const ownerMatch = matchNewsOwner(item)
                 return <a key={`${item.naverUrl}-${index}`} href={safeUrl(item.url) || safeUrl(item.naverUrl)} target="_blank" rel="noopener noreferrer" className="sw-news-row grid w-full items-start text-left hover:bg-slate-50">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
-                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}</div><h3 className="mt-1 line-clamp-2 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-600">{item.description}</p>{item.crmLabel && <p className="mt-3 border-t border-slate-100 pt-3 text-sm leading-6 text-emerald-800">CRM · {item.crmLabel}</p>}{!!item.crmMatches?.length && <p className="mt-2 text-sm leading-6 text-emerald-800">CRM 부서 후보: {item.crmMatches.slice(0, 2).map((match) => `${match.company} · ${match.department || "부서 미기재"} · ${match.product || "상품 미기재"} 등록 ${match.registeredRows}행`).join(" / ")} <span className="text-slate-500">(대수 아님)</span></p>}<span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></span></div>
+                  <div className="min-w-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{item.publishedAt || "날짜 정보 없음"}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}</div><h3 className="mt-1 line-clamp-2 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-600">{item.description}</p>
+                    {(() => {
+                      const crm = item.crmMatches?.length
+                        ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")
+                        : item.crmLabel
+                      return <div className="sw-news-meta">
+                        {crm && <span className="min-w-0 truncate text-slate-600" title={crm}>CRM · {crm}</span>}
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></span>
+                      </div>
+                    })()}
+                  </div>
                 </a>
               })}</div>
                 {!categorizedNews.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">현재 필터에 맞는 기사가 없습니다. 상단 전체 담당영역 또는 전체 뉴스 탭에서 확인해주세요.</p>}

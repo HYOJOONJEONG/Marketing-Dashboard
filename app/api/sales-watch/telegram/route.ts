@@ -31,7 +31,8 @@ function ownerFor(company: string) {
   if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(value)) return { owner: "정효준", industry: "디지털자산", reason: "디지털자산 담당영역 · 정효준 배정 기준" }
   if (/정부기관|금융위원회|금융감독원|한국거래소|예탁결제원/.test(value)) return { owner: "신무길", industry: "정부기관", reason: "정부·금융 유관기관 담당영역" }
   if (/공기업|공사|한국전력|한국수자원|한국도로|한국철도/.test(value)) return { owner: "이상철", industry: "공기업", reason: "공기업 담당영역" }
-  if (/은행|저축은행/.test(value)) return { owner: "정효준", industry: "은행", reason: "은행 담당영역" }
+  if (/저축\s*은행/.test(value)) return { owner: "정진영", industry: "기타금융", reason: "저축은행 담당영역" }
+  if (/은행/.test(value)) return { owner: "정효준", industry: "은행", reason: "은행 담당영역" }
   if (/보험|생명|손해보험/.test(value)) return { owner: "박혜리", industry: "보험", reason: "보험 담당영역" }
   if (/자산운용|투자신탁운용|연기금|연금/.test(value)) return { owner: "조홍희", industry: /연기금|연금/.test(value) ? "연기금" : "자산운용", reason: "자산운용·연기금 담당영역" }
   if (/증권/.test(value)) {

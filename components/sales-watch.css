@@ -13,6 +13,7 @@
 .sales-watch-ui section [class*="text-[9px]"], .sales-watch-ui section [class*="text-[10px]"], .sales-watch-ui section [class*="text-[11px]"] { font-size: 13px; line-height: 1.5; }
 .sales-watch-ui .sw-crm-label { color: #185448; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
 .sales-watch-ui .sw-news-image { width: 100%; max-width: 160px; }
+.sales-watch-ui .sw-news-row .sw-news-image { align-self: center; }
 .sales-watch-ui .sw-news-image > div { aspect-ratio: 16 / 10; }
 .sales-watch-ui section[aria-label="네이버 뉴스"] form { padding-top: 14px; padding-bottom: 16px; }
 .sales-watch-ui .sw-news-row {
@@ -23,6 +24,7 @@
 .sales-watch-ui .sw-news-row > div > p { margin-top: 4px; padding-top: 0; border-top: 0; line-height: 1.45; }
 .sales-watch-ui .sw-news-row p.line-clamp-3 { -webkit-line-clamp: 2; }
 .sales-watch-ui .sw-news-row > div > span { margin-top: 4px; font-size: 12px; }
+.sales-watch-ui .sw-news-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; line-height: 20px; }
 .sales-watch-ui .sw-news-row:focus-visible { outline: 2px solid #087f5b; outline-offset: -2px; }
 @media (max-width: 480px) {
   .sales-watch-ui .sw-news-row { grid-template-columns: 72px minmax(0, 1fr); gap: 10px; padding-inline: 12px; }
