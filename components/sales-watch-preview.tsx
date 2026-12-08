@@ -10,12 +10,19 @@ import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 
 const newsDateFormat = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+  timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23",
 })
 
 function formatNewsDate(value: string) {
   const timestamp = Date.parse(value)
-  return Number.isFinite(timestamp) ? newsDateFormat.format(timestamp) : "날짜 정보 없음"
+  if (!Number.isFinite(timestamp)) return "날짜 정보 없음"
+  const parts = newsDateFormat.formatToParts(timestamp)
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? ""
+  const hour = Number(part("hour"))
+  const month = part("month").replace(/월$/, "")
+  const day = part("day").replace(/일$/, "")
+  const weekday = "일월화수목금토"[new Date(timestamp + 9 * 60 * 60 * 1000).getUTCDay()]
+  return `${month}월 ${day}일(${weekday}) ${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}:${part("minute")}`
 }
 
 type CompanyOwner = { company: string; owner: string; sector?: boolean }
