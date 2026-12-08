@@ -101,6 +101,15 @@ export async function GET(request: Request) {
       if (!companies.has(key)) companies.set(key, [])
       companies.get(key)!.push(row)
     }
+    const isTerminalContract = (row: NonNullable<typeof snapshot>["records"][number]) =>
+      normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약"
+    const companyTotal = (rows: NonNullable<typeof snapshot>["records"], name: string) => {
+      const contracts = rows.filter(isTerminalContract)
+      if (!contracts.length) return `${name} · 회사 일치 (단말기 계약 집계 없음)`
+      const count = contracts.reduce((total, row) => total + row.recordCount, 0)
+      const amount = snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
+      return `${name} · 부서 미확인 · 회사 전체 ${amount}`
+    }
     const enriched = items.map(item => {
       const fields = [normalize(item.title), normalize(item.description)]
       const executive = /임원|대표이사|부사장|사장|회장|대표.{0,15}(?:취임|사임|선임)/.test(item.title)
@@ -123,19 +132,22 @@ export async function GET(request: Request) {
         for (const row of executiveRooms) roomCounts.set(row.department, (roomCounts.get(row.department) ?? 0) + row.recordCount)
         const roomLabels = Array.from(roomCounts, ([name, count]) =>
           `${rows[0].company} · ${name} 후보 · ${snapshot?.quantitySource === "explicit" ? `CRM 수량 ${count}대` : `등록 ${count}행`}`)
-        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || rows[0].company + " · 회사 일치 (부서 미확인)")
+        labels.push(departments.size ? Array.from(departments.values(), ({ name, count }) => rows[0].company + " · " + name + " · 등록 " + count + "행").join(" / ") : roomLabels.join(" / ") || companyTotal(rows, rows[0].company))
       }
       return { ...item, crmLabel: labels.join(" / ") || (crmAvailable && snapshot ? "일치 업체 없음" : "") }
     })
     const priority = (await localPull("news-v2", enriched.slice(0, 8))).map(item => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
-      if (!evidence.newsCompany || !evidence.newsDepartment) return item
+      if (!evidence.newsCompany) return item
       const key = companyKey(evidence.newsCompany)
       const keys = aliases.find(group => group.includes(key)) ?? [key]
-      const department = normalize(evidence.newsDepartment)
-      const matches = keys.flatMap(name => companies.get(name) ?? []).filter(row =>
-        normalize(row.department) === department && normalize(row.product) === "단말기" && normalize(row.customerCategory) === "계약")
-      if (!matches.length) return item
+      const companyRows = keys.flatMap(name => companies.get(name) ?? [])
+      const department = normalize(evidence.newsDepartment || "")
+      const matches = department ? companyRows.filter(row => normalize(row.department) === department && isTerminalContract(row)) : []
+      if (!matches.length) {
+        if (!companyRows.length || (item.crmLabel && item.crmLabel !== "일치 업체 없음")) return item
+        return { ...item, crmLabel: companyTotal(companyRows, companyRows[0].company) }
+      }
       const count = matches.reduce((total, row) => total + row.recordCount, 0)
       const unit = snapshot?.quantitySource === "explicit" ? `CRM 수량 합계 ${count}대` : `단말기 등록 ${count}행 · 실제 대수 미확인`
       return { ...item, crmLabel: `${matches[0].company} · ${matches[0].department} · ${unit}` }

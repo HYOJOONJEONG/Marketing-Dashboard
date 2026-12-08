@@ -473,19 +473,25 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
-                return <a key={`${item.naverUrl}-${index}`} href={safeUrl(item.url) || safeUrl(item.naverUrl)} target="_blank" rel="noopener noreferrer" className="sw-news-row grid w-full items-start text-left hover:bg-slate-50">
+                const articleHref = safeUrl(item.url) || safeUrl(item.naverUrl)
+                return <article key={`${item.naverUrl}-${index}`} className="sw-news-row grid w-full items-start text-left">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
-                  <div className="min-w-0"><div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{formatNewsDate(item.publishedAt)}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></span></div><h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{item.description}</p>
+                  <div className="min-w-0"><div className="sw-news-byline flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-[10px] font-medium text-emerald-700">{item.kind}</span>{typeof item.aiScore === "number" && <span className="rounded border border-violet-100 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AI {item.aiScore}</span>}<span className="text-[10px] text-slate-400">{formatNewsDate(item.publishedAt)}</span>{ownerMatch ? <span className="rounded border border-blue-100 bg-blue-50 px-1.5 py-0.5 text-[9px] font-semibold text-blue-700">{jobOwnerFilter === "all" ? `${ownerMatch.owner} · ${ownerMatch.company}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] text-slate-500">담당 확인 필요</span>}{articleHref && <a href={articleHref} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#087f5b]">기사 원문 <ArrowUpRight className="h-3.5 w-3.5" /></a>}</div><h3 className="mt-1 text-base font-semibold leading-6 text-slate-900">{item.title}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{item.description}</p>
                     {(() => {
                       const crm = item.crmMatches?.length
                         ? item.crmMatches.slice(0, 2).map(match => `${match.company} · ${match.department} · 등록 ${match.registeredRows}건`).join(" / ")
                         : item.crmLabel
-                      return crm ? <div className="sw-news-meta">
-                        {crm && <span className="min-w-0 truncate text-slate-600" title={crm}>CRM · {crm}</span>}
-                      </div> : null
+                      const evidence = item as NewsResult & { newsCompany?: string; newsDepartment?: string }
+                      return crm || evidence.newsCompany ? <details className="mt-1 text-xs text-slate-600">
+                        <summary className="w-fit cursor-pointer font-semibold text-emerald-800">CRM 정보</summary>
+                        <div className="mt-1 space-y-1 leading-5">
+                          {evidence.newsCompany && <div>AI 확인 · {evidence.newsCompany} · {evidence.newsDepartment || "부서 확인 안 됨"}</div>}
+                          <div>CRM 집계 · {crm || "일치 기록 없음"}</div>
+                        </div>
+                      </details> : null
                     })()}
                   </div>
-                </a>
+                </article>
               })}</div>
                 {!categorizedNews.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">현재 필터에 맞는 기사가 없습니다. 상단 전체 담당영역 또는 전체 뉴스 탭에서 확인해주세요.</p>}
               </div>}
