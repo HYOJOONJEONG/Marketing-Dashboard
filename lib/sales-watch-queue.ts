@@ -19,7 +19,8 @@ export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:stri
         redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1])
         local job = cjson.decode(ARGV[i+1])
         local when = tonumber(ARGV[1])
-        redis.call('ZADD',KEYS[2],job.payload.kind == 'news-summary-v1' and when - 2000000000000 or when,ARGV[i])
+        local priority = job.payload.kind == 'news-v4'
+        redis.call('ZADD',KEYS[2],priority and when - 4000000000000 or when,ARGV[i])
         results[#results+1] = cjson.null
       end
     end
@@ -30,6 +31,11 @@ export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:stri
 export async function claim(){
   const v=await run("local id=redis.call('ZRANGEBYSCORE',KEYS[2],'-inf',ARGV[1],'LIMIT',0,1)[1]; if not id then return nil end; local j=cjson.decode(redis.call('HGET',KEYS[1],id)); j.token=ARGV[2]; local s=cjson.encode(j); redis.call('HSET',KEYS[1],id,s); redis.call('ZADD',KEYS[2],ARGV[3],id); return s",[String(Date.now()),randomUUID(),String(Date.now()+180000)])
   return v?JSON.parse(v):null
+}
+export async function readNewsAuditResult(url: string) {
+  const id = createHash("sha256").update("news-v4|" + url).digest("hex")
+  const raw = await run("return redis.call('HGET',KEYS[1],ARGV[1])", [id])
+  return raw ? JSON.parse(raw) : null
 }
 export async function finish(id:string,token:string,result:object){
   return run("local s=redis.call('HGET',KEYS[1],ARGV[1]); if not s then return nil end; local j=cjson.decode(s); if j.token~=ARGV[2] then return nil end; if not j.result then j.result=cjson.decode(ARGV[3]); redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(j)); redis.call('ZREM',KEYS[2],ARGV[1]); end; return 'ok'",[id,token,JSON.stringify(result)])

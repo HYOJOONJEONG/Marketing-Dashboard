@@ -156,7 +156,7 @@ export async function GET(request: Request) {
       return { ...item, crmStatus, crmLabel: labels.join(" / ") }
     })
     const departmentKey = (name: string) => normalize(name).replace(/&/g, "")
-    const priority = (await localPull("news-v3", enriched.slice(0, 8))).map(item => {
+    const priority = (await localPull("news-v4", enriched.slice(0, 8))).map(item => {
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
       if (!evidence.newsCompany) return item
       const key = companyKey(evidence.newsCompany)
