@@ -1,0 +1,20 @@
+import {test} from "node:test"
+import assert from "node:assert/strict"
+import {buildSalesWatchCrmIndex} from "../../lib/sales-watch-crm-index.ts"
+import {registerHooks} from "node:module"
+const hook=registerHooks({resolve(s,c,next){return next(s.startsWith("./sales-watch-") && c.parentURL?.endsWith("/sales-watch-rules.ts")?s+".ts":s,c)}})
+const {ruleCompanies,ruleDepartments}=await import("../../lib/sales-watch-rules.ts")
+hook.deregister()
+const row=(company,department)=>({company,department,recordCount:2,product:"단말기",customerCategory:"계약",industry:"은행"})
+const index=buildSalesWatchCrmIndex([row("신한은행","S&T기획부"),row("하나은행","리스크관리부"),row("대상","영업팀"),row("DAXA","사무국")])
+test("resolves headline aliases and the subject of a lead sentence",()=>{
+ assert.equal(ruleCompanies(index,"DAXA, 어르신 대상 예방 교육","")[0].name,"디지털자산거래소공동협의체")
+ assert.equal(ruleCompanies(index,"새 부서 출범","신한은행은 S&T기획부를 신설했다.")[0].name,"신한은행")
+ assert.deepEqual(ruleCompanies(index,"임원 선임","신한은행 출신 임원이 하나은행에 합류했다."),[])
+})
+test("matches current-company departments without AI and rejects another employer",()=>{
+ const company=index.companies.find(x=>x.name==="신한은행")
+ assert.equal(ruleDepartments(company,"신한은행 인사","신한은행은 S&T기획부를 신설했다.",index)[0].name,"S&T기획부")
+ assert.deepEqual(ruleDepartments(company,"신한은행 인사","하나은행 리스크관리부에서 근무했다.",index),[])
+ assert.deepEqual(ruleDepartments(company,"신한은행 인사","신한은행 S&T기획부 출신 임원이다.",index),[])
+})

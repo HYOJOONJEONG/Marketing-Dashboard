@@ -132,7 +132,11 @@ export async function GET() {
     const snapshot = await readSalesWatchCrmSnapshot().catch(() => { crmUnavailable = true; return null })
     const lookup = createCrmCompanyLookup(getSalesWatchCrmIndex(snapshot))
     const sorted = items.sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 120)
-    const withCrm = (await localPull("job", sorted)).map(item => {
+    const unresolved = sorted.filter(item => !lookup(item.company)).slice(0, 2)
+    const analyzed = await localPull("job", unresolved)
+    const byId = new Map(analyzed.map(item => [item.id,item]))
+    const withCrm = sorted.map(original => {
+      const item = byId.get(original.id) ?? original
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
       const aiCompany = evidence.newsCompany ? lookup(evidence.newsCompany) : undefined
       const company = lookup(item.company) ?? aiCompany

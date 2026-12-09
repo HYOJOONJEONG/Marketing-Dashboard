@@ -172,6 +172,7 @@ const statusStyles: Record<Signal["status"], string> = {
   "완료": "border-emerald-200 bg-emerald-50 text-emerald-700",
 }
 
+const recentNews = new Map<string, { at: number; items: NewsResult[] }>()
 let recentJobs: { userId: string; at: number; items: TelegramJob[] } | undefined
 
 export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser }: { embedded?: boolean; currentUser?: { id: string; name: string; role: string; assignedIndustries: string[] } }) {
@@ -182,7 +183,10 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [kind, setKind] = useState("전체 유형")
   const [notice, setNotice] = useState("")
   const [newsQuery, setNewsQuery] = useState("")
-  const [newsResults, setNewsResults] = useState<NewsResult[]>([])
+  const [newsResults, setNewsResults] = useState<NewsResult[]>(() => {
+    const saved = embeddedUser?.id ? recentNews.get(embeddedUser.id+"|금융") : undefined
+    return saved && Date.now()-saved.at < 120000 ? saved.items : []
+  })
   const [newsTotal, setNewsTotal] = useState(0)
   const [newsError, setNewsError] = useState("")
   const [newsLoading, setNewsLoading] = useState(false)
@@ -333,19 +337,31 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     if (term.trim().length === 1) { setNewsError("검색어를 두 글자 이상 입력해주세요."); return }
     setNewsLoading(true)
     setNewsError("")
+    const saved = userId ? recentNews.get(userId+"|"+searchTerm) : undefined
+    if (saved && Date.now()-saved.at < 120000) { setNewsResults(saved.items); setNewsLoading(false) }
     try {
       const terms = !term.trim() || term === "금융" ? ["금융", "금융 인사", "은행 조직개편"] : [searchTerm]
-      const responses = await Promise.all(terms.map(query => fetch(`/api/sales-watch/news?query=${encodeURIComponent(query)}&display=100`, { cache: "no-store" })))
-      const available = await Promise.all(responses.filter(response => response.ok).map(response => response.json()))
-      if (!available.length) throw new Error("뉴스를 불러오지 못했습니다.")
       const unique = new Map<string, NewsResult>()
-      for (const result of available) for (const item of result.items || []) unique.set(item.url || item.naverUrl, item)
-      const payload = { ...available[0], items: [...unique.values()].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)), total: unique.size }
+      let succeeded = 0
+      await Promise.allSettled(terms.map(async query => {
+        const response = await fetch(`/api/sales-watch/news?query=${encodeURIComponent(query)}&display=100`, { cache: "no-store", signal: AbortSignal.timeout(12000) })
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload.error || "뉴스 조회 실패")
+        if (requestId !== newsRequestId.current) return
+        succeeded++
+        for (const item of payload.items || []) unique.set(item.url || item.naverUrl, item)
+        const items = [...unique.values()].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt))
+        if (userId) {
+          if (recentNews.size > 10) recentNews.delete(recentNews.keys().next().value!)
+          recentNews.set(userId+"|"+searchTerm,{at:Date.now(),items})
+        }
+        setNewsResults(items)
+        setNewsTotal(items.length)
+        setNewsLoading(false)
+      }))
       if (requestId !== newsRequestId.current) return
+      if (!succeeded) throw new Error("뉴스를 불러오지 못했습니다. 기존 결과가 있으면 유지합니다.")
 
-                  const items: NewsResult[] = (payload.items || []).map((item: NewsResult, index: number) => ({ ...item, aiId: index }))
-      setNewsResults(items)
-      setNewsTotal(payload.total || 0)
     } catch (error) {
       setNewsError(error instanceof Error ? error.message : "뉴스를 불러오지 못했습니다.")
 
@@ -353,7 +369,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
     } finally { if (requestId === newsRequestId.current) setNewsLoading(false) }
   }
 
-  useEffect(() => { void requestNews("금융") }, [])
+  useEffect(() => { void requestNews("금융") }, [userId])
 
   const searchNews = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()

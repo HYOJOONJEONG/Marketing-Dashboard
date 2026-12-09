@@ -1,18 +1,25 @@
+import { after } from "next/server"
 export async function localPull<T extends {url:string; title:string; company?:string; description?:string}>(kind:string,items:T[]) {
-  if(!process.env.SW_WORKER_KEY)return items
+  if(!items.length || !process.env.SW_WORKER_KEY)return items
   if(process.env.NODE_ENV!=="development"){
     if(process.env.VERCEL!=="1")return items
     const {enqueueBatch}=await import("./sales-watch-queue")
     try {
       const valid = items.filter(item => item.url)
-      const results = await enqueueBatch(kind,valid)
+      const work = enqueueBatch(kind,valid)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const results = await Promise.race([work, new Promise<null>(resolve => { timer=setTimeout(()=>resolve(null),250) })]).finally(()=>clearTimeout(timer))
+      if (!results) {
+        after(async()=>{try { await work } catch { /* Feed remains available if AI storage fails. */ }})
+        return items
+      }
       const byUrl = new Map(valid.map((item,index) => [item.url, results[index]] as const))
       return items.map(item => {
         const r=byUrl.get(item.url)
         if(!r)return item
         const detail=[r.reason,r.newsDepartment].filter(Boolean).join(" · ")
         const crmMatches = /^news-v\d+$/.test(kind) || r.registeredRows == null ? [] : [{company:r.company, department:r.department, product:"단말기", registeredRows:r.registeredRows}]
-        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,companyEvidence:r.companyEvidence,departmentEvidence:r.departmentEvidence,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,newsIndustry:r.industry,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
+        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,companyEvidence:r.companyEvidence,departmentEvidence:r.departmentEvidence,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,newsIndustry:r.industry,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||(item as {assignedOwner?:string}).assignedOwner||"미배정",ownerReason:r.owner?detail:(item as {ownerReason?:string}).ownerReason||detail}
       })
     } catch { return items }
   }

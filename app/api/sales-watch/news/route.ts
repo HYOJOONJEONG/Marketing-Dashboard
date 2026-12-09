@@ -1,3 +1,4 @@
+import {ruleCompanies,ruleDepartments} from "@/lib/sales-watch-rules"
 import { isCompanyMention } from "@/lib/sales-watch-company-evidence"
 import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
     const headers: Record<string, string> = mode === "hub"
       ? { "X-NCP-APIGW-API-KEY-ID": clientId, "X-NCP-APIGW-API-KEY": clientSecret }
       : { "X-Naver-Client-Id": clientId, "X-Naver-Client-Secret": clientSecret }
-    const response = await fetch(url, { headers, signal: controller.signal, cache: "no-store" })
+    const response = await fetch(url, { headers, signal: controller.signal, next: { revalidate: 90 } })
     if (!response.ok) {
       const status = response.status === 401 || response.status === 403 ? 502 : response.status === 429 ? 429 : 502
       const message = response.status === 401 || response.status === 403
@@ -101,10 +102,10 @@ export async function GET(request: Request) {
         ["하나은행", /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
       ] as const : []
       const mentions = (key: string) => key === "kt" || key === "skt" ? mentionsShortTelecomAlias(item.title, key) : isCompanyMention(item.title, key)
-      const candidates = crmIndex.companies.filter(company => company.keys.some(mentions))
+      const candidates = ruleCompanies(crmIndex, item.title, item.description)
       // A short alias contained in a longer matched company name is not a separate subject.
       const headlineMatches = candidates.filter(company => company.keys.some(key => {
-        if (!mentions(key)) return false
+        if (!mentions(key)) return !company.keys.some(alias => mentions(alias))
         const longer = candidates.flatMap(other => other === company ? [] : other.keys.filter(alias => alias.length > key.length && alias.includes(key)))
         return longer.reduce((remaining, alias) => remaining.replaceAll(alias, ""), title).includes(key)
       }))
@@ -141,11 +142,7 @@ export async function GET(request: Request) {
       const subject = headlineSubjects[index]
       const subjects = subject ? subject.companies.map(lookupCompany).filter(company => company != null) : visibleCompanies[index]
       const labels = subjects.map(company => {
-        const direct = findCrmDepartmentsInText(company, item.title).filter(dept => {
-          const key = crmKey(dept.name)
-          const evidence = executive ? text.slice(0, 1) : text
-          return !(bankExecutive && /^(?:은행장|행장|부행장)$/.test(key)) && evidence.some(field => field.includes(key))
-        })
+        const direct = ruleDepartments(company, item.title, item.description, crmIndex)
         if (direct.length === 1) {
           signals.push(createCrmSignal(company.name, company, snapshot, { exact: direct[0], source: "text" }))
           return `${company.name} · ${direct[0].name} · ${crmAmount(direct[0].count, unit)}`
@@ -170,9 +167,10 @@ export async function GET(request: Request) {
     const eligible = enriched.map((_, index) => index).filter(index => !articleGroups[index] && enriched[index].url)
     const needsDepartment = eligible.filter(index => {
       const [signal, second] = enriched[index].crmSignals
-      return signal?.status === "matched" && !second && !signal.scope && !signal.department
+      return signal?.status === "matched" && !second && !signal.scope && !signal.department && signal.candidates.length > 0
     })
-    const priority = [...new Set([...eligible.slice(0, 3), ...needsDepartment, ...eligible])].slice(0, 8)
+    const unknownCompany = eligible.filter(index => enriched[index].crmSignals.every(signal => !signal.company))
+    const priority = [...new Set([...needsDepartment, ...unknownCompany])].slice(0, 2)
     const analyzed = (await localPull("news-v5", priority.map(index => enriched[index]))).map((item, position) => {
       const index = priority[position]
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string; newsIndustry?: string }
