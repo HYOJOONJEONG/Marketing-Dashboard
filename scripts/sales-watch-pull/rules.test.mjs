@@ -18,3 +18,7 @@ test("matches current-company departments without AI and rejects another employe
  assert.deepEqual(ruleDepartments(company,"신한은행 인사","하나은행 리스크관리부에서 근무했다.",index),[])
  assert.deepEqual(ruleDepartments(company,"신한은행 인사","신한은행 S&T기획부 출신 임원이다.",index),[])
 })
+
+test("does not promote an example bank into the subject of an industry trend story",()=>{
+ assert.deepEqual(ruleCompanies(index,"은행장 교체 바람, 부행장 인사로 이어질까","신한은행은 차기 행장을 검토 중이다."),[])
+})

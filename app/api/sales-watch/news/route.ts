@@ -1,4 +1,4 @@
-import {ruleCompanies,ruleDepartments} from "@/lib/sales-watch-rules"
+import {ruleCompanies,ruleDepartments,isBroadHeadline} from "@/lib/sales-watch-rules"
 import { isCompanyMention } from "@/lib/sales-watch-company-evidence"
 import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
@@ -164,7 +164,7 @@ export async function GET(request: Request) {
       return { ...item, headlineIndustry: subject?.industry, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
-    const eligible = enriched.map((_, index) => index).filter(index => !articleGroups[index] && enriched[index].url)
+    const eligible = enriched.map((_, index) => index).filter(index => !articleGroups[index] && enriched[index].url && (!isBroadHeadline(enriched[index].title) || visibleCompanies[index].length > 0))
     const needsDepartment = eligible.filter(index => {
       const [signal, second] = enriched[index].crmSignals
       return signal?.status === "matched" && !second && !signal.scope && !signal.department && signal.candidates.length > 0

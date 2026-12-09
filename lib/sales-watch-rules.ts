@@ -1,12 +1,15 @@
 import { crmKey, findCrmDepartmentsInText, type CrmCompany, type SalesWatchCrmIndex } from "./sales-watch-crm-index"
 import { isCompanyMention } from "./sales-watch-company-evidence"
 
+export const isBroadHeadline = (title: string) => /교체\s*바람|업계|업권|금융권|은행권|증권가|4대|전반|이어질까/.test(title)
+
 const pastEmployer = /출신|역임|전직|이전\s*직장|기자|특파원/
 export function ruleCompanies(index: SalesWatchCrmIndex, title: string, description: string) {
   const matches = index.companies.filter(company => company.keys.some(alias => isCompanyMention(title, alias)))
   const longest = matches.filter(company => company.keys.some(alias => isCompanyMention(title, alias) &&
     !matches.some(other => other !== company && other.keys.some(key => key.length > alias.length && key.includes(alias) && isCompanyMention(title,key)))))
   if (longest.length) return longest
+  if (isBroadHeadline(title)) return []
   const lead = description.split(/[.!?。\n]/)[0]?.trim().replace(/^["'‘“]+/, "") || ""
   if (pastEmployer.test(lead)) return []
   const key = crmKey(lead)
