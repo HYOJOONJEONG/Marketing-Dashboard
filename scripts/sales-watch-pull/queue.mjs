@@ -2,13 +2,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
-export function queue(path, leaseMs = 180000) {
+export function queue(path, leaseMs = 480000) {
   const db = new DatabaseSync(path)
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, payload TEXT NOT NULL, token TEXT, until INTEGER DEFAULT 0, result TEXT)')
   return {
     add(kind,url,title) {
       if (!['news','job'].includes(kind) || typeof title !== 'string' || !title.trim() || title.length > 8000 || !/^https?:$/.test(new URL(url).protocol)) throw Error('invalid signal')
-      const id = createHash('sha256').update((kind==='job'?'job-v2':kind)+'|'+url).digest('hex')
+      const id = createHash('sha256').update((kind==='job'?'job-v3':kind)+'|'+url).digest('hex')
       db.prepare('INSERT OR IGNORE INTO jobs(id,payload) VALUES (?,?)').run(id,JSON.stringify({kind,url,title}))
       return id
     },

@@ -79,3 +79,23 @@ test("reconciles each hiring department without replacing it with a single AI re
   assert.deepEqual(partial.unmatchedDepartments, ["디지털혁신부"])
   assert.deepEqual(partial.confirmed.map(dept => dept.count), [8])
 })
+
+test("department mentions respect organization boundaries and spaced role names", () => {
+  const company = createCrmCompanyLookup(buildSalesWatchCrmIndex([
+    record("한양증권","채권운용부",2),
+    record("한양증권","해외채권운용부",3),
+  ]))("한양증권")
+  assert.deepEqual(matchCrmJobDepartments(company, "해외채권운용부 인사").confirmed.map(x=>x.name), ["해외채권운용부"])
+  assert.deepEqual(matchCrmJobDepartments(company, "채권 운용 부장을 선임했다").confirmed.map(x=>x.name), ["채권운용부"])
+})
+test("normalizes organization aliases without merging separate legal companies", () => {
+  const lookup = createCrmCompanyLookup(buildSalesWatchCrmIndex([
+    record("DAXA","사무국",2),
+    record("NH-Amundi자산운용","채권운용본부",3),
+    record("신한은행","리스크부",7),
+    record("신한금융지주","리스크부",1),
+  ]))
+  assert.equal(lookup("닥사"), lookup("디지털자산거래소공동협의체"))
+  assert.equal(lookup("NH아문디자산운용").total,3)
+  assert.notEqual(lookup("신한은행"),lookup("신한금융지주"))
+})

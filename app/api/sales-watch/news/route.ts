@@ -3,7 +3,7 @@ import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
 import { localPull } from "@/lib/sales-watch-local-pull"
-import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, matchCrmDepartment, type CrmSignal } from "@/lib/sales-watch-crm-index"
+import { createCrmCompanyLookup, createCrmSignal, crmAmount, crmCompanyTotal, crmKey, getSalesWatchCrmIndex, findCrmDepartmentsInText, matchCrmDepartment, type CrmSignal } from "@/lib/sales-watch-crm-index"
 import { groupCrmSignals, industryCrmSignal, mentionsShortTelecomAlias, resolveArticleGroup, resolveKnownArticleSubjects } from "@/lib/sales-watch-crm-context"
 
 export const runtime = "nodejs"
@@ -141,7 +141,7 @@ export async function GET(request: Request) {
       const subject = headlineSubjects[index]
       const subjects = subject ? subject.companies.map(lookupCompany).filter(company => company != null) : visibleCompanies[index]
       const labels = subjects.map(company => {
-        const direct = company.departments.filter(dept => {
+        const direct = findCrmDepartmentsInText(company, item.title).filter(dept => {
           const key = crmKey(dept.name)
           const evidence = executive ? text.slice(0, 1) : text
           return !(bankExecutive && /^(?:은행장|행장|부행장)$/.test(key)) && evidence.some(field => field.includes(key))
@@ -173,12 +173,12 @@ export async function GET(request: Request) {
       return signal?.status === "matched" && !second && !signal.scope && !signal.department
     })
     const priority = [...new Set([...eligible.slice(0, 3), ...needsDepartment, ...eligible])].slice(0, 8)
-    const analyzed = (await localPull("news-v4", priority.map(index => enriched[index]))).map((item, position) => {
+    const analyzed = (await localPull("news-v5", priority.map(index => enriched[index]))).map((item, position) => {
       const index = priority[position]
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string; newsIndustry?: string }
       if (articleGroups[index]) return item
-      const headlineMatches = visibleCompanies[index]
       const subject = headlineSubjects[index]
+      const headlineMatches = subject ? subject.companies.map(lookupCompany).filter(company => company != null) : visibleCompanies[index]
       const aiCompany = typeof evidence.newsCompany === "string" ? evidence.newsCompany : ""
       const aiDepartment = typeof evidence.newsDepartment === "string" ? evidence.newsDepartment : ""
       const company = aiCompany ? lookupCompany(aiCompany) : aiDepartment && headlineMatches.length === 1 ? headlineMatches[0] : undefined

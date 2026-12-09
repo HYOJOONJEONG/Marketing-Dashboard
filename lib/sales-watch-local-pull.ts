@@ -12,7 +12,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
         if(!r)return item
         const detail=[r.reason,r.newsDepartment].filter(Boolean).join(" · ")
         const crmMatches = /^news-v\d+$/.test(kind) || r.registeredRows == null ? [] : [{company:r.company, department:r.department, product:"단말기", registeredRows:r.registeredRows}]
-        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,newsIndustry:r.industry,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
+        return {...item,aiOwner:r.owner,aiReason:detail,crmMatches,companyEvidence:r.companyEvidence,departmentEvidence:r.departmentEvidence,newsCompany:r.newsCompany,newsDepartment:r.newsDepartment,newsIndustry:r.industry,industry:r.industry || (item as {industry?:string}).industry,assignedOwner:r.owner||"미배정",ownerReason:detail}
       })
     } catch { return items }
   }
@@ -24,7 +24,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
       if(!result)return {...item,pullAnalysis:null}
       const evidence = result.registeredRows == null ? "부서 매칭 없음" : result.department+" · 단말기 계약 등록 "+result.registeredRows+"행 (실제 대수 미확인)"
       return kind==="job" ? {...item,pullAnalysis:result,industry:result.industry || (item as {industry?:string}).industry,assignedOwner:result.owner||"미배정",ownerReason:[result.reason,evidence].join(" · ")} :
-        {...item,pullAnalysis:result,aiOwner:result.owner,aiOwnerReason:evidence,aiReason:[result.reason,evidence].join(" · "),newsCompany:result.newsCompany,newsDepartment:result.newsDepartment,newsIndustry:result.industry}
+        {...item,pullAnalysis:result,aiOwner:result.owner,aiOwnerReason:evidence,aiReason:[result.reason,evidence].join(" · "),companyEvidence:result.companyEvidence,departmentEvidence:result.departmentEvidence,newsCompany:result.newsCompany,newsDepartment:result.newsDepartment,newsIndustry:result.industry}
     }catch{return item}
   }))
 }

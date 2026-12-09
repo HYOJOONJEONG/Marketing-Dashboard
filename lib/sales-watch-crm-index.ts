@@ -22,6 +22,8 @@ const companyAliases = [
   ["KT", "케이티"],
   ["LG유플러스", "엘지유플러스", "LG U+"],
   ["원프레딕트", "OnePredict"],
+  ["디지털자산거래소공동협의체", "DAXA", "닥사"],
+  ["NH-Amundi자산운용", "NH아문디자산운용", "엔에이치아문디자산운용"],
 ]
 const aliasesByKey = new Map(companyAliases.flatMap(group => group.map(name => [crmCompanyKey(name), group] as const)))
 
@@ -29,7 +31,7 @@ export type CrmDepartment = { name: string; count: number }
 type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
 type CrmIndustryTotal = { name: string; count: number; companyCount: number }
-const crmIndexVersion = 4
+const crmIndexVersion = 5
 export type SalesWatchCrmIndex = { version: typeof crmIndexVersion; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string
@@ -116,6 +118,16 @@ function stem(name: string) {
   return departmentKey(name).replace(organizationSuffix, "")
 }
 
+export function findCrmDepartmentsInText(company: CrmCompany, text: string) {
+  return company.departments.filter(dept => {
+    const name = dept.name.normalize("NFKC")
+    if (stem(name).length < 2) return false
+    const tokens = [...name.replace(/\s/g, "")].map(char => /[\p{L}\p{N}]/u.test(char) ? char : "\\" + char)
+    const pattern = new RegExp("(?:^|[^\\p{L}\\p{N}])" + tokens.join("\\s*") + "(?=$|[^\\p{L}\\p{N}]|장(?=$|[^\\p{L}\\p{N}]|은|는|을|이)|(?:은|는|이|가|을|를|에서|으로|의|과|와)(?=$|[^\\p{L}\\p{N}]))", "iu")
+    return pattern.test(text.normalize("NFKC"))
+  })
+}
+
 export function matchCrmDepartment(company: CrmCompany, value: string) {
   const plain = crmKey(value)
   const roleToDepartment = plain.replace(roleSuffix, suffix => suffix.slice(0, -1))
@@ -140,10 +152,8 @@ export function matchCrmJobDepartments(company: CrmCompany, title: string, aiDep
   const confirmed = new Map<string, ConfirmedCrmDepartment>()
   const candidates = new Map<string, CrmDepartment>()
   const unmatchedDepartments: string[] = []
-  const titleKey = crmKey(title)
-  for (const dept of company.departments) {
-    const key = crmKey(dept.name)
-    if (key.length >= 2 && titleKey.includes(key)) confirmed.set(key, { ...dept, source: "text" })
+  for (const dept of findCrmDepartmentsInText(company, title)) {
+    confirmed.set(crmKey(dept.name), { ...dept, source: "text" })
   }
 
   // Keep each organization named in the posting rather than letting one AI result replace the list.
