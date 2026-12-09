@@ -9,7 +9,7 @@ import { Activity, ArrowDownUp, ArrowUpRight, Bell, BriefcaseBusiness, Building2
 import type { SalesWatchCrmRecord } from "@/lib/shared-db-store"
 import type { CrmSignal } from "@/lib/sales-watch-crm-index"
 
-type NewsResult = { title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; crmStatus?: "matched" | "unmatched" | "unavailable" | "unregistered"; crmSignals?: CrmSignal[]; newsCompany?: string; newsDepartment?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
+type NewsResult = { newsIndustry?: string; industry?: string; title: string; description: string; url: string; naverUrl: string; thumbnail?: string; publishedAt: string; kind: "인사·조직" | "채용" | "기타"; crmLabel?: string; crmStatus?: "matched" | "unmatched" | "unavailable" | "unregistered"; crmSignals?: CrmSignal[]; newsCompany?: string; newsDepartment?: string; matchedCompany?: string; assignedOwner?: string; aiScore?: number; aiReason?: string; aiSummary?: string; aiAction?: string; aiOwner?: string; aiOwnerReason?: string; aiSourceType?: "기사 원문" | "검색 설명"; aiSourceCharacters?: number; aiModel?: string; crmMatches?: { company: string; department: string; industry: string; product: string; registeredRows: number; departmentMentioned: boolean; departmentRelated: boolean }[] }
 
 const crmStatusLabel: Record<CrmSignal["status"], string> = {
   matched: "",
@@ -566,13 +566,15 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
+                const analyzedIndustry = item.newsIndustry?.trim() || item.industry?.trim()
+                const industryLabel = analyzedIndustry && !["기타", "미분류", "unknown"].includes(analyzedIndustry) ? analyzedIndustry : "업종 확인 중"
                 const articleHref = safeUrl(item.url) || safeUrl(item.naverUrl)
                 return <article key={`${item.naverUrl}-${index}`} className="sw-news-row grid w-full items-start text-left">
                   <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
                   <div className="min-w-0">
                     <h3 className="sw-article-title">{item.title}</h3>
                     <div className="sw-news-byline">
-                    <div className="sw-news-meta"><span className="sw-kind">{item.kind}</span><span>{formatNewsDate(item.publishedAt)}</span>
+                    <div className="sw-news-meta"><span className="sw-kind" title={item.kind === "기타" && analyzedIndustry ? "AI 분석 업종" : undefined}>{item.kind === "기타" ? industryLabel : item.kind}</span><span>{formatNewsDate(item.publishedAt)}</span>
                       {ownerMatch ? <span className="sw-owner">{jobOwnerFilter === "all" ? `${ownerMatch.company} · ${ownerMatch.owner}` : ownerMatch.company}</span> : item.aiOwner && item.aiOwner !== "미배정" ? <span className="sw-owner">{jobOwnerFilter === "all" ? `담당 ${item.aiOwner}` : "담당 확인 중"}</span> : <span className="sw-owner sw-owner-unassigned">담당 확인 필요</span>}
                     </div>
                     {articleHref && <a href={articleHref} target="_blank" rel="noopener noreferrer" className="sw-source">기사 원문 <ArrowUpRight className="h-3.5 w-3.5 shrink-0" /></a>}
