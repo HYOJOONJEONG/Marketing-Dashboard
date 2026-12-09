@@ -2,7 +2,7 @@ import { createCrmCompanyLookup, createCrmSignal, crmKey, type CrmSignal, type S
 import type { SalesWatchCrmSnapshot } from "./shared-db-store"
 
 type SnapshotUnit = Pick<SalesWatchCrmSnapshot, "quantitySource"> | null
-type GroupKind = "financial" | "corporate"
+type GroupKind = "financial" | "financial-holdings" | "corporate"
 export type HeadlineIndustry = "기업" | "기타금융"
 type ArticleSubjects = { companies: string[]; note: string; industry?: HeadlineIndustry }
 type Sector = { name: string; crmNames: string[]; evidence: RegExp }
@@ -64,6 +64,7 @@ export function mentionsShortTelecomAlias(title: string, key: "kt" | "skt") {
 
 export function resolveArticleGroup(title: string, description: string): GroupKind | "telecom" | "ambiguous" | null {
   const headline = crmKey(title)
+  if (/4대(?:국내)?금융(?:지주|그룹|순익|순이익|실적|이익|결산)/.test(headline) && !/4대(?:국내)?금융(?:지주|그룹)?(?:중|가운데)/.test(headline)) return "financial-holdings"
   if (/(?:이동통신|이통|통신)3(?:사|社)/.test(headline) && !/(?:이동통신|이통|통신)3(?:사|社)(?:중|가운데)/.test(headline)) return "telecom"
   if (!/4대(?:국내)?(?:금융그룹|금융지주|그룹|대기업|기업집단)|재계4대그룹/.test(headline)) return null
   if (/(?:그룹|지주|대기업|기업집단)중/.test(headline)) return null
@@ -88,6 +89,13 @@ export function resolveArticleGroup(title: string, description: string): GroupKi
 export function groupCrmSignals(index: SalesWatchCrmIndex, group: GroupKind | "telecom" | "ambiguous", snapshot: SnapshotUnit, unavailable: boolean): CrmSignal[] {
   if (group === "ambiguous") return [{ ...createCrmSignal("", undefined, snapshot, { unavailable }), scope: "group", scopeNote: "4대 그룹 범위 확인 필요" }]
   const lookup = createCrmCompanyLookup(index)
+  if (group === "financial-holdings") return [
+    ["KB금융지주", "KB금융"], ["신한금융지주", "신한금융지주회사"],
+    ["하나금융지주", "하나금융"], ["우리금융지주", "우리금융"],
+  ].map(aliases => {
+    const company = aliases.map(lookup).find(Boolean)
+    return { ...createCrmSignal(aliases[0], company, snapshot, { unavailable }), scope: "peer" as const }
+  })
   if (group === "telecom") return telecomCompanies.map(name => ({
     ...createCrmSignal(name, lookup(name), snapshot, { unavailable }),
     scope: "peer",
