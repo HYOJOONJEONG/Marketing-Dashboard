@@ -1,3 +1,4 @@
+import { isCompanyMention } from "@/lib/sales-watch-company-evidence"
 import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
@@ -99,7 +100,7 @@ export async function GET(request: Request) {
         ["KB국민은행", /(?:^|[^\p{L}\p{N}])KB(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/iu],
         ["하나은행", /(?:^|[^\p{L}\p{N}])하나(?:은|는|이|가|도|과|와)?(?=$|[^\p{L}\p{N}])/u],
       ] as const : []
-      const mentions = (key: string) => key === "kt" || key === "skt" ? mentionsShortTelecomAlias(item.title, key) : title.includes(key)
+      const mentions = (key: string) => key === "kt" || key === "skt" ? mentionsShortTelecomAlias(item.title, key) : isCompanyMention(item.title, key)
       const candidates = crmIndex.companies.filter(company => company.keys.some(mentions))
       // A short alias contained in a longer matched company name is not a separate subject.
       const headlineMatches = candidates.filter(company => company.keys.some(key => {

@@ -95,3 +95,14 @@
   .sw-source { margin-inline-start: auto; min-height: 44px; min-width: 44px; padding-inline: 8px; }
   .sw-scope .sw-segments button, .sw-crm-retry { min-height: 44px; min-width: 44px; }
 }
+
+/* CRM labels use separate visual weights for entity, contract and department. */
+.sw-crm-labels { margin-top: 8px; padding: 8px 10px; border: 1px solid #cbdff5; border-radius: 8px; background: #f1f7ff; }
+.sw-crm-label-group { gap: 5px; }
+.sw-crm-badge { border: 1px solid #c5d8ef; border-radius: 5px; padding: 3px 8px; background: white; color: #315271; }
+.sw-crm-badge:first-child { background: #163e70; border-color: #163e70; color: #e0edff; }
+.sw-crm-badge:first-child strong, .sw-crm-badge:first-child .text-slate-500 { color: white; }
+.sw-crm-badge-paid { background: #e4f7ee; border-color: #99d5b7; color: #14643f; }
+.sw-crm-badge-paid strong { color: #105c38; font-weight: 800; }
+.sw-crm-badge-dept { background: #f0eaff; border-color: #d4c3f6; color: #5d3b8b; }
+.sw-owner { display: inline-flex; padding: 2px 8px; border-radius: 4px; background: #e7effa; color: #163e70; font-weight: 750; }
