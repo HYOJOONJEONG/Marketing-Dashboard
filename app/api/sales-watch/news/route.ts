@@ -1,5 +1,5 @@
 import { headlineInstitutionOwner } from "@/lib/sales-watch-employer"
-import {ruleCompanies,ruleDepartments,isBroadHeadline} from "@/lib/sales-watch-rules"
+import {ruleCompanies,ruleDepartments,ruleRelatedDepartments,isBroadHeadline} from "@/lib/sales-watch-rules"
 import { isCompanyMention } from "@/lib/sales-watch-company-evidence"
 import { NextResponse } from "next/server"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
@@ -157,7 +157,8 @@ export async function GET(request: Request) {
           /^(?:임원실|대표이사실|사장실|회장실)$/.test(crmKey(dept.name)) ||
           (bankExecutive && rank(dept.name) < roomOrder.length && /은행/.test(company.name + company.industries.join(" "))),
         ).sort((a, b) => rank(a.name) - rank(b.name)) : []
-        signals.push(createCrmSignal(company.name, company, snapshot, { candidates: direct.length ? direct : rooms }))
+        const related = !direct.length && !rooms.length ? ruleRelatedDepartments(company, item.title, item.description) : []
+        signals.push(createCrmSignal(company.name, company, snapshot, { candidates: direct.length ? direct : rooms.length ? rooms : related }))
         return direct.length ? direct.map(dept => `${company.name} · ${dept.name} · ${crmAmount(dept.count, unit)}`).join(" / ") : rooms.length ? rooms.map(dept => `${company.name} · ${dept.name} 후보 · ${crmAmount(dept.count, unit)}`).join(" / ") : crmCompanyTotal(company, unit)
       })
       if (subject) {

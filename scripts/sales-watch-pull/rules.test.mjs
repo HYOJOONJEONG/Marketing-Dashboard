@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import {buildSalesWatchCrmIndex} from "../../lib/sales-watch-crm-index.ts"
 import {registerHooks} from "node:module"
 const hook=registerHooks({resolve(s,c,next){return next(s.startsWith("./sales-watch-") && c.parentURL?.includes("/lib/")?s+".ts":s,c)}})
-const {ruleCompanies,ruleDepartments}=await import("../../lib/sales-watch-rules.ts")
+const {ruleCompanies,ruleDepartments,ruleRelatedDepartments}=await import("../../lib/sales-watch-rules.ts")
 
 const row=(company,department)=>({company,department,recordCount:2,product:"단말기",customerCategory:"계약",industry:"은행"})
 const index=buildSalesWatchCrmIndex([row("신한은행","S&T기획부"),row("하나은행","리스크관리부"),row("대상","영업팀"),row("DAXA","사무국")])
@@ -27,4 +27,11 @@ test("recognizes the federation in a chairman headline with its CRM legal name",
  const crm=buildSalesWatchCrmIndex([row("농업협동조합중앙회","회장실"),row("농협은행","임원실")])
  const matches=ruleCompanies(crm,"강호동 농협중앙회장, 제주 우박 피해현장 방문... 농가 복구·경영안정","")
  assert.deepEqual(matches.map(x=>x.name),["농협중앙회"])
+})
+
+test("suggests only company CRM departments and preserves their counts",()=>{
+ const company={name:"삼성자산운용",keys:[],industries:[],total:12,departments:[{name:"채권운용본부",count:4},{name:"리스크관리팀",count:2},{name:"ETF상품전략팀",count:6}]}
+ assert.deepEqual(ruleRelatedDepartments(company,"삼성자산운용, 채권 전략 발표",""),[{name:"채권운용본부",count:4}])
+ assert.deepEqual(ruleRelatedDepartments(company,"삼성자산운용, 지역사회 기부",""),[])
+ assert.equal(ruleRelatedDepartments(company,"삼성자산운용, 위험관리 강화","")[0].count,2)
 })

@@ -28,3 +28,24 @@ export function ruleDepartments(company: CrmCompany, title: string, description:
   })
   return [...new Map(sentences.flatMap(sentence => findCrmDepartmentsInText(company,sentence)).map(dept=>[crmKey(dept.name),dept])).values()]
 }
+
+
+/** Candidate departments are always drawn from this company's paid CRM contracts. */
+export function ruleRelatedDepartments(company: CrmCompany, title: string, description: string) {
+  const topics = [
+    { article: /퇴직연금|연금|OCIO/i, department: /연금|퇴직|OCIO/i },
+    { article: /채권|크레딧|크레팃|금리|국채/i, department: /채권|크레딧|크레팃|금리|FI운용/i },
+    { article: /외환|환율|외화|FX/i, department: /외환|외화|FX|자금/i },
+    { article: /리스크|위험관리|내부통제|사기|FDS/i, department: /리스크|위험|준법|컴플라이언스|내부통제/i },
+    { article: /ETF|상장지수/i, department: /ETF|패시브|상품전략/i },
+    { article: /디지털자산|가상자산|토큰증권|블록체인/i, department: /디지털|신사업|블록체인|가상자산/i },
+    { article: /AI|인공지능|데이터|전산|시스템/i, department: /디지털|데이터|IT|전산|정보|시스템/i },
+    { article: /인사|승진|조직개편|임원/i, department: /인사|HR|경영지원|인재/i },
+  ]
+  const headlineTopics = topics.filter(topic => topic.article.test(title))
+  const active = headlineTopics.length ? headlineTopics : topics.filter(topic => topic.article.test(description))
+  return company.departments.map(dept => ({ dept, score: active.filter(topic => topic.department.test(dept.name)).length }))
+    .filter(item => item.score > 0)
+    .sort((a,b) => b.score-a.score || b.dept.count-a.dept.count || a.dept.name.localeCompare(b.dept.name,"ko"))
+    .slice(0,3).map(item => item.dept)
+}

@@ -53,7 +53,7 @@ function CrmSignalBadges({ signals, fallback }: { signals?: CrmSignal[]; fallbac
         <strong>{name}</strong><span>CRM 부서 미확인</span>
       </span>)}
       {signal.candidates.map(dept => <span key={dept.name} className="sw-crm-badge sw-crm-badge-dept">
-        <span>부서 후보</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
+        <span>유관 부서 예상</span><strong>{dept.name}</strong><span>{quantity(dept.count, signal.unit)}</span>
       </span>)}
     </div>)}
   </div>
