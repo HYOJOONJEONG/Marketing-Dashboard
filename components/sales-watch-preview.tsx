@@ -184,6 +184,9 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [kind, setKind] = useState("전체 유형")
   const [notice, setNotice] = useState("")
   const [newsQuery, setNewsQuery] = useState("")
+  const [jobQuery, setJobQuery] = useState("")
+  const [newsVisibleCount, setNewsVisibleCount] = useState(30)
+  const [jobsVisibleCount, setJobsVisibleCount] = useState(30)
   const [newsResults, setNewsResults] = useState<NewsResult[]>(() => {
     const saved = embeddedUser?.id ? recentNews.get(embeddedUser.id+"|금융") : undefined
     return saved && Date.now()-saved.at < 120000 ? saved.items : []
@@ -208,6 +211,8 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
   const [jobOwnerFilter, setJobOwnerFilter] = useState<"mine" | "all">("mine")
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string; role?: string; assignedIndustries: string[] } | null>(embeddedUser || null)
   const [sessionReady, setSessionReady] = useState(false)
+  useEffect(() => { setNewsVisibleCount(30) }, [newsQuery, jobOwnerFilter])
+  useEffect(() => { setJobsVisibleCount(30) }, [jobQuery, jobOwnerFilter])
   const [crmSnapshot, setCrmSnapshot] = useState<CRMMetadata | null>(null)
   const [crmLookup, setCrmLookup] = useState<"loading" | "ready" | "empty" | "error">("loading")
   const [crmLookupVersion, setCrmLookupVersion] = useState(0)
@@ -460,7 +465,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
       return company.replace(/[\s·.,()（）]/g, "").length >= 2 && normalizedText.includes(company.replace(/[\s·.,()（）]/g, "").toLocaleLowerCase())
     })
     return sectorOwner ? { ...job, ...sectorOwner } : matchedCompany ? { ...job, assignedOwner: matchedCompany.owner, ownerReason: "유형분석의 업체별 기존 담당자 매칭" } : job
-  }).filter(job => inOwnerView(job.assignedOwner))
+  }).filter(job => inOwnerView(job.assignedOwner) && (!jobQuery.trim() || [job.company, job.title, job.assignedOwner].join(" ").toLowerCase().includes(jobQuery.trim().toLowerCase())))
   const assessFinanceOpportunity = (job: FinanceJob) => {
     const highIntent = /S&T|트레이딩|FICC|파생|채권|외환|시장조성|마켓메이킹/i.test(`${job.title} ${job.category}`)
     const mediumIntent = /퀀트|리스크|데이터|디지털자산|애널리스트|시세/i.test(`${job.title} ${job.category}`)
@@ -557,7 +562,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               {newsError && <p role="alert" className="mx-4 mb-3 text-[12px] text-rose-700 sm:mx-5">{newsError}</p>}
               {!!newsResults.length && <div className="border-t border-slate-100">
                 <div className="sw-results-bar"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {jobOwnerFilter === "mine" ? categorizedNews.length : newsTotal || newsResults.length}건</span><span>{jobOwnerFilter === "all" ? "미배정 포함 · 최신순" : "최신순"}</span></div>
-                <div className="sw-feed-list">{categorizedNews.map((item, index) => {
+                <div className="sw-feed-list">{categorizedNews.slice(0, newsVisibleCount).map((item, index) => {
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
                 const imageUrl = safeUrl(item.thumbnail || "")
                 const ownerMatch = matchNewsOwner(item)
@@ -577,6 +582,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                   </div>
                 </article>
               })}</div>
+                {categorizedNews.length > newsVisibleCount && <button type="button" className="w-full border-t border-slate-100 px-4 py-3 text-xs font-semibold text-slate-600 hover:bg-slate-50" onClick={() => setNewsVisibleCount(count => count + 30)}>뉴스 더 보기 ({newsVisibleCount} / {categorizedNews.length})</button>}
                 {!categorizedNews.length && <p className="px-4 py-8 text-center text-[12px] text-slate-500 sm:px-5">내 담당영역에 해당하는 기사가 없습니다.</p>}
               </div>}
               {!newsError && !newsResults.length && !newsLoading && <p className="px-4 py-5 text-center text-[11px] text-slate-500 sm:px-5">표시할 뉴스가 없습니다. 검색어를 바꿔 다시 찾아보세요.</p>}
@@ -587,10 +593,11 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
               <div className="sw-feed-head">
                 <div className="sw-feed-title"><h2>{jobOwnerFilter === "mine" ? "내 영역 채용공고" : "전체 채용공고"}</h2><span className="sw-feed-count">{telegramLoading ? "불러오는 중" : `${visibleTelegramJobs.length}건`}</span></div>
               </div>
+              <div className="sw-search"><label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input value={jobQuery} onChange={event => setJobQuery(event.target.value)} aria-label="채용회사·직무 검색" placeholder="채용회사·직무·담당자 검색" className="h-9 w-full rounded-md border border-[#dfe1e5] bg-white pl-8 pr-3 text-[11px] outline-none focus:border-emerald-600" /></label></div>
               {telegramError && <div role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">{telegramError}<span className="ml-2 text-rose-600">잠시 후 자동으로 다시 확인합니다.</span></div>}
               {telegramLoading && !telegramJobs.length && <div className="flex items-center justify-center gap-2 px-4 py-10 text-[12px] text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" />텔레그램 채용공고를 불러오는 중입니다.</div>}
               {!telegramLoading && !telegramError && !visibleTelegramJobs.length && <div className="px-4 py-10 text-center text-[12px] text-slate-500">{!sessionReady ? "로그인 담당영역을 확인하고 있습니다." : jobOwnerFilter === "mine" && currentUser ? "내 담당영역에 해당하는 최신 공고가 없습니다. 전체 공고에서 확인할 수 있습니다." : "현재 확인할 채용공고가 없습니다."}</div>}
-              {!!visibleTelegramJobs.length && <div className="sw-feed-list">{visibleTelegramJobs.map((job) => <article key={job.id} className="sw-job-row">
+              {!!visibleTelegramJobs.length && <div className="sw-feed-list">{visibleTelegramJobs.slice(0, jobsVisibleCount).map((job) => <article key={job.id} className="sw-job-row">
                 <div className="sw-news-byline">
                   <div className="sw-news-meta"><span className="sw-kind">채용</span><span>{formatNewsDate(job.postedAt)}</span>
                     <span className="sw-owner">{[job.industry, jobOwnerFilter === "all" && job.assignedOwner !== "미배정" ? job.assignedOwner : ""].filter(Boolean).join(" · ") || "담당 확인 필요"}</span></div>
@@ -600,6 +607,7 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 <p className="mt-0.5 text-xs text-slate-600">{[job.category, job.deadline ? `마감 ${job.deadline}` : ""].filter(Boolean).join(" · ")}</p>
                 <CrmSignalBadges signals={job.crmSignals} fallback={job.crmLabel} />
               </article>)}</div>}
+              {visibleTelegramJobs.length > jobsVisibleCount && <button type="button" className="w-full border-t border-slate-100 px-4 py-3 text-xs font-semibold text-slate-600 hover:bg-slate-50" onClick={() => setJobsVisibleCount(count => count + 30)}>채용공고 더 보기 ({jobsVisibleCount} / {visibleTelegramJobs.length})</button>}
               <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[10px] text-slate-400 sm:px-5"><a href="https://t.me/KrFinJobPostings" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-500 hover:underline">@KrFinJobPostings</a><span>15분마다 새 게시글 확인</span></div>
             </section>
 
