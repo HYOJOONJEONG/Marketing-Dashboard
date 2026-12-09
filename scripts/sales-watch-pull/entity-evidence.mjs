@@ -15,7 +15,8 @@ export function validateEntities(result, source, headline = "") {
   const stem = department.replace(/(?:본부|센터|그룹|사업부|파트|실|부|팀|단)$/, "")
   const companyInHeadline = companySupported && key(headline).includes(key(company))
   const otherEmployer = [...departmentEvidence.matchAll(/([가-힣A-Za-z0-9&]+(?:자산운용|증권|은행|보험|캐피탈|금융지주))/g)].some(match => key(match[1]) !== key(company))
-  const departmentSupported = companySupported && key(stem).length >= 2 && departmentEvidence &&
+  const genericRole = /^(?:대표(?:이사)?|회장|사장|부사장|전무|상무|임원|CEO|CFO|부서|본부|팀|실|담당자)$/i.test(department)
+  const departmentSupported = !genericRole && companySupported && key(stem).length >= 2 && departmentEvidence &&
     key(departmentEvidence).includes(key(department)) && !oldEmployment.test(departmentEvidence) &&
     (key(departmentEvidence).includes(key(company)) || (companyInHeadline && !otherEmployer))
   return {

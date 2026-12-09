@@ -24,3 +24,8 @@ test("rejects another company's department and generic role names", () => {
   assert.equal(validateEntities(base,source,"금융권 임원 인사").newsDepartment,"")
   assert.equal(validateEntities({...base,department:"본부장"},source,"한양증권 인사").newsDepartment,"")
 })
+
+test("rejects executive role names as departments", () => {
+ const source="KB증권은 대표이사를 선임했다."
+ assert.equal(validateEntities({company:"KB증권",companyEvidence:source,department:"대표이사",departmentEvidence:source},source,"KB증권 인사").newsDepartment,"")
+})
