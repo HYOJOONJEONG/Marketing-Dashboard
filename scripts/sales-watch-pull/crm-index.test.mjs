@@ -99,3 +99,9 @@ test("normalizes organization aliases without merging separate legal companies",
   assert.equal(lookup("NH아문디자산운용").total,3)
   assert.notEqual(lookup("신한은행"),lookup("신한금융지주"))
 })
+
+test("handles punctuation in live CRM departments without invalid Unicode escapes", () => {
+ const company={name:"은행",departments:[{name:"S&T기획부",count:2},{name:"리스크(시장)팀",count:1}]}
+ assert.equal(matchCrmJobDepartments(company,"S & T 기획부 채용").confirmed[0].count,2)
+ assert.doesNotThrow(()=>matchCrmJobDepartments(company,"시장리스크 채용"))
+})

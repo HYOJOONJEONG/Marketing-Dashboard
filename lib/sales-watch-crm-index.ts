@@ -122,7 +122,7 @@ export function findCrmDepartmentsInText(company: CrmCompany, text: string) {
   return company.departments.filter(dept => {
     const name = dept.name.normalize("NFKC")
     if (stem(name).length < 2) return false
-    const tokens = [...name.replace(/\s/g, "")].map(char => /[\p{L}\p{N}]/u.test(char) ? char : "\\" + char)
+    const tokens = [...name.replace(/\s/g, "")].map(char => "\\u{" + char.codePointAt(0)!.toString(16) + "}")
     const pattern = new RegExp("(?:^|[^\\p{L}\\p{N}])" + tokens.join("\\s*") + "(?=$|[^\\p{L}\\p{N}]|장(?=$|[^\\p{L}\\p{N}]|은|는|을|이)|(?:은|는|이|가|을|를|에서|으로|의|과|와)(?=$|[^\\p{L}\\p{N}]))", "iu")
     return pattern.test(text.normalize("NFKC"))
   })
