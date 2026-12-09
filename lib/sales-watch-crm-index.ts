@@ -4,6 +4,9 @@ export const crmKey = (text: string) => text.normalize("NFKC").toLowerCase().rep
 export const crmCompanyKey = (text: string) => crmKey(text.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
 const departmentKey = (text: string) => crmKey(text).replace(/&/g, "")
 const companyAliases = [
+  ["농협중앙회", "농업협동조합중앙회"],
+  ["농협은행", "NH농협은행", "엔에이치농협은행"],
+  ["농협금융지주", "NH농협금융지주", "엔에이치농협금융지주"],
   ["KB국민은행", "국민은행"],
   ["KB금융지주", "KB금융"],
   ["신한금융지주", "신한금융지주회사"],
@@ -31,7 +34,7 @@ export type CrmDepartment = { name: string; count: number }
 type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
 type CrmIndustryTotal = { name: string; count: number; companyCount: number }
-const crmIndexVersion = 5
+const crmIndexVersion = 6
 export type SalesWatchCrmIndex = { version: typeof crmIndexVersion; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string

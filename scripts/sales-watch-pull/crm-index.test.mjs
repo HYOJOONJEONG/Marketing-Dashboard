@@ -105,3 +105,13 @@ test("handles punctuation in live CRM departments without invalid Unicode escape
  assert.equal(matchCrmJobDepartments(company,"S & T 기획부 채용").confirmed[0].count,2)
  assert.doesNotThrow(()=>matchCrmJobDepartments(company,"시장리스크 채용"))
 })
+
+test("maps the agricultural federation alias without merging its bank or holding company",()=>{
+ const lookup=createCrmCompanyLookup(buildSalesWatchCrmIndex([
+ record("농업협동조합중앙회","회장실",3),record("농협은행","자금부",10),record("농협금융지주","임원실",2)]))
+ assert.equal(lookup("농협중앙회").name,"농협중앙회")
+ assert.equal(lookup("농협중앙회").total,3)
+ assert.equal(lookup("농협은행").total,10)
+ assert.equal(lookup("NH농협금융지주").total,2)
+ assert.equal(lookup("농협"),undefined)
+})

@@ -22,3 +22,9 @@ test("matches current-company departments without AI and rejects another employe
 test("does not promote an example bank into the subject of an industry trend story",()=>{
  assert.deepEqual(ruleCompanies(index,"은행장 교체 바람, 부행장 인사로 이어질까","신한은행은 차기 행장을 검토 중이다."),[])
 })
+
+test("recognizes the federation in a chairman headline with its CRM legal name",()=>{
+ const crm=buildSalesWatchCrmIndex([row("농업협동조합중앙회","회장실"),row("농협은행","임원실")])
+ const matches=ruleCompanies(crm,"강호동 농협중앙회장, 제주 우박 피해현장 방문... 농가 복구·경영안정","")
+ assert.deepEqual(matches.map(x=>x.name),["농협중앙회"])
+})

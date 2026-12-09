@@ -47,6 +47,7 @@ export function resolveSgcArticleSubjects(title: string, description: string) {
 }
 
 export function resolveKnownArticleSubjects(title: string, description: string): ArticleSubjects | null {
+  if (/농협\s*중앙회|농업\s*협동\s*조합\s*중앙회/.test(title)) return { companies: ["농협중앙회"], note: "" }
   if (/(?:^|[^a-z])DAXA(?:[^a-z]|$)|디지털자산거래소공동협의체|닥사/i.test(title)) return { companies: ["DAXA"], note: "" }
   if (/원프레딕트|(?<![a-z0-9])onepredict(?![a-z0-9])/i.test(title)) {
     return { companies: ["원프레딕트"], note: "", industry: "기업" }
