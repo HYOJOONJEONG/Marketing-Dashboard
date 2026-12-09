@@ -1,3 +1,5 @@
+import {registerHooks} from "node:module"
+registerHooks({resolve(s,c,next){return next(s.startsWith("./sales-watch-") && c.parentURL?.includes("/lib/") && !s.endsWith(".ts")?s+".ts":s,c)}})
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { buildSalesWatchCrmIndex, createCrmCompanyLookup, createCrmSignal, crmCompanyTotal, getSalesWatchCrmIndex, matchCrmDepartment, matchCrmJobDepartments } from "../../lib/sales-watch-crm-index.ts"

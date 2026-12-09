@@ -1,40 +1,14 @@
+import {companyIdentityKey,companyIdentityNames,companyAliasCandidates} from "./sales-watch-company-aliases"
 import type { SalesWatchCrmRecord, SalesWatchCrmSnapshot } from "./shared-db-store"
 
 export const crmKey = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s·.,()（）\-_/]/g, "")
-export const crmCompanyKey = (text: string) => crmKey(text.normalize("NFKC").replace(/주식회사|\(주\)|㈜/g, ""))
+export const crmCompanyKey = companyIdentityKey
 const departmentKey = (text: string) => crmKey(text).replace(/&/g, "")
-const companyAliases = [
-  ["농협중앙회", "농업협동조합중앙회"],
-  ["농협은행", "NH농협은행", "엔에이치농협은행"],
-  ["농협금융지주", "NH농협금융지주", "엔에이치농협금융지주"],
-  ["KB국민은행", "국민은행"],
-  ["KB금융지주", "KB금융"],
-  ["신한금융지주", "신한금융지주회사"],
-  ["하나금융지주", "하나금융"],
-  ["우리금융지주", "우리금융"],
-  ["나이스신용평가", "NICE신용평가"],
-  ["한국투자신탁운용", "한투운용"],
-  ["신한라이프생명보험", "신한생명보험", "신한라이프", "신한생명"],
-  ["하나은행", "KEB하나은행"],
-  ["HK이노엔", "에이치케이이노엔"],
-  ["SGC에너지", "에스지씨에너지"],
-  ["SGC이앤씨", "SGC E&C", "에스지씨이앤씨"],
-  ["신협중앙회", "신용협동조합중앙회", "신협"],
-  ["신협사회공헌재단", "신협재단"],
-  ["SK텔레콤", "에스케이텔레콤", "SKT"],
-  ["KT", "케이티"],
-  ["LG유플러스", "엘지유플러스", "LG U+"],
-  ["원프레딕트", "OnePredict"],
-  ["디지털자산거래소공동협의체", "DAXA", "닥사"],
-  ["NH-Amundi자산운용", "NH아문디자산운용", "엔에이치아문디자산운용"],
-]
-const aliasesByKey = new Map(companyAliases.flatMap(group => group.map(name => [crmCompanyKey(name), group] as const)))
-
 export type CrmDepartment = { name: string; count: number }
 type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
 type CrmIndustryTotal = { name: string; count: number; companyCount: number }
-const crmIndexVersion = 6
+const crmIndexVersion = 7
 export type SalesWatchCrmIndex = { version: typeof crmIndexVersion; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string
@@ -71,17 +45,24 @@ export function createCrmSignal(
 }
 
 export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWatchCrmIndex {
+  const directClaims = new Map<string, Set<string>>()
   const byCompany = new Map<string, { company: CrmCompany; departments: Map<string, CrmDepartment>; industries: Set<string> }>()
   const byIndustry = new Map<string, { name: string; count: number; companies: Set<string> }>()
   for (const row of records) {
     const key = crmCompanyKey(row.company)
     if (key.length < 2) continue
-    const names = aliasesByKey.get(key) ?? [row.company]
+    const names = companyIdentityNames(row.company)
     const canonical = crmCompanyKey(names[0])
     let entry = byCompany.get(canonical)
     if (!entry) {
-      entry = { company: { name: names[0], keys: [...new Set(names.map(crmCompanyKey))], industries: [], total: 0, departments: [] }, departments: new Map(), industries: new Set() }
+      entry = { company: { name: names[0], keys: [...new Set(companyAliasCandidates(row.company).flatMap(name=>[crmKey(name),crmCompanyKey(name)]))], industries: [], total: 0, departments: [] }, departments: new Map(), industries: new Set() }
       byCompany.set(canonical, entry)
+    }
+    entry.company.keys = [...new Set([...entry.company.keys, ...companyAliasCandidates(row.company).flatMap(name=>[crmKey(name),crmCompanyKey(name)])])]
+    for (const exact of [crmKey(row.company),crmCompanyKey(row.company),crmKey(names[0]),crmCompanyKey(names[0])]) {
+      const owners=directClaims.get(exact) ?? new Set<string>()
+      owners.add(crmCompanyKey(entry.company.name))
+      directClaims.set(exact,owners)
     }
     if (row.industry.trim()) entry.industries.add(row.industry.trim())
     if (crmKey(row.product) !== "단말기" || crmKey(row.customerCategory) !== "계약") continue
@@ -100,9 +81,20 @@ export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWa
     if (existing) existing.count += row.recordCount
     else entry.departments.set(dept, { name: row.department, count: row.recordCount })
   }
-  return { version: crmIndexVersion, industries: [...byIndustry.values()].map(({ name, count, companies }) => ({ name, count, companyCount: companies.size })), companies: [...byCompany.values()].map(({ company, departments, industries }) => ({
-    ...company, industries: [...industries].sort(), departments: [...departments.values()],
-  })) }
+  const companies = [...byCompany.values()].map(({company,departments,industries}) => ({
+    ...company, industries:[...industries].sort(), departments:[...departments.values()],
+  }))
+  const claims = new Map<string, Set<string>>()
+  for (const company of companies) for (const key of company.keys) {
+    const owners=claims.get(key) ?? new Set<string>()
+    owners.add(crmCompanyKey(company.name))
+    claims.set(key,owners)
+  }
+  for (const company of companies) company.keys=company.keys.filter(key=> {
+    const exact=directClaims.get(key)
+    return exact ? exact.size===1 && exact.has(crmCompanyKey(company.name)) : claims.get(key)?.size===1
+  })
+  return {version:crmIndexVersion,industries:[...byIndustry.values()].map(({name,count,companies})=>({name,count,companyCount:companies.size})),companies}
 }
 
 export function getSalesWatchCrmIndex(snapshot: SalesWatchCrmSnapshot | null) {

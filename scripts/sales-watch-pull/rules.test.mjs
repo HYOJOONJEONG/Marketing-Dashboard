@@ -2,9 +2,9 @@ import {test} from "node:test"
 import assert from "node:assert/strict"
 import {buildSalesWatchCrmIndex} from "../../lib/sales-watch-crm-index.ts"
 import {registerHooks} from "node:module"
-const hook=registerHooks({resolve(s,c,next){return next(s.startsWith("./sales-watch-") && c.parentURL?.endsWith("/sales-watch-rules.ts")?s+".ts":s,c)}})
+const hook=registerHooks({resolve(s,c,next){return next(s.startsWith("./sales-watch-") && c.parentURL?.includes("/lib/")?s+".ts":s,c)}})
 const {ruleCompanies,ruleDepartments}=await import("../../lib/sales-watch-rules.ts")
-hook.deregister()
+
 const row=(company,department)=>({company,department,recordCount:2,product:"단말기",customerCategory:"계약",industry:"은행"})
 const index=buildSalesWatchCrmIndex([row("신한은행","S&T기획부"),row("하나은행","리스크관리부"),row("대상","영업팀"),row("DAXA","사무국")])
 test("resolves headline aliases and the subject of a lead sentence",()=>{
