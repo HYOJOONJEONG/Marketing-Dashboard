@@ -1,12 +1,12 @@
 import { after } from "next/server"
-export async function localPull<T extends {url:string; title:string; company?:string; description?:string}>(kind:string,items:T[]) {
+export async function localPull<T extends {url:string; title:string; company?:string; description?:string}>(kind:string,items:T[],readOnly=false) {
   if(!items.length || !process.env.SW_WORKER_KEY)return items
   if(process.env.NODE_ENV!=="development"){
     if(process.env.VERCEL!=="1")return items
     const {enqueueBatch}=await import("./sales-watch-queue")
     try {
       const valid = items.filter(item => item.url)
-      const work = enqueueBatch(kind,valid)
+      const work = enqueueBatch(kind,valid,readOnly)
       let timer: ReturnType<typeof setTimeout> | undefined
       const results = await Promise.race([work, new Promise<null>(resolve => { timer=setTimeout(()=>resolve(null),250) })]).finally(()=>clearTimeout(timer))
       if (!results) {
@@ -23,6 +23,7 @@ export async function localPull<T extends {url:string; title:string; company?:st
       })
     } catch { return items }
   }
+  if(readOnly)return items
   return Promise.all(items.map(async item=>{
     try {
       const r=await fetch("http://127.0.0.1:3051/",{method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(2500),headers:{authorization:"Bearer "+process.env.SW_WORKER_KEY},body:JSON.stringify({op:"add",kind,url:item.url,title:[item.company,item.title,item.description].filter(Boolean).join(" ")})})

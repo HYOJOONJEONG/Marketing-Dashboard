@@ -171,6 +171,7 @@ export async function GET(request: Request) {
       return { ...item, headlineIndustry: subject?.industry, crmStatus, crmSignals: signals, crmLabel: labels.join(" / ") }
     })
 
+    const cached = await localPull("news-v5", enriched, true)
     const eligible = enriched.map((_, index) => index).filter(index => !articleGroups[index] && enriched[index].url && (!isBroadHeadline(enriched[index].title) || visibleCompanies[index].length > 0))
     const needsDepartment = eligible.filter(index => {
       const [signal, second] = enriched[index].crmSignals
@@ -178,7 +179,7 @@ export async function GET(request: Request) {
     })
     const unknownCompany = eligible.filter(index => enriched[index].crmSignals.every(signal => !signal.company))
     const priority = [...new Set([...needsDepartment, ...unknownCompany])].slice(0, 2)
-    const analyzed = (await localPull("news-v5", priority.map(index => enriched[index]))).map((item, position) => {
+    const analyzed = (await localPull("news-v5", priority.map(index => cached[index]))).map((item, position) => {
       const index = priority[position]
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string; newsIndustry?: string }
       if (articleGroups[index]) return item
@@ -207,7 +208,17 @@ export async function GET(request: Request) {
       return { ...item, crmStatus: crmSignals[0].status === "matched" ? "matched" : "unmatched", crmSignals, crmLabel: similar ? `${fallback} / 유사 부서 후보: ${similar}` : fallback }
     })
     const byIndex = new Map(priority.map((index, position) => [index, analyzed[position]] as const))
-    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: enriched.map((item, index) => byIndex.get(index) ?? item) })
+    return NextResponse.json({ mode, query, total: Number(payload.total) || items.length, items: enriched.map((item, index) => {
+      const result = byIndex.get(index) ?? cached[index] ?? item
+      const ai = (result as {newsIndustry?:string}).newsIndustry?.trim()
+      const companies = result.crmSignals.filter(signal => signal.company && !signal.scope).map(signal => lookupCompany(signal.company)).filter(company => company != null)
+      const industries = [...new Set(companies.flatMap(company => company.industries))]
+      const crmIndustry = industries.length === 1 ? industries[0] : ""
+      const ruleIndustry = headlineInstitutionOwner(item.title)?.industry || result.crmSignals.find(signal => signal.scope === "industry")?.company || ""
+      const validAi = ai && !["기타","미분류","unknown"].includes(ai) ? ai : ""
+      const industry = crmIndustry || ruleIndustry || validAi
+      return {...result, industry, industrySource: industry === ai ? "AI 분석" : crmIndustry ? "CRM 업종" : ruleIndustry ? "회사·기사 분류" : "업종 미확인"}
+    }) })
   } catch (error) {
     const cause = error instanceof Error && error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : ""
     console.error("Sales Watch Naver request failed", error instanceof Error ? `${error.name}: ${error.message} ${cause}` : "unknown error")

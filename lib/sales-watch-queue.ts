@@ -1,9 +1,9 @@
 import {createHash,randomUUID} from "node:crypto"
 import {salesWatchQueueEval as run} from "./shared-db-store"
 // One queue round trip per page. Preserve existing job IDs, leases and results.
-export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:string;title:string;company?:string;description?:string}[]) {
+export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:string;title:string;company?:string;description?:string}[], readOnly=false) {
   if (!items.length) return []
-  const args = [String(Date.now())]
+  const args = [String(Date.now()), readOnly ? "1" : "0"]
   for (const item of items) {
     const id = createHash("sha256").update((kind === "job" ? "job-v3" : kind) + "|" + item.url).digest("hex")
     const title = [item.company,item.title,item.description].filter(Boolean).join(" ").slice(0,8000)
@@ -11,10 +11,12 @@ export async function enqueueBatch(kind:string, items:{url:string;naverUrl?:stri
   }
   const result = await run(`
     local results = {}
-    for i = 2, #ARGV, 2 do
+    for i = 3, #ARGV, 2 do
       local stored = redis.call('HGET',KEYS[1],ARGV[i])
       if stored then
         results[#results+1] = cjson.decode(stored).result or cjson.null
+      elseif ARGV[2] == '1' then
+        results[#results+1] = cjson.null
       else
         redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1])
         local job = cjson.decode(ARGV[i+1])
