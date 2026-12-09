@@ -1,3 +1,4 @@
+import { headlineInstitutionOwner } from "@/lib/sales-watch-employer"
 import {ruleCompanies,ruleDepartments,isBroadHeadline} from "@/lib/sales-watch-rules"
 import { isCompanyMention } from "@/lib/sales-watch-company-evidence"
 import { NextResponse } from "next/server"
@@ -91,7 +92,12 @@ export async function GET(request: Request) {
     const crmIndex = getSalesWatchCrmIndex(snapshot)
     const lookupCompany = createCrmCompanyLookup(crmIndex)
     const unit = snapshot?.quantitySource
-    const headlineSubjects = items.map(item => resolveKnownArticleSubjects(item.title, item.description))
+    const headlineSubjects = items.map(item => {
+      const known = resolveKnownArticleSubjects(item.title, item.description)
+      if (known || ruleCompanies(crmIndex, item.title, item.description).length) return known
+      const explicit = headlineInstitutionOwner(item.title)
+      return explicit ? { companies: [explicit.company], note: "" } : null
+    })
     const articleGroups = items.map(item => resolveArticleGroup(item.title, item.description))
     const visibleCompanies = items.map(item => {
       const title = crmKey(item.title)

@@ -1,3 +1,4 @@
+import { extractJobIdentity, priorityInstitutionOwner, postingDeadline } from "@/lib/sales-watch-employer"
 import { readSalesWatchCrmSnapshot } from "@/lib/shared-db-store"
 import { NextResponse } from "next/server"
 import { salesWatchRequestAllowed } from "@/lib/sales-watch-access"
@@ -28,6 +29,8 @@ function clean(value: string) {
 }
 
 function ownerFor(company: string) {
+  const priority = priorityInstitutionOwner(company)
+  if (priority) return priority
   const value = company.toLocaleLowerCase()
   if (/디지털자산|가상자산|블록체인|토큰증권|암호화폐|crypto|digital asset/i.test(value)) return { owner: "정효준", industry: "디지털자산", reason: "디지털자산 담당영역 · 정효준 배정 기준" }
   if (/정부기관|금융위원회|금융감독원|한국거래소|예탁결제원/.test(value)) return { owner: "신무길", industry: "정부기관", reason: "정부·금융 유관기관 담당영역" }
@@ -91,7 +94,7 @@ export async function GET() {
 
       for (const [index, anchor] of candidates.entries()) {
         const anchorTitle = clean(anchor?.textContent || "")
-        const generic = /^(기간연장|재공고|수정공고|지원하기|바로가기|원문보기|채용공고|https?:)/i.test(anchorTitle)
+        const generic = /^(?:기간연장|재공고|수정공고|지원하기|바로가기|원문보기|채용공고|https?:\/\/\S+)$/i.test(anchorTitle)
         const firstLine = clean(messageText.split(/\n+/)[0] || messageText).slice(0, 180)
         const title = !generic && anchorTitle.length >= 5 ? anchorTitle : firstLine
         if (!isLikelyJob(title, messageText)) continue
@@ -99,18 +102,12 @@ export async function GET() {
         const key = anchor?.getAttribute("href") || `${postId}:${title}`
         if (seen.has(key)) continue
         seen.add(key)
-        const sourceText = outbound.length > 1 ? title : `${title} ${messageText}`
-        const bracketAt = sourceText.indexOf("[")
-        const bracketEnd = bracketAt >= 0 ? sourceText.indexOf("]", bracketAt + 1) : -1
-        const bracketCompany = bracketEnd - bracketAt > 2 && bracketEnd - bracketAt <= 62 ? sourceText.slice(bracketAt + 1, bracketEnd) : ""
-        const namedCompany = sourceText.match(/([가-힣A-Za-z0-9&().\s-]{2,40}?(?:증권|은행|자산운용|투자신탁운용|보험|생명|캐피탈|금융|외국환중개|거래소))/)?.[1]
-        const company = clean(bracketCompany || namedCompany || title.split(/[|｜]/)[0] || "금융권 채용")
-        const titleBracketAt = title.indexOf("[")
-        const titleBracketEnd = titleBracketAt >= 0 ? title.indexOf("]", titleBracketAt + 1) : -1
-        const cleanTitle = titleBracketEnd >= 0 ? title.slice(titleBracketEnd + 1).trim() : title
+        const identity = extractJobIdentity(title)
+        const company = identity.company
+        const cleanTitle = identity.title
         const owner = ownerFor(company)
-        const deadline = messageText.match(/(?:~|마감\s*)?(\d{1,2}[./]\d{1,2}(?:\([^)]*\))?|채용\s*시까지)/)?.[1] || ""
-        const marketSignal = /(트레이딩|trading|채권|주식운용|파생|ficc|외환|시장리스크|퀀트|데이터|디지털자산|리서치|market|quant)/i.test(`${title} ${messageText}`)
+        const deadline = postingDeadline(title, outbound.length > 1 ? "" : messageText)
+        const marketSignal = /(트레이딩|trading|채권|주식운용|파생|ficc|외환|시장리스크|퀀트|데이터|디지털자산|리서치|market|quant)/i.test(`${title} ${outbound.length > 1 ? "" : messageText}`)
         items.push({
           id: `${postId}:${index}`,
           company,
@@ -136,10 +133,12 @@ export async function GET() {
     const analyzed = await localPull("job", unresolved)
     const byId = new Map(analyzed.map(item => [item.id,item]))
     const withCrm = sorted.map(original => {
-      const item = byId.get(original.id) ?? original
+      const analyzedItem = byId.get(original.id) ?? original
+      const priority = priorityInstitutionOwner(original.company)
+      const item = priority ? { ...analyzedItem, company: original.company, assignedOwner: priority.owner, industry: priority.industry, ownerReason: priority.reason } : analyzedItem
       const evidence = item as typeof item & { newsCompany?: string; newsDepartment?: string }
       const aiCompany = evidence.newsCompany ? lookup(evidence.newsCompany) : undefined
-      const company = lookup(item.company) ?? aiCompany
+      const company = lookup(item.company) ?? (priority ? undefined : aiCompany)
       if (!company) return { ...item, crmSignals: [createCrmSignal(item.company, undefined, snapshot, { unavailable: crmUnavailable })] }
       const unit = snapshot?.quantitySource
       const { confirmed, candidates, unmatchedDepartments } = matchCrmJobDepartments(company, item.title, aiCompany === company ? evidence.newsDepartment : undefined)
