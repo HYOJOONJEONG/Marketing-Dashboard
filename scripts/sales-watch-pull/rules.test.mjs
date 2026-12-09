@@ -35,3 +35,10 @@ test("suggests only company CRM departments and preserves their counts",()=>{
  assert.deepEqual(ruleRelatedDepartments(company,"삼성자산운용, 지역사회 기부",""),[])
  assert.equal(ruleRelatedDepartments(company,"삼성자산운용, 위험관리 강화","")[0].count,2)
 })
+
+test("does not use background bond mentions for marketing and wealth stories",()=>{
+ const company={name:"삼성자산운용",keys:[],industries:[],total:9,departments:[{name:"채권운용팀",count:4},{name:"마케팅팀",count:2},{name:"WM영업팀",count:3}]}
+ assert.deepEqual(ruleRelatedDepartments(company,"삼성자산운용, 콘텐츠 디지털 광고상","전주에서 주식·채권 운용"),[{name:"마케팅팀",count:2}])
+ assert.deepEqual(ruleRelatedDepartments(company,"KB증권 패밀리오피스 가업승계 서비스","금리와 환율 전망"),[{name:"WM영업팀",count:3}])
+ assert.deepEqual(ruleRelatedDepartments({...company,departments:[company.departments[0]]},"콘텐츠 광고상","채권 투자"),[])
+})

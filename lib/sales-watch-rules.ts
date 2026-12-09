@@ -33,13 +33,16 @@ export function ruleDepartments(company: CrmCompany, title: string, description:
 /** Candidate departments are always drawn from this company's paid CRM contracts. */
 export function ruleRelatedDepartments(company: CrmCompany, title: string, description: string) {
   const topics = [
+    { article: /광고|마케팅|브랜드|콘텐츠|캠페인/i, department: /마케팅|브랜드|홍보|고객/i },
+    { article: /패밀리오피스|가업승계|자산관리|WM/i, department: /자산관리|WM|고객|패밀리|컨설팅/i },
+    { article: /적금|예금|수신상품/i, department: /수신|상품|개인|리테일/i },
     { article: /퇴직연금|연금|OCIO/i, department: /연금|퇴직|OCIO/i },
     { article: /채권|크레딧|크레팃|금리|국채/i, department: /채권|크레딧|크레팃|금리|FI운용/i },
     { article: /외환|환율|외화|FX/i, department: /외환|외화|FX|자금/i },
     { article: /리스크|위험관리|내부통제|사기|FDS/i, department: /리스크|위험|준법|컴플라이언스|내부통제/i },
     { article: /ETF|상장지수/i, department: /ETF|패시브|상품전략/i },
     { article: /디지털자산|가상자산|토큰증권|블록체인/i, department: /디지털|신사업|블록체인|가상자산/i },
-    { article: /AI|인공지능|데이터|전산|시스템/i, department: /디지털|데이터|IT|전산|정보|시스템/i },
+    { article: /(?<![a-z])AI(?![a-z])|인공지능|데이터|전산|시스템/i, department: /디지털|데이터|IT|전산|정보|시스템/i },
     { article: /인사|승진|조직개편|임원/i, department: /인사|HR|경영지원|인재/i },
   ]
   const headlineTopics = topics.filter(topic => topic.article.test(title))
