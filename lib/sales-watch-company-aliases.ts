@@ -1,4 +1,47 @@
 const prefixes: readonly (readonly [string,string])[] = [
+["디비에스","DBS"],
+["디더블유에스","DWS"],
+["비엔피","BNP"],
+["에스씨케이","SCK"],
+["에스엔에프","SNF"],
+["에스지","SG"],
+["에스케이씨","SKC"],
+["에스케이피아이씨","SK PIC"],
+["에스티","ST"],
+["에이비피","ABP"],
+["에이치앤엘","H&L"],
+["에이치엠시","HMC"],
+["엘에스엠앤엠","LS MnM"],
+["엘에프","LF"],
+["엘제이씨","LJC"],
+["엠지","MG"],
+["엠케이","MK"],
+["비에이치","BH"],
+["아이아이","II"],
+["아이씨비","ICB"],
+["제이엔케이","JNK"],
+["지알엠","GRM"],
+["지에프아이","GFI"],
+["케이아이디비","KIDB"],
+["케이알","KR"],
+["케이엔제이","KNJ"],
+["케이엘엔지","KLNG"],
+["케이와이","KY"],
+["케이제이","KJ"],
+["케이지","KG"],
+["케이피","KP"],
+["티에스","TS"],
+["티피","TP"],
+["씨제이씨지브이","CJ CGV"],
+["씨제이이엔엠","CJ ENM"],
+["삼성에스디아이","삼성SDI"],
+["삼성이앤에이","삼성E&A"],
+["포스코디엑스","포스코DX"],
+["포스코이앤씨","포스코E&C"],
+["한국경제티브이","한국경제TV"],
+["연합뉴스티브이","연합뉴스TV"],
+["여천엔씨씨","여천NCC"],
+
   [
     "에이치에스",
     "HS"
@@ -382,6 +425,7 @@ const curatedGroups: readonly (readonly string[])[] = [
 ]
 
 const brandPrefixes = [...prefixes].sort((a,b)=>b[0].length-a[0].length)
+const latinPrefixes = [...prefixes].sort((a,b)=>b[1].length-a[1].length)
 const officeSuffix = /\s*\(?(?:서울(?:지점|지사|영업소)?|서울사업소|영업소|본점|본사|홍콩(?:법인|지점)?|싱가(?:포르|폴)(?:지점|법인)?|북미법인)\)?$/
 export const companyTextKey = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\s·.,()（）\-_/]/g,"")
 
@@ -419,11 +463,8 @@ export function companyAliasCandidates(value: string): string[] {
   for (const name of [...names]) {
     const brand=brandName(name)
     names.add(brand)
-    for (const [hangul,latin] of [...prefixes].sort((a,b)=>b[1].length-a[1].length).filter(([,latin])=>brand.toLowerCase().startsWith(latin.toLowerCase())).slice(0,1)) {
-      if (brand.toLowerCase().startsWith(latin.toLowerCase())) {
-        names.add(hangul+brand.slice(latin.length))
-      }
-    }
+    const prefix=latinPrefixes.find(([,latin])=>brand.toLowerCase().startsWith(latin.toLowerCase()))
+    if (prefix) names.add(prefix[0]+brand.slice(prefix[1].length))
   }
   for (const name of [...names]) {
     if (/라이프.*생명보험$/.test(name)) names.add(name.replace(/생명보험$/, ""))

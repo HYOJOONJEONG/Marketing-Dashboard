@@ -8,7 +8,7 @@ export type CrmDepartment = { name: string; count: number }
 type ConfirmedCrmDepartment = CrmDepartment & { source: "ai" | "text" }
 export type CrmCompany = { name: string; keys: string[]; industries: string[]; total: number; departments: CrmDepartment[] }
 type CrmIndustryTotal = { name: string; count: number; companyCount: number }
-const crmIndexVersion = 7
+const crmIndexVersion = 8
 export type SalesWatchCrmIndex = { version: typeof crmIndexVersion; companies: CrmCompany[]; industries: CrmIndustryTotal[] }
 export type CrmSignal = {
   company: string
@@ -45,20 +45,26 @@ export function createCrmSignal(
 }
 
 export function buildSalesWatchCrmIndex(records: SalesWatchCrmRecord[]): SalesWatchCrmIndex {
+  const variantsByName = new Map<string, {names:string[];keys:string[]}>()
   const directClaims = new Map<string, Set<string>>()
   const byCompany = new Map<string, { company: CrmCompany; departments: Map<string, CrmDepartment>; industries: Set<string> }>()
   const byIndustry = new Map<string, { name: string; count: number; companies: Set<string> }>()
   for (const row of records) {
     const key = crmCompanyKey(row.company)
     if (key.length < 2) continue
-    const names = companyIdentityNames(row.company)
+    let variants=variantsByName.get(row.company)
+    if (!variants) {
+      variants={names:companyIdentityNames(row.company),keys:[...new Set(companyAliasCandidates(row.company).flatMap(name=>[crmKey(name),crmCompanyKey(name)]))]}
+      variantsByName.set(row.company,variants)
+    }
+    const names=variants.names
     const canonical = crmCompanyKey(names[0])
     let entry = byCompany.get(canonical)
     if (!entry) {
-      entry = { company: { name: names[0], keys: [...new Set(companyAliasCandidates(row.company).flatMap(name=>[crmKey(name),crmCompanyKey(name)]))], industries: [], total: 0, departments: [] }, departments: new Map(), industries: new Set() }
+      entry = { company: { name: names[0], keys: [...variants.keys], industries: [], total: 0, departments: [] }, departments: new Map(), industries: new Set() }
       byCompany.set(canonical, entry)
     }
-    entry.company.keys = [...new Set([...entry.company.keys, ...companyAliasCandidates(row.company).flatMap(name=>[crmKey(name),crmCompanyKey(name)])])]
+    entry.company.keys = [...new Set([...entry.company.keys, ...variants.keys])]
     for (const exact of [crmKey(row.company),crmCompanyKey(row.company),crmKey(names[0]),crmCompanyKey(names[0])]) {
       const owners=directClaims.get(exact) ?? new Set<string>()
       owners.add(crmCompanyKey(entry.company.name))

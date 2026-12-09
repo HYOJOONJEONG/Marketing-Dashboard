@@ -5,9 +5,9 @@ import {buildSalesWatchCrmIndex,createCrmCompanyLookup} from "../../lib/sales-wa
 import {auditCompanyAliases} from "../../lib/sales-watch-alias-audit.ts"
 const row=(company,count=2)=>({company,recordCount:count,department:"자금운용부",industry:"금융",customerCategory:"계약",product:"단말기"})
 test("covers phonetic brands, public institutions and insurer legal names",()=>{
- const records=["케이비증권","엔에이치투자증권","아이비케이투자증권","중소기업은행","수산업협동조합중앙회","한국금융투자협회","삼성생명보험","메리츠화재해상보험","케이비라이프생명보험","현대해상화재보험","농협손해보험","상호저축은행중앙회","에스케이텔레콤 본점"].map(name=>row(name))
+ const records=["케이비증권","엔에이치투자증권","아이비케이투자증권","중소기업은행","수산업협동조합중앙회","한국금융투자협회","삼성생명보험","메리츠화재해상보험","케이비라이프생명보험","현대해상화재보험","농협손해보험","상호저축은행중앙회","에스케이텔레콤 본점","디비에스은행","에스케이씨","삼성에스디아이","씨제이이엔엠"].map(name=>row(name))
  const lookup=createCrmCompanyLookup(buildSalesWatchCrmIndex(records))
- for(const name of ["KB증권","NH투자증권","IBK투자증권","IBK기업은행","수협중앙회","금투협","삼성생명","메리츠화재","KB라이프","현대해상","NH농협손보","저축은행중앙회","SKT"]) assert.equal(lookup(name)?.total,2,name)
+ for(const name of ["KB증권","NH투자증권","IBK투자증권","IBK기업은행","수협중앙회","금투협","삼성생명","메리츠화재","KB라이프","현대해상","NH농협손보","저축은행중앙회","SKT","DBS은행","SKC","삼성SDI","CJ ENM"]) assert.equal(lookup(name)?.total,2,name)
 })
 test("holds ambiguous international branch aliases and keeps legal company originals",()=>{
  const records=["모간스탠리은행 서울지점","모간스탠리은행 홍콩","삼성전자","삼성전자 북미법인","농협은행","농협금융지주","농업협동조합중앙회"].map(name=>row(name))
