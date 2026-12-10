@@ -3735,7 +3735,7 @@ export function DashboardShell({
   const [confirmPassword, setConfirmPassword] = useState("")
   const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([])
   const [presencePanelTab, setPresencePanelTab] = useState<"people" | "activity">("people")
-  const [dailyActivities, setDailyActivities] = useState<Array<{ id: string; actorName: string; createdAt: string; success: boolean; label: string }>>([])
+  const [dailyActivities, setDailyActivities] = useState<Array<{ id: string; actorName: string; createdAt: string; success: boolean; label: string; detail?: string }>>([])
   const [activityScope, setActivityScope] = useState("own")
   const [manualPresenceStatus, setManualPresenceStatus] = useState<"away" | null>(null)
   const [manualDraft, setManualDraft] = useState<any>(() =>
@@ -9931,7 +9931,8 @@ export function DashboardShell({
                         <span className="truncate font-bold text-slate-800">{activity.actorName}</span>
                         <time className="shrink-0 tabular-nums text-slate-400" dateTime={activity.createdAt}>{new Date(activity.createdAt).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}</time>
                       </div>
-                      <div className={`mt-0.5 break-words text-[12px] ${activity.success ? "text-slate-600" : "text-rose-600"}`}>{activity.label}{activity.success ? "" : " · 실패"}</div>
+                      <div className={`mt-0.5 break-words text-[12px] ${activity.success ? "text-slate-600" : "text-rose-600"}`}>{activity.label}</div>
+                      {activity.detail && <div className="mt-0.5 break-words text-[11px] text-slate-600">{activity.detail}</div>}
                     </div>
                   )) : <p className="py-5 text-center text-[12px] text-slate-400">오늘 기록된 활동이 없습니다.</p>}
                 </>}

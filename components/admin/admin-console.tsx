@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react"
 import { StorageMemoryPanel } from "@/components/admin/storage-memory-panel"
 import { WorkspaceHeader } from "@/components/auth/workspace-header"
 import { ACTION_LABELS, MENU_LABELS } from "@/lib/auth/model"
+import { contractActivityDisplay } from "@/lib/daily-activity"
 
 type Props = {
   currentUser: {
@@ -956,7 +957,8 @@ function describeActivity(row: any, userNameById: Record<string, string>, teamNa
     return { title: actionLabel, detail: after?.detail || `${pageLabel} 화면의 입력값을 저장했습니다.`, pageLabel }
   }
   if (actionType === "contract_create" || actionType === "termination_create") {
-    return { title: actionLabel, detail: after?.detail || (row?.success ? "계약을 등록했습니다." : "계약을 저장하지 못했습니다."), pageLabel }
+    const registration = contractActivityDisplay(row)
+    return { title: registration?.label || actionLabel, detail: registration?.detail || "-", pageLabel }
   }
   if (actionType === "contract_update") {
     return {

@@ -31,3 +31,15 @@ test('authorized daily records are newest first', () => {
 test('panel payload is bounded to 100 rows', () => {
   assert.equal(api.dailyActivityRows(Array.from({ length: 120 }, (_, id) => ({ ...rows[1], id: String(id) })), 'one', true, now).length, 100)
 })
+
+test('contract activity shows the customer ID, outcome and reason without leaking session details', () => {
+  const row = {
+    ...rows[1], actionType: 'termination_create', success: false,
+    afterValue: JSON.stringify({ idCode: 'E230557', companyName: '흥국증권', reason: '중복 고객번호' }),
+  }
+  const [result] = api.dailyActivityRows([row], 'one', false, now)
+  assert.equal(result.label, 'E230557 해지 등록 · 실패')
+  assert.equal(result.detail, '흥국증권 · 중복 고객번호')
+  assert.equal(result.sessionId, undefined)
+  assert.equal(api.contractActivityDisplay({ ...row, success: true }).label, 'E230557 해지 등록 · 성공')
+})
