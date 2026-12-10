@@ -63,9 +63,14 @@ function memoryRedis() {
     if (command[0] === 'MGET') return command.slice(1).map(key => values.get(key) ?? null)
     if (command[0] === 'GET') return values.get(command[1]) ?? null
     if (command[0] === 'EVAL') {
-      assert.equal(command[1], merge.CONTRACT_SELECTION_CAS)
       const keys = command.slice(3, 3 + Number(command[2]))
       const args = command.slice(3 + Number(command[2]))
+      if (keys[0] === 'shared-kv:value:dashboard_termination') {
+        if ((values.get(keys[0]) || '') !== args[0]) return 0
+        keys.slice(1).forEach((key, i) => values.set(key, args[i + 1]))
+        return 1
+      }
+      assert.equal(command[1], merge.CONTRACT_SELECTION_CAS)
       if ((values.get(keys[0]) || '') !== args[0] || (values.get(keys[1]) || '') !== args[1]) {
         conflicts++
         return 0
@@ -78,9 +83,24 @@ function memoryRedis() {
   const store = loadTs('lib/shared-db-store.ts', {
     '@/lib/redis-client': { redisCommand },
     '@/lib/contract-weekly-selection': merge,
+    '@/lib/sales-watch-crm-index': { buildSalesWatchCrmIndex() { throw new Error('Unexpected CRM write in contract test') } },
   }, { REDIS_URL: 'redis://test.invalid', NODE_ENV: 'production' })
   return { store, values, conflicts: () => conflicts }
 }
+
+test('stale termination save cannot overwrite a newer registration', async () => {
+  const { store, values } = memoryRedis()
+  const key = 'shared-kv:value:dashboard_termination'
+  const first = { sheets: [{ items: [row('first')] }] }
+  const second = { sheets: [{ items: [row('first'), row('second')] }] }
+  const expected = (await store.readTerminationWriteSnapshot()).raw
+  assert.equal(await store.writeTerminationDashboardState(expected, { termination: first, ui: {} }, ['termination', 'ui']), true)
+  assert.equal(await store.writeTerminationDashboardState(expected, { termination: second, ui: {} }, ['termination', 'ui']), false)
+  assert.deepEqual(JSON.parse(values.get(key)), first)
+  const retry = (await store.readTerminationWriteSnapshot()).raw
+  assert.equal(await store.writeTerminationDashboardState(retry, { termination: second, ui: {} }, ['termination', 'ui']), true)
+  assert.deepEqual(JSON.parse(values.get(key)), second)
+})
 
 test('concurrent writes retry against latest data and preserve all five selections', async () => {
   const db = memoryRedis()

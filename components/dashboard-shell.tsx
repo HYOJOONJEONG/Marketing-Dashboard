@@ -3768,6 +3768,7 @@ export function DashboardShell({
     replacementType: "신규",
   })
   const [contractCreateStatus, setContractCreateStatus] = useState<CreateStatus>("idle")
+  const expiredSessionRef = useRef(false)
   const [terminationCreateStatus, setTerminationCreateStatus] = useState<CreateStatus>("idle")
   const [holdCreateStatus, setHoldCreateStatus] = useState<CreateStatus>("idle")
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
@@ -4221,8 +4222,13 @@ export function DashboardShell({
   )
   useEffect(() => {
     if (!currentUser?.name) return
-    setContractDraft((prev: any) => ({ ...prev, recommender: currentUser.name }))
-  }, [currentUser?.name])
+    let draft = {}
+    try {
+      const raw = window.sessionStorage.getItem(`infobiz:contract-draft:${currentUser.id}`)
+      if (raw) draft = JSON.parse(raw)
+    } catch {}
+    setContractDraft((prev: any) => ({ ...prev, ...draft, recommender: currentUser.name }))
+  }, [currentUser?.id, currentUser?.name])
   useEffect(() => {
     if (!currentUser?.name) return
     setTerminationDraft((prev: any) => (prev.manager ? prev : { ...prev, manager: currentUser.name }))
@@ -4252,7 +4258,7 @@ export function DashboardShell({
     const sendHeartbeat = async () => {
       if (document.visibilityState === "hidden") return
       try {
-        await fetch("/api/presence/heartbeat", {
+        const response = await fetch("/api/presence/heartbeat", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -4263,6 +4269,7 @@ export function DashboardShell({
             lastActivityAt: new Date(lastActivityAtRef.current).toISOString(),
           }),
         })
+        if (alive && response.status === 401) logoutExpiredSession()
       } catch {
         // Ignore transient heartbeat issues in sidebar presence UI.
       }
@@ -4272,6 +4279,10 @@ export function DashboardShell({
       if (document.visibilityState === "hidden") return
       try {
         const response = await fetch("/api/presence/snapshot", { cache: "no-store" })
+        if (alive && response.status === 401) {
+          logoutExpiredSession()
+          return
+        }
         const payload = await response.json().catch(() => null)
         if (!alive || !response.ok) return
         setPresenceUsers(Array.isArray(payload?.presenceUsers) ? payload.presenceUsers : [])
@@ -4333,6 +4344,14 @@ export function DashboardShell({
       if (snapshotTimer) clearTimeout(snapshotTimer)
     }
   }, [currentUser?.id, manualPresenceStatus, view])
+
+  function logoutExpiredSession() {
+    if (expiredSessionRef.current) return
+    expiredSessionRef.current = true
+    void fetch("/api/auth/logout", { method: "POST", keepalive: true, signal: AbortSignal.timeout(3000) })
+      .catch(() => null)
+      .finally(() => window.location.replace("/"))
+  }
 
   const handleLogout = () => {
     startAccountTransition(async () => {
@@ -5043,7 +5062,7 @@ export function DashboardShell({
   async function commitDashboardData(
     sourceData: any = pendingDataRef.current || data,
     updatedViews: ViewKey[] = [view],
-    options: { stateKeys?: string[]; returnKeys?: string[]; returnMode?: string; payloadData?: Record<string, any>; compactUi?: boolean; deletedContractIds?: string[]; deletedTypeAnalysisRecordKeys?: string[] } = {},
+    options: { stateKeys?: string[]; returnKeys?: string[]; returnMode?: string; payloadData?: Record<string, any>; compactUi?: boolean; deletedContractIds?: string[]; deletedTypeAnalysisRecordKeys?: string[]; terminationRegistrationId?: string } = {},
   ) {
     // Saving one menu must not flush unrelated dirty views. A stale dirty
     // marker from another menu can otherwise expand changedKeys and make a
@@ -5075,6 +5094,7 @@ export function DashboardShell({
       sourceViews: viewsToCommit,
       deletedContractIds: options.deletedContractIds,
       deletedTypeAnalysisRecordKeys: options.deletedTypeAnalysisRecordKeys,
+      terminationRegistrationId: options.terminationRegistrationId,
       changedKeys,
       ...(options.returnKeys?.length ? { returnKeys: Array.from(new Set(options.returnKeys)) } : {}),
       ...(options.returnMode ? { returnMode: options.returnMode } : {}),
@@ -5103,6 +5123,7 @@ export function DashboardShell({
       compactUi?: boolean
       deletedContractIds?: string[]
       deletedTypeAnalysisRecordKeys?: string[]
+      terminationRegistrationId?: string
     } = {},
   ) {
     const now = Date.now()
@@ -5127,6 +5148,7 @@ export function DashboardShell({
         compactUi: options.compactUi,
         deletedContractIds: options.deletedContractIds,
         deletedTypeAnalysisRecordKeys: options.deletedTypeAnalysisRecordKeys,
+        terminationRegistrationId: options.terminationRegistrationId,
       }).catch((error) => {
         const isLatestPending = pendingDataRef.current === nextData
         const shouldRollback = options.rollbackOnFailure !== false
@@ -5534,8 +5556,13 @@ export function DashboardShell({
   }
 
   function updateContractDraft(field: string, value: string) {
+    if (contractCreateStatus === "saving") return
     if (contractCreateStatus !== "idle") setContractCreateStatus("idle")
-    setContractDraft((prev: any) => ({ ...prev, [field]: value }))
+    const next = { ...contractDraft, [field]: value }
+    setContractDraft(next)
+    if (currentUser?.id) {
+      try { window.sessionStorage.setItem(`infobiz:contract-draft:${currentUser.id}`, JSON.stringify(next)) } catch {}
+    }
   }
 
   function startContractEdit(row: any) {
@@ -5930,9 +5957,14 @@ export function DashboardShell({
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ action: "addContract", contract: nextContract }),
             })
+            if (response.status === 401) {
+              logoutExpiredSession()
+              return
+            }
             payload = await response.json().catch(() => null)
             if (response.ok && payload?.ok && payload?.data) break
             lastError = new Error(payload?.error || `계약 등록 실패 (${response.status})`)
+            if (response.status >= 400 && response.status < 500 && response.status !== 429) break
           } catch (error) {
             lastError = error
           }
@@ -5952,6 +5984,9 @@ export function DashboardShell({
         pendingDataRef.current = mergedData
         clearDirtyViews(["contracts"])
         scheduleLocalDashboardCache(mergedData)
+        if (currentUser?.id) {
+          try { window.sessionStorage.removeItem(`infobiz:contract-draft:${currentUser.id}`) } catch {}
+        }
         setContractDraft({
           registrationDate: getSeoulTodayKey(),
           companyName: "",
@@ -7107,8 +7142,8 @@ export function DashboardShell({
     }
   }
 
-  function persistTerminationData(nextData: any, options: { throwOnError?: boolean } = {}) {
-    const savePromise = persist(nextData, { immediate: true, updatedViews: ["termination"] })
+  function persistTerminationData(nextData: any, options: { throwOnError?: boolean; registrationId?: string } = {}) {
+    const savePromise = persist(nextData, { immediate: true, updatedViews: ["termination"], terminationRegistrationId: options.registrationId })
     if (!options.throwOnError) {
       void savePromise.catch(() => {
         // persist() already restores the previous state and alerts the user on immediate save failures.
@@ -7314,7 +7349,7 @@ export function DashboardShell({
     try {
       await persistTerminationData(
         { ...latestData, termination: { ...latestTermination, currentSheetId: latestSheet.id, sheets: nextSheets } },
-        { throwOnError: true },
+        { throwOnError: true, registrationId: nextItem.id },
       )
       resetTerminationDraft()
       setTerminationQuery("")

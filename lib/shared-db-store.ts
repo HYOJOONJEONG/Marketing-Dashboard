@@ -728,6 +728,28 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta,
   )
 }
 
+export async function readTerminationWriteSnapshot() {
+  const raw = await readRawValue(STORE_KEYS.dashboardTermination)
+  return { raw, data: parseJsonObject(raw) }
+}
+
+export async function writeTerminationDashboardState(expected: string | null, value: Record<string, unknown>, keys: DashboardTopLevelKey[], meta?: WriteAuditMeta) {
+  if (!keys.includes("termination") || keys.some(key => key !== "termination" && key !== "ui")) {
+    throw new Error("해지 저장 요청 범위가 올바르지 않습니다.")
+  }
+  if (CENTRAL_DB_API_URL || (!kvConfigured() && !redisConfigured())) {
+    await writeDashboardState(value, meta, keys)
+    return true
+  }
+  ensureWritableStoreConfigured()
+  if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("Shared DB is mounted read-only.")
+  const entries = keys.map(key => [kvValueKey(DASHBOARD_SLICE_KEYS[key]), JSON.stringify(value[key] ?? null)] as const)
+  const script = "local v=redis.call('GET',KEYS[1]); if (v or '')~=ARGV[1] then return 0 end; for i=2,#KEYS do redis.call('SET',KEYS[i],ARGV[i]) end; return 1"
+  const command = ["EVAL", script, entries.length + 1, kvValueKey(STORE_KEYS.dashboardTermination),
+    ...entries.map(([key]) => key), expected ?? "", ...entries.map(([, raw]) => raw)]
+  return (kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)) === 1
+}
+
 export async function readAnnualReportsSnapshot(includeLegacyGuards = false) {
   const snapshot = await readRawValues(includeLegacyGuards ? [STORE_KEYS.annualReports, STORE_KEYS.dashboardWeeklyReport, STORE_KEYS.dashboardTypeAnalysis] : [STORE_KEYS.annualReports])
   const raw = snapshot.get(STORE_KEYS.annualReports) ?? null

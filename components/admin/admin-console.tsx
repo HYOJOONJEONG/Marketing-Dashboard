@@ -58,6 +58,7 @@ const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   logout: "로그아웃",
   dashboard_put: "대시보드 저장",
   contract_create: "신규계약 등록",
+  termination_create: "해지 등록",
   contract_update: "계약 정보 수정",
   profile_update: "내 정보 저장",
   password_change: "비밀번호 변경",
@@ -954,8 +955,8 @@ function describeActivity(row: any, userNameById: Record<string, string>, teamNa
   if (actionType === "dashboard_put") {
     return { title: actionLabel, detail: after?.detail || `${pageLabel} 화면의 입력값을 저장했습니다.`, pageLabel }
   }
-  if (actionType === "contract_create") {
-    return { title: actionLabel, detail: "신규계약 리스트에 계약을 등록했습니다.", pageLabel }
+  if (actionType === "contract_create" || actionType === "termination_create") {
+    return { title: actionLabel, detail: after?.detail || (row?.success ? "계약을 등록했습니다." : "계약을 저장하지 못했습니다."), pageLabel }
   }
   if (actionType === "contract_update") {
     return {

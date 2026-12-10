@@ -6,7 +6,7 @@ import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { resolveRequestSession } from "@/lib/auth/session"
 import { ensureManualWeeklyRestore } from "@/lib/manual-weekly-restore"
-import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
+import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, readTerminationWriteSnapshot, writeDashboardState, writeTerminationDashboardState } from "@/lib/shared-db-store"
 import { mergeTypeAnalysisState } from "@/lib/type-analysis-persistence"
 import { canApplyLegacyTypeAnalysisCorrection } from "@/lib/type-analysis-year"
 import { preserveContractWeeklySelections } from "@/lib/contract-weekly-selection"
@@ -1227,12 +1227,55 @@ export async function GET(request: Request) {
   }
 }
 
+type RegistrationAudit = {
+  session?: Pick<NonNullable<Awaited<ReturnType<typeof resolveRequestSession>>>, "user" | "sessionId">
+  row?: { id?: unknown; idCode?: unknown; customerId?: unknown; companyName?: unknown }
+}
+
+async function recordRegistration(request: Request, response: Response, audit: RegistrationAudit, termination: boolean) {
+  if (!audit.row && (termination || response.ok)) return
+  const title = termination ? "해지 등록" : "신규계약 등록"
+  const idCode = safeText(audit.row?.idCode || audit.row?.customerId).slice(0, 64)
+  const companyName = safeText(audit.row?.companyName).slice(0, 120)
+  const actorName = audit.session?.user.name || "세션 확인 불가"
+  const outcome = response.ok ? "등록 확인" : response.status >= 500 ? "저장 결과 미확인" : "저장 안 됨"
+  const errorBody = response.ok ? null : await response.clone().json().catch(() => null)
+  const reason = response.status >= 500 ? "서버 오류 (계약 목록에서 결과 확인 필요)" : safeText(errorBody?.error).slice(0, 200)
+  const detail = [title, companyName, idCode, outcome, reason].filter(Boolean).join(" · ")
+  const evidence = { action: title, actorName, companyName, idCode, outcome, status: response.status, reason, requestId: safeText(audit.row?.id).slice(0, 100) }
+  if (!audit.session) {
+    console.warn("dashboard_registration_without_session", evidence)
+    return
+  }
+  const session = audit.session
+  await updateAuthState(state => {
+    appendActivityLog(state, {
+      actorUserId: session.user.id, actorName,
+      actionType: termination ? "termination_create" : "contract_create",
+      targetType: termination ? "termination" : "contract",
+      targetId: evidence.requestId || idCode,
+      pageKey: termination ? "terminationManagement" : "newContractsList",
+      beforeValue: "",
+      afterValue: JSON.stringify({ detail, ...evidence }),
+      ipAddress: getRequestIp(request), sessionId: session.sessionId, success: response.ok,
+    })
+  }).catch(() => console.error("dashboard_registration_audit_fallback", evidence))
+}
+
 export async function PUT(request: Request) {
+  const audit: RegistrationAudit = {}
+  const response = await saveDashboard(request, audit)
+  await recordRegistration(request, response, audit, true)
+  return response
+}
+
+async function saveDashboard(request: Request, audit: RegistrationAudit) {
   const session = await resolveRequestSession()
   if (!session) {
     return NextResponse.json({ ok: false, error: "로그인이 필요합니다." }, { status: 401 })
   }
   const permissions = buildPermissionIndex(session.state, session.user)
+  audit.session = session
   if (!DASHBOARD_EDIT_KEYS.some((menuKey) => hasPermission(permissions, menuKey, "edit"))) {
     return NextResponse.json({ ok: false, error: "권한이 없습니다." }, { status: 403 })
   }
@@ -1251,6 +1294,18 @@ export async function PUT(request: Request) {
   try {
     const isPartial = Boolean(body?.partial && body?.data && typeof body.data === "object" && !Array.isArray(body.data))
     const incomingBody = isPartial ? body.data : body
+    const registrationId = safeText(body.terminationRegistrationId).slice(0, 100)
+    if (registrationId) {
+      const sheets = Array.isArray(incomingBody.termination?.sheets) ? incomingBody.termination.sheets : []
+      audit.row = sheets.flatMap((sheet: any) => Array.isArray(sheet?.items) ? sheet.items : [])
+        .find((row: any) => safeText(row?.id) === registrationId) || { id: registrationId }
+      if (!hasPermission(permissions, "terminationManagement", "edit")) {
+        return NextResponse.json({ ok: false, error: "해지 등록 권한이 없습니다." }, { status: 403 })
+      }
+      if (!audit.row?.customerId || !audit.row?.companyName) {
+        return NextResponse.json({ ok: false, error: "해지 등록 항목을 확인할 수 없습니다." }, { status: 400 })
+      }
+    }
     const requestedChangedKeys = (
       Array.isArray(body?.changedKeys) ? body.changedKeys : []
     ).filter((key: unknown): key is DashboardStateSliceKey => DASHBOARD_STATE_SLICE_KEYS.includes(key as DashboardStateSliceKey))
@@ -1271,6 +1326,7 @@ export async function PUT(request: Request) {
         : requestedChangedKeys
     const canWritePartialDirectly = isPartial && changedKeys.length > 0 && !Array.isArray(incomingBody?.contracts)
     let nextBody = incomingBody
+    let terminationSnapshot: Awaited<ReturnType<typeof readTerminationWriteSnapshot>> | undefined
     let existingDataForMerge: any = null
     let existingDataForActivity: any = null
     let crossUserDailyReportWrites: ReturnType<typeof getCrossUserDailyReportWrites> = []
@@ -1358,6 +1414,7 @@ export async function PUT(request: Request) {
     }
 
     if (changedKeys.includes("termination") && incomingBody?.termination) {
+      terminationSnapshot = await readTerminationWriteSnapshot()
       const existingData =
         existingDataForMerge ||
         existingDataForActivity ||
@@ -1365,8 +1422,9 @@ export async function PUT(request: Request) {
         (await readDashboardState<any>(FALLBACK_PATH)) ||
         EMPTY_DASHBOARD
       existingDataForActivity = existingData
+      const existingTermination = terminationSnapshot.data ?? existingData?.termination
       const existingItems = new Map<string, any>(
-        (existingData?.termination?.sheets || []).flatMap((sheet: any) =>
+        ((existingTermination as any)?.sheets || []).flatMap((sheet: any) =>
           (sheet.items || []).map((row: any) => [String(row.id), row]),
         ),
       )
@@ -1381,7 +1439,7 @@ export async function PUT(request: Request) {
       }
       nextBody = {
         ...nextBody,
-        termination: mergeTerminationState(existingData?.termination, incomingBody.termination),
+        termination: mergeTerminationState(existingTermination, incomingBody.termination),
       }
     }
 
@@ -1436,10 +1494,22 @@ export async function PUT(request: Request) {
       if (book && Number(body.reportYear) !== book.activeYear) return NextResponse.json({ ok: false, error: "보고서 연도가 마감되었거나 변경됐습니다. 새로고침 후 저장해주세요." }, { status: 409 })
       for (const key of ["weeklyReport", "typeAnalysis"]) if (changedKeys.includes(key as DashboardStateSliceKey) && correctedNextBody[key]) correctedNextBody[key].reportingYear = Number(body.reportYear || 2026)
     }
-    await writeDashboardState(correctedNextBody, {
+    const saveMeta = {
       menuLabel: "Dashboard",
       changeLabel: `${session.user.name}: ${activityDetail}`,
-    }, isPartial && changedKeys.length ? changedKeys : undefined, deletedContractIds)
+    }
+    if (terminationSnapshot) {
+      const saved = await writeTerminationDashboardState(terminationSnapshot.raw, correctedNextBody, changedKeys, saveMeta)
+      if (!saved) return NextResponse.json({ ok: false, error: "다른 사용자가 해지 목록을 변경했습니다. 목록을 갱신한 뒤 다시 저장해주세요." }, { status: 409 })
+    } else {
+      await writeDashboardState(correctedNextBody, saveMeta, isPartial && changedKeys.length ? changedKeys : undefined, deletedContractIds)
+    }
+    if (registrationId) {
+      const stored = await readDashboardStateSlices<any>(["termination"])
+      if (!stored?.termination?.sheets?.some((sheet: any) => sheet.items?.some((row: any) => safeText(row.id) === registrationId))) {
+        return NextResponse.json({ ok: false, error: "서버에서 해지 등록을 확인하지 못했습니다. 목록을 확인해주세요." }, { status: 503 })
+      }
+    }
     await updateAuthState((state) => {
       appendActivityLog(state, {
         actorUserId: session.user.id,
@@ -1499,8 +1569,16 @@ export async function PUT(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const audit: RegistrationAudit = {}
+  const response = await registerContract(request, audit)
+  await recordRegistration(request, response, audit, false)
+  return response
+}
+
+async function registerContract(request: Request, audit: RegistrationAudit) {
   const auth = await requireApiPermission("newContractsList", "edit")
   if (!auth.ok) return auth.response
+  audit.session = auth.context
   let body: any
 
   try {
@@ -1512,6 +1590,7 @@ export async function POST(request: Request) {
   if (body?.action !== "addContract" || !body.contract || typeof body.contract !== "object") {
     return NextResponse.json({ ok: false, error: "Unsupported dashboard action" }, { status: 400 })
   }
+  audit.row = body.contract
 
   try {
     const data = (await readDashboardStateSlices<any>(["contracts", "ui"], FALLBACK_PATH)) || EMPTY_DASHBOARD
@@ -1546,6 +1625,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "회사명과 아이디는 필수입니다." }, { status: 400 })
     }
     const incomingIdCode = normalizeContractIdCode(nextContract.idCode)
+    const previousAttempt = contracts.find((row: any) => String(row?.id || "") === incomingId)
+    if (previousAttempt) {
+      if (previousAttempt.createdBy !== nextContract.createdBy || normalizeContractIdCode(previousAttempt.idCode) !== incomingIdCode) {
+        return NextResponse.json({ ok: false, error: "계약 등록 요청이 충돌했습니다. 목록을 새로고침한 후 확인해주세요." }, { status: 409 })
+      }
+      return NextResponse.json({ ok: true, data: { contracts, ui: data.ui }, contract: previousAttempt })
+    }
     const duplicatedId = contracts.some((row: any) => {
       if (String(row?.id || "") === incomingId) return false
       return normalizeContractIdCode(row?.idCode) === incomingIdCode
@@ -1572,29 +1658,12 @@ export async function POST(request: Request) {
       menuLabel: "신규계약 리스트",
       changeLabel: "Register contract",
     }, ["contracts", "ui"])
-    void updateAuthState((state) => {
-      appendActivityLog(state, {
-        actorUserId: auth.context.user.id,
-        actorName: auth.context.user.name,
-        actionType: "contract_create",
-        targetType: "contract",
-        targetId: nextContract.id,
-        pageKey: "newContractsList",
-        beforeValue: "",
-        afterValue: JSON.stringify({
-          recommender: nextContract.recommender,
-          recommenderUserId: nextContract.recommenderUserId,
-          createdBy: nextContract.createdBy,
-          teamId: nextContract.teamId,
-        }),
-        ipAddress: getRequestIp(request),
-        sessionId: auth.context.sessionId,
-        success: true,
-      })
-    }).catch((error) => {
-      console.error("Failed to append contract activity log.", error)
-    })
-    return NextResponse.json({ ok: true, data: { contracts: nextData.contracts, ui: nextData.ui }, contract: nextContract })
+    const stored = await readDashboardStateSlices<any>(["contracts", "ui"])
+    const savedContract = stored?.contracts?.find((row: any) => String(row?.id || "") === incomingId)
+    if (!savedContract) {
+      return NextResponse.json({ ok: false, error: "서버에서 등록 결과를 확인하지 못했습니다. 입력을 유지한 채 다시 시도해주세요." }, { status: 503 })
+    }
+    return NextResponse.json({ ok: true, data: { contracts: stored.contracts, ui: stored.ui }, contract: savedContract })
   } catch (error) {
     console.error("Failed to register contract.", error)
     const message = publicSaveErrorMessage(error, "Failed to register contract")

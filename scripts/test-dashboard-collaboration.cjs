@@ -75,3 +75,35 @@ test('conditional API returns 304, detects changes, filters contracts, and fails
   signedIn = false
   assert.equal((await output.GET(request())).status, 401)
 })
+
+test('registration audit records the verified actor, contract and outcome for both lists', async () => {
+  const output = {}
+  const events = []
+  const session = { user: { id: 'one', name: 'Operator' }, sessionId: 'test', state: {} }
+  let stored = { contracts: [], ui: {} }
+  const mocks = {
+    'next/server': { NextResponse: Response },
+    '@/lib/auth/session': { resolveRequestSession: async () => session },
+    '@/lib/auth/server': { requireApiPermission: async () => ({ ok: true, context: session }), getRequestIp: () => 'test' },
+    '@/lib/auth/permissions': { buildPermissionIndex: () => ({}), hasPermission: (_, menu) => menu !== 'terminationManagement' },
+    '@/lib/auth/store': { updateAuthState: async fn => fn({}), appendActivityLog: (_, event) => events.push(event) },
+    '@/lib/shared-db-store': { readDashboardStateSlices: async () => stored, writeDashboardState: async next => { stored = next } },
+  }
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'app/api/dashboard/route.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText, {
+    exports: output, require: name => mocks[name] || (name.startsWith('@/') ? {} : require(name)),
+    process, URL, Response, console,
+  })
+  const send = (method, body) => output[method](new Request('https://test.invalid/api/dashboard', { method, body: JSON.stringify(body) }))
+  assert.equal((await send('POST', { action: 'addContract', contract: { id: 'new', idCode: 'E1', companyName: 'Example' } })).status, 200)
+  assert.equal((await send('POST', { action: 'addContract', contract: { id: 'dup', idCode: 'E1', companyName: 'Example' } })).status, 409)
+  assert.equal((await send('PUT', { partial: true, terminationRegistrationId: 'term', changedKeys: ['termination'], data: {
+    termination: { sheets: [{ items: [{ id: 'term', customerId: 'E2', companyName: 'Example' }] }] },
+  } })).status, 403)
+  assert.deepEqual(events.map(event => [event.actorName, event.actionType, event.success, JSON.parse(event.afterValue).idCode]), [
+    ['Operator', 'contract_create', true, 'E1'],
+    ['Operator', 'contract_create', false, 'E1'],
+    ['Operator', 'termination_create', false, 'E2'],
+  ])
+})

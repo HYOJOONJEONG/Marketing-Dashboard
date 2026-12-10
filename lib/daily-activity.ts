@@ -2,7 +2,7 @@ import type { ActivityLogRecord } from "@/lib/auth/model"
 
 const labels: Record<string, string> = {
   login: "로그인", logout: "로그아웃", dashboard_put: "데이터 저장",
-  manual_input_save: "수동입력 저장", contract_create: "계약 등록", contract_update: "계약 수정",
+  manual_input_save: "수동입력 저장", contract_create: "계약 등록", termination_create: "해지 등록", contract_update: "계약 수정",
   profile_update: "내 정보 수정", permission_update: "권한 변경", user_update: "사용자 수정",
   backup_restore: "백업 복원", password_change: "비밀번호 변경",
 }
