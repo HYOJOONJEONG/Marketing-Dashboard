@@ -32,6 +32,17 @@ test('panel payload is bounded to 100 rows', () => {
   assert.equal(api.dailyActivityRows(Array.from({ length: 120 }, (_, id) => ({ ...rows[1], id: String(id) })), 'one', true, now).length, 100)
 })
 
+test('activity retention keeps more than 500 records through the 365-day boundary', () => {
+  const retention = {}
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/activity-log-retention.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports: retention })
+  const cutoff = now.getTime() - 365 * 24 * 60 * 60 * 1000
+  const recent = Array.from({ length: 750 }, (_, index) => ({ createdAt: new Date(cutoff + index).toISOString() }))
+  const older = { createdAt: new Date(cutoff - 1).toISOString() }
+  assert.equal(retention.retainActivityLogs([...recent, older], now.getTime()).length, 750)
+})
+
 test('contract activity shows the customer ID, outcome and reason without leaking session details', () => {
   const row = {
     ...rows[1], actionType: 'termination_create', success: false,

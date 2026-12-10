@@ -12,6 +12,7 @@ import {
   getUserColorToken,
 } from "@/lib/auth/model"
 import { normalizeAssignedIndustries } from "@/lib/industry-groups"
+import { retainActivityLogs } from "@/lib/activity-log-retention"
 import { isSharedDbSeedingAllowed, readAuthSystem, writeAuthSystem } from "@/lib/shared-db-store"
 
 const PRESENCE_TIMEOUT_MS = 120 * 1000
@@ -582,9 +583,8 @@ function preserveConcurrentSessionState(draft: AuthState, latest: AuthState) {
   draft.presenceSessions = mergeById(draft.presenceSessions || [], latest.presenceSessions || []).filter(
     (session) => activeUserIds.has(session.userId) && sessionIds.has(session.sessionId),
   )
-  draft.activityLogs = mergeById(draft.activityLogs || [], latest.activityLogs || [])
+  draft.activityLogs = retainActivityLogs(mergeById(draft.activityLogs || [], latest.activityLogs || []))
     .sort((a, b) => timestampValue(b.createdAt) - timestampValue(a.createdAt))
-    .slice(0, 500)
   draft.popupMessages = mergePopupMessages(draft.popupMessages || [], latest.popupMessages || [])
     .filter((message) => toTimestamp(message.expiresAt) > Date.now())
     .sort((a, b) => timestampValue(b.createdAt) - timestampValue(a.createdAt))
@@ -648,7 +648,7 @@ export async function updateAuthState(
   let nextState: AuthState | null = null
   const preserveSessions = options.preserveConcurrentSessions !== false
   const preserveUserSecurity = options.preserveUserSecurity !== false
-  authWriteQueue = authWriteQueue.then(async () => {
+  authWriteQueue = authWriteQueue.catch(() => undefined).then(async () => {
     const current = options.baseState
       ? JSON.parse(JSON.stringify(options.baseState)) as AuthState
       : await readAuthState()
@@ -809,7 +809,7 @@ export function appendActivityLog(
     createdAt: now,
     ...payload,
   })
-  state.activityLogs = state.activityLogs.slice(0, 500)
+  state.activityLogs = retainActivityLogs(state.activityLogs)
 }
 
 export function appendUserChangeLog(

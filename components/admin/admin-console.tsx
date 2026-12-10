@@ -1009,6 +1009,11 @@ function describeActivity(row: any, userNameById: Record<string, string>, teamNa
 }
 
 function ActivityLogTable({ rows, users, teams }: { rows: any[]; users: any[]; teams: any[] }) {
+  const [page, setPage] = useState(0)
+  const pageSize = 100
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const currentPage = Math.min(page, pageCount - 1)
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   const userNameById = Object.fromEntries((users || []).map((user: any) => [user.id, user.name]))
   const teamNameById = Object.fromEntries((teams || []).map((team: any) => [team.id, team.name]))
 
@@ -1033,7 +1038,7 @@ function ActivityLogTable({ rows, users, teams }: { rows: any[]; users: any[]; t
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {visibleRows.map((row) => {
               const description = describeActivity(row, userNameById, teamNameById)
               return (
                 <tr key={row.id} className="border-t border-slate-200 align-top hover:bg-slate-50/70">
@@ -1057,6 +1062,11 @@ function ActivityLogTable({ rows, users, teams }: { rows: any[]; users: any[]; t
             })}
           </tbody>
         </table>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3 text-sm text-slate-600">
+        <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} className="rounded-md border px-3 py-2 disabled:opacity-50">이전</button>
+        <span>{currentPage + 1} / {pageCount}</span>
+        <button type="button" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)} className="rounded-md border px-3 py-2 disabled:opacity-50">다음</button>
       </div>
     </section>
   )
