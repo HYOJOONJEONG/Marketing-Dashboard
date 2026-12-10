@@ -1423,6 +1423,14 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
         EMPTY_DASHBOARD
       existingDataForActivity = existingData
       const existingTermination = terminationSnapshot.data ?? existingData?.termination
+      if (registrationId && audit.row?.customerId) {
+        const customerId = normalizeContractIdCode(audit.row.customerId)
+        const duplicate = ((existingTermination as any)?.sheets || []).some((sheet: any) =>
+          [sheet.items, sheet.holdItems, sheet.confirmedItems].some(rows =>
+            Array.isArray(rows) && rows.some(row =>
+              safeText(row?.id) !== registrationId && normalizeContractIdCode(row?.customerId) === customerId)))
+        if (duplicate) return NextResponse.json({ ok: false, error: "해지 진행·청구보류·해지확정 목록에 같은 고객번호가 있습니다." }, { status: 409 })
+      }
       const existingItems = new Map<string, any>(
         ((existingTermination as any)?.sheets || []).flatMap((sheet: any) =>
           (sheet.items || []).map((row: any) => [String(row.id), row]),

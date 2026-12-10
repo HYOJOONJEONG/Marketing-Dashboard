@@ -5541,7 +5541,7 @@ export function DashboardShell({
     return latestContracts.some((row: any) => normalizeCustomerIdentifier(row?.idCode) === normalizedId)
   }
 
-  function hasDuplicateTerminationCustomerId(customerId: unknown, sourceTermination?: any) {
+  function hasDuplicateTerminationCustomerId(customerId: unknown, sourceTermination?: any, includeReleased = true) {
     const normalizedId = normalizeCustomerIdentifier(customerId)
     if (!normalizedId) return false
     const latestTermination = sourceTermination || (pendingDataRef.current || data)?.termination || termination
@@ -5550,7 +5550,7 @@ export function DashboardShell({
         ...(sheet?.items || []),
         ...(sheet?.holdItems || []),
         ...(sheet?.confirmedItems || []),
-        ...(sheet?.releasedHoldItems || []),
+        ...(includeReleased ? sheet?.releasedHoldItems || [] : []),
       ].some((row: any) => normalizeCustomerIdentifier(row?.customerId) === normalizedId),
     )
   }
@@ -7317,7 +7317,7 @@ export function DashboardShell({
     }
     const { latestData, latestTermination, latestSheet } = getLatestTerminationContext()
     if (!latestSheet) return
-    if (hasDuplicateTerminationCustomerId(terminationDraft.customerId, latestTermination)) {
+    if (hasDuplicateTerminationCustomerId(terminationDraft.customerId, latestTermination, false)) {
       window.alert("중복된 ID가 존재합니다.")
       return
     }
