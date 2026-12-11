@@ -10,9 +10,14 @@ function load(name) {
   const outputs = {}
   cache.set(name, outputs)
   const input = fs.readFileSync(path.join(__dirname, '../lib', name + '.ts'), 'utf8')
-  vm.runInNewContext(ts.transpileModule(input, {
+  const compiled = ts.transpileModule(input, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports: outputs, require: key => key.startsWith('./') ? load(key.slice(2)) : require(key), TextDecoder })
+    reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(compiled.diagnostics, {
+    getCanonicalFileName: name => name, getCurrentDirectory: () => process.cwd(), getNewLine: () => "\n",
+  }))
+  vm.runInNewContext(compiled.outputText, { exports: outputs, require: key => key.startsWith('./') ? load(key.slice(2)) : require(key), TextDecoder })
   return outputs
 }
 const { parseContractWorkbook } = load('contract-workbook')
