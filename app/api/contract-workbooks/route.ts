@@ -4,7 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
-import { buildContractSnapshotPlan, importRevision } from "@/lib/contract-snapshot-plan"
+import { appendCarryovers, buildContractSnapshotPlan, getCarryoverCandidates, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   const auth = await authorize()
   if (!auth.ok) return auth.response
   try {
-    const snapshots = await readContractUploadSnapshots()
+    const snapshots = (await readContractUploadSnapshots()).filter(item => !item.deletedAt)
     const id = new URL(request.url).searchParams.get("id")
     if (!id) return json({ snapshots: snapshots.map(snapshotSummary) })
     const snapshot = snapshots.find(item => item.id === id)
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null)
   const file = form?.get("file")
   const mode = form?.get("mode")
-  if (!(file instanceof File) || !/\.xls[mx]$/i.test(file.name) || !["preview", "commit"].includes(String(mode))) {
+  if (!(file instanceof File) || !/\.xls[mx]$/i.test(file.name) || !["preview", "commit", "replace-preview", "replace-commit"].includes(String(mode))) {
     return json({ error: ".xlsx 또는 .xlsm 파일을 선택해주세요." }, 400)
   }
   if (file.size > maxBytes) return json({ error: "3MB 이하의 엑셀만 올릴 수 있습니다." }, 413)
@@ -60,17 +60,36 @@ export async function POST(request: Request) {
   }
   try {
     const current = await readContractUploadState()
-    const revision = createHash("sha256").update(importRevision(current.raw)).update(bytes).digest("hex")
+    const snapshotId = String(form?.get("snapshotId") || "")
+    const replacing = mode === "replace-preview" || mode === "replace-commit"
+    const revision = createHash("sha256").update(importRevision(current.raw)).update(replacing ? snapshotId : "").update(bytes).digest("hex")
     const { user, state, sessionId } = auth.context
+    if (replacing) {
+      const existing = current.snapshots.find(item => item.id === snapshotId && !item.deletedAt)
+      if (!existing) return json({ error: "교체할 스냅샷이 없습니다." }, 404)
+      if (!Object.values(upload).some(rows => rows?.length)) return json({ error: "교체할 데이터가 있는 시트를 찾지 못했습니다." }, 400)
+      const replacement = replaceArchiveSnapshot(existing, upload, { at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160) })
+      if (mode === "replace-preview") return json({ revision, snapshot: snapshotSummary(replacement) })
+      if (form?.get("revision") !== revision || !await commitContractUpload(current, replacement, undefined, undefined, true)) {
+        return json({ error: "미리보기 이후 목록이 바뀌었습니다. 다시 확인해주세요." }, 409)
+      }
+      return json({ snapshot: snapshotSummary(replacement) })
+    }
     const id = randomUUID()
     const plan = buildContractSnapshotPlan(current.state, upload, {
       id, at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160),
     }, user, state.users.filter(owner => !owner.deletedAt))
-    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot) })
+    const canCarry = hasPermission(auth.context.permissionIndex, "typeAnalysis", "edit")
+    const carryovers = canCarry ? getCarryoverCandidates(current.annual, current.state, upload) : []
+    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return json({ error: "미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요." }, 409)
     if (plan.summary.conflicts.length) return json({ error: "서로 다른 회사의 같은 고객번호를 먼저 확인해주세요." }, 409)
     const changed = plan.summary.added + plan.summary.updated > 0
-    const written = await commitContractUpload(current, plan.snapshot, changed ? plan.contracts : undefined)
+    const selected = new Set(form?.getAll("carryover").map(String))
+    const carryRows = carryovers.filter(row => selected.has(row.code))
+    if (carryRows.length !== selected.size) return json({ error: "이월 후보가 변경되었거나 권한이 없습니다. 다시 확인해주세요." }, 409)
+    const annual = carryRows.length && current.annual ? appendCarryovers(current.annual, carryRows, plan.snapshot.at) : undefined
+    const written = await commitContractUpload(current, plan.snapshot, changed ? plan.contracts : undefined, annual)
     if (!written) return json({ error: "다른 사용자가 목록을 저장했습니다. 다시 미리보기로 확인해주세요." }, 409)
     const added = plan.contracts.slice(0, plan.summary.added)
     if (added.length) {
@@ -86,10 +105,28 @@ export async function POST(request: Request) {
         }).catch(() => console.error("contract_workbook_audit_failed", { snapshotId: id, count: added.length }))
       })
     }
-    return json({ summary: plan.summary, snapshot: snapshotSummary(plan.snapshot) })
+    return json({ summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carried: carryRows.length })
   } catch (error) {
     const detail = error instanceof Error ? error.message : ""
     console.error("contract_workbook_save_failed", detail)
     return json({ error: detail.startsWith("스냅샷 보관 용량") || detail.startsWith("현재 ") ? detail : "엑셀 저장 결과를 확인하지 못했습니다. 스냅샷 목록을 확인해주세요." }, 503)
+  }
+}
+
+export async function DELETE(request: Request) {
+  const auth = await authorize(true)
+  if (!auth.ok) return auth.response
+  const id = new URL(request.url).searchParams.get("id")
+  try {
+    const current = await readContractUploadState()
+    const snapshot = current.snapshots.find(item => item.id === id && !item.deletedAt)
+    if (!snapshot) return json({ error: "삭제할 스냅샷을 찾을 수 없습니다." }, 404)
+    const next = { ...snapshot, deletedAt: new Date().toISOString(), deletedBy: auth.context.user.name }
+    if (!await commitContractUpload(current, next, undefined, undefined, true)) {
+      return json({ error: "스냅샷이 다른 곳에서 변경되었습니다. 목록을 다시 열어주세요." }, 409)
+    }
+    return json({ ok: true })
+  } catch {
+    return json({ error: "스냅샷을 삭제하지 못했습니다." }, 503)
   }
 }

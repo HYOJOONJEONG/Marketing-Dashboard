@@ -4515,17 +4515,23 @@ export function DashboardShell({
     if (!isContractsView) return []
     const currentYearNumber = Number(currentYear) || 2026
     const monthCounts = new Map<number, number>()
+    const priorYearCounts = new Map<number, number>()
     const years = new Set<number>([currentYearNumber])
     contracts.forEach((row: any) => {
       const month = String(row.contractMonth || "").trim() || "미입력"
       const parsed = parseContractMonthParts(month)
-      if (parsed && parsed.year >= currentYearNumber) {
+      if (parsed && parsed.year < currentYearNumber) {
+        priorYearCounts.set(parsed.year, (priorYearCounts.get(parsed.year) || 0) + 1)
+      } else if (parsed) {
         years.add(parsed.year)
         const key = parsed.year * 100 + parsed.month
         monthCounts.set(key, (monthCounts.get(key) || 0) + 1)
       }
     })
-    return [...years]
+    const priorYears = [...priorYearCounts].sort(([a], [b]) => a - b).map(([year, count]) => ({
+      label: `${String(year).slice(-2)}년`, count, sortKey: year * 100,
+    }))
+    const currentMonths = [...years]
       .sort((a, b) => a - b)
       .flatMap((year) =>
         Array.from({ length: 12 }, (_, index) => {
@@ -4539,6 +4545,7 @@ export function DashboardShell({
         }),
       )
       .filter((row) => row.count > 0 || row.sortKey >= currentMonthKey)
+    return [...priorYears, ...currentMonths]
   }, [contracts, currentYear, currentMonthKey, isContractsView])
   const contractRecommenderStats = useMemo(() => {
     if (!isContractsView) return []

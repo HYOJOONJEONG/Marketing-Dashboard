@@ -17,7 +17,7 @@ function load(name) {
 }
 const { parseContractWorkbook } = load('contract-workbook')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
-const { buildContractSnapshotPlan } = load('contract-snapshot-plan')
+const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
 const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', filename: 'example.xlsm' }
 const user = { id: 'actor', teamId: 'team' }
@@ -84,6 +84,37 @@ test('upsert preserves unrelated rows, weekly flags and ownership; empty archive
   assert.equal(plan.snapshot.sheets.termination[0].code, 'E4')
   assert.equal(plan.snapshot.sheets.hold[0].code, 'E6')
   assert.equal(plan.snapshot.sources.termination, 'dashboard')
+})
+
+test('only unreported previous-year integrated contracts are eligible and only active analysis is updated', () => {
+  const prior = { closedAt: '2026-12-03', data: { typeAnalysis: { newReplacement: { records: [{ idCode: 'E1' }] } } } }
+  const weekly = { total: 123 }
+  const book = { activeYear: 2027, revision: 7, years: {
+    2026: prior, 2027: { data: { weeklyReport: weekly, typeAnalysis: { newReplacement: { records: [{ idCode: 'E2' }] } } } },
+  } }
+  const codes = ['E1', 'E2', 'E3', 'E4', 'E5']
+  const state = { collection: { integrated: codes.map(idCode => ({ idCode, companyName: '테스트금융' })) }, contracts: [{ idCode: 'E4' }] }
+  const upload = { contracts: codes.map(code => row(code, { month: code === 'E5' ? '27년 1월' : '26년 4월' })) }
+  const candidates = getCarryoverCandidates(book, state, upload)
+  assert.equal(candidates.map(item => item.code).join(), 'E3')
+  const next = appendCarryovers(book, candidates, meta.at)
+  assert.equal(next.years[2026], prior)
+  assert.equal(next.years[2027].data.weeklyReport, weekly)
+  assert.equal(next.years[2027].data.typeAnalysis.newReplacement.records[1].idCode, 'E3')
+  assert.equal(getCarryoverCandidates(next, state, upload).length, 0)
+})
+
+test('an archive-only replacement preserves its original week, exact ID and untouched sheets', () => {
+  const old = buildContractSnapshotPlan({}, { contracts: [row('E1')], termination: [row('E2')], hold: [row('E3')] }, meta, user, []).snapshot
+  const updated = replaceArchiveSnapshot(old, { contracts: [row('E4')], termination: [] }, {
+    actor: 'Other', filename: 'updated.xlsx', at: '2026-12-21T00:00:00Z',
+  })
+  assert.equal(updated.id, old.id)
+  assert.equal(updated.at, old.at)
+  assert.equal(updated.updatedBy, 'Other')
+  assert.equal(updated.sheets.contracts[0].code, 'E4')
+  assert.equal(updated.sheets.termination, old.sheets.termination)
+  assert.equal(updated.sheets.hold, old.sheets.hold)
 })
 
 test('the supplied production template can be parsed without opening Excel', { skip: !process.env.TEST_CONTRACT_WORKBOOK }, () => {

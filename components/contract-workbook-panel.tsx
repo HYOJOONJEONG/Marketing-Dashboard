@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Download, FileSpreadsheet, Upload } from "lucide-react"
+import { Download, FileSpreadsheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ArchiveKind, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
 import { groupSnapshotsByWeek } from "@/lib/contract-snapshot-weeks"
@@ -18,6 +18,9 @@ type Preview = {
   revision: string
   summary: { added: number; updated: number; unchanged: number; alreadyIntegrated: number; conflicts: string[] }
   snapshot: SnapshotSummary
+  carryovers: { code: string; company: string; department: string }[]
+  carryoverYear?: number
+  carried?: number
 }
 
 async function responseData<T>(response: Response): Promise<T> {
@@ -40,6 +43,8 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
   const [historyLoading, setHistoryLoading] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  const [carrySelection, setCarrySelection] = useState<string[]>([])
+  const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
@@ -60,23 +65,42 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
     setBusy(true)
     setError("")
     setNotice("")
-    if (mode === "preview") { setOpen(true); setFile(source); setPreview(null) }
+    if (mode === "preview") { setOpen(true); setFile(source); setPreview(null); setCarrySelection([]) }
     const form = new FormData()
     form.set("file", source)
-    form.set("mode", mode)
-    if (mode === "commit" && preview) form.set("revision", preview.revision)
+    form.set("mode", replacement ? `replace-${mode}` : mode)
+    if (replacement) form.set("snapshotId", replacement.id)
+    if (mode === "commit" && preview) {
+      form.set("revision", preview.revision)
+      for (const code of carrySelection) form.append("carryover", code)
+    }
     try {
       const result = await responseData<Preview>(await fetch(endpoint, { method: "POST", body: form }))
       if (mode === "preview") setPreview(result)
       else {
         setSnapshots(prev => [result.snapshot, ...prev.filter(item => item.id !== result.snapshot.id)])
+        setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== result.snapshot.id)))
         setPreview(null)
         setFile(null)
-        setNotice(`신규 ${result.summary.added}건 추가, ${result.summary.updated}건 갱신 · 세 목록의 스냅샷 저장 완료`)
+        setNotice(replacement ? "스냅샷을 교체했습니다. 기존 계약과 유형분석은 변경되지 않았습니다."
+          : `신규 ${result.summary.added}건 추가, ${result.summary.updated}건 갱신 · 유형분석 이월 ${result.carried ?? 0}건 · 스냅샷 저장 완료`)
+        setReplacement(null)
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "파일을 처리하지 못했습니다.")
     } finally { setBusy(false) }
+  }
+
+  async function deleteSnapshot(snapshot: SnapshotSummary) {
+    if (!window.confirm(`${snapshot.filename} 스냅샷을 목록에서 삭제할까요? 이미 반영된 계약과 유형분석은 그대로 유지됩니다.`)) return
+    setBusy(true)
+    setError("")
+    try {
+      await responseData(await fetch(`${endpoint}?id=${encodeURIComponent(snapshot.id)}`, { method: "DELETE" }))
+      setSnapshots(prev => prev.filter(item => item.id !== snapshot.id))
+      setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== snapshot.id)))
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "스냅샷을 삭제하지 못했습니다.") }
+    finally { setBusy(false) }
   }
 
   async function toggle(id: string) {
@@ -122,7 +146,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
         <DialogTitle>계약 엑셀</DialogTitle>
         <DialogDescription className="sr-only">계약 엑셀 올리기 및 주차별 스냅샷 내리기</DialogDescription>
         <div className="mt-4 flex gap-2" aria-label="엑셀 작업">
-          {canUpload && <button type="button" className={`${button} ${mode === "upload" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "upload"} onClick={() => { setError(""); setMode("upload") }}>
+          {canUpload && <button type="button" className={`${button} ${mode === "upload" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "upload"} disabled={busy} onClick={() => { if (mode !== "upload") { setReplacement(null); setPreview(null); setFile(null) }; setError(""); setMode("upload") }}>
             <Upload size={15} aria-hidden="true" /> 올리기
           </button>}
           <button type="button" className={`${button} ${mode === "download" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "download"} onClick={() => { setError(""); setMode("download") }}>
@@ -133,6 +157,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
       <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
+          {replacement && <p className="break-all text-sm font-medium">스냅샷 교체: {replacement.filename}</p>}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <input ref={input} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={event => {
               const source = event.target.files?.[0]
@@ -145,12 +170,23 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview && file && <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
-            <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>
+            {!replacement && <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>}
             <p>{tabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
-            <p className="text-slate-600">해지·청구보류는 스냅샷에만 저장되며 현재 목록은 바뀌지 않습니다.</p>
-            {!!preview.summary.conflicts.length && <p className="break-all text-rose-700">고객번호 충돌: {preview.summary.conflicts.join(", ")}</p>}
+            <p className="text-slate-600">{replacement ? "비어 있거나 없는 시트는 기존 스냅샷을 유지합니다. 운영 계약과 유형분석은 바뀌지 않습니다." : "해지·청구보류는 스냅샷에만 저장되며 현재 목록은 바뀌지 않습니다."}</p>
+            {!!preview.carryovers?.length && <fieldset className="space-y-1 border-y border-slate-200 py-2">
+              <legend className="font-semibold">{preview.carryoverYear}년 유형분석에 이월할 계약</legend>
+              <p className="text-slate-600">계약서통합관리에는 있지만 전년도 최종본과 올해 유형분석에 없는 계약입니다. 체크한 건만 유형분석에 반영됩니다.</p>
+              {preview.carryovers.map(row => <label key={row.code} className="flex min-h-8 items-center gap-2">
+                <input type="checkbox" disabled={busy} checked={carrySelection.includes(row.code)} onChange={event => {
+                  const checked = event.target.checked
+                  setCarrySelection(prev => checked ? [...prev, row.code] : prev.filter(code => code !== row.code))
+                }} />
+                <span>{row.code} · {row.company}{row.department && ` · ${row.department}`}</span>
+              </label>)}
+            </fieldset>}
+            {!!preview.summary?.conflicts.length && <p className="break-all text-rose-700">고객번호 충돌: {preview.summary.conflicts.join(", ")}</p>}
             <div className="flex flex-wrap gap-2">
-              <button className={button} type="button" disabled={busy || !!preview.summary.conflicts.length} onClick={() => void upload("commit", file)}>반영 및 스냅샷 저장</button>
+              <button className={button} type="button" disabled={busy || !!preview.summary?.conflicts.length} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : "반영 및 스냅샷 저장"}</button>
               <button className={button} type="button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError("") }}>선택 취소</button>
             </div>
           </div>}
@@ -166,12 +202,15 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
               {week.snapshots.map(item => {
                 const snapshot = selected[item.id]
                 return <li key={item.id} className="py-1.5">
-                  <label className="flex min-h-9 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2"><label className="flex min-h-9 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                     <input type="checkbox" checked={Boolean(snapshot)} disabled={!!loadingId} onChange={() => void toggle(item.id)} />
                     <time dateTime={item.at} className="font-medium">{date.format(new Date(item.at))}</time>
                     <span className="min-w-0 break-all text-slate-600">{item.filename}</span>
                     <span className="text-slate-600">{item.actor} · {item.counts[kind]}건</span>
-                  </label>
+                  </label>{canUpload && <div className="flex gap-2">
+                    <button type="button" className={button} disabled={busy} onClick={() => { setError(""); setNotice(""); setPreview(null); setFile(null); setReplacement(item); setMode("upload") }}>교체</button>
+                    <button type="button" className={button} aria-label={`${item.filename} 스냅샷 삭제`} title="스냅샷 삭제" disabled={busy} onClick={() => void deleteSnapshot(item)}><Trash2 size={15} aria-hidden="true" /></button>
+                  </div>}</div>
                   {snapshot && <div className="mb-2 mt-1 space-y-2 border-l-2 border-slate-200 pl-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <span className="text-slate-600">{snapshot.sources[kind] === "excel" ? "업로드한 엑셀" : "저장 당시 목록"}</span>

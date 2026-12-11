@@ -10,6 +10,7 @@ export type ArchiveRow = {
 export type ImportSheets = Partial<Record<ArchiveKind, ArchiveRow[]>>
 export type ContractSnapshot = {
   id: string; at: string; filename: string; actor: string
+  updatedAt?: string; updatedBy?: string; deletedAt?: string; deletedBy?: string
   counts: Record<ArchiveKind, number>; sources: Record<ArchiveKind, "excel" | "dashboard">
   sheets: Record<ArchiveKind, ArchiveRow[]>
 }

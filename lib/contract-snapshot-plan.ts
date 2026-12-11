@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import type { AnnualBook } from "./annual-report"
 import { archiveKinds, contractCode, type ArchiveKind, type ArchiveRow, type ContractSnapshot, type ImportSheets } from "./contract-workbook"
 
 const str = (value: unknown) => String(value ?? "").trim()
@@ -83,3 +84,56 @@ export function buildContractSnapshotPlan(state: Record<string, any>, upload: Im
 export function importRevision(raw: Record<string, string | null>) {
   return createHash("sha256").update(JSON.stringify(raw)).digest("hex")
 }
+
+export function replaceArchiveSnapshot(snapshot: ContractSnapshot, upload: ImportSheets, meta: { at: string; actor: string; filename: string }): ContractSnapshot {
+  const sheets = { ...snapshot.sheets }
+  const sources = { ...snapshot.sources }
+  const counts = { ...snapshot.counts }
+  for (const kind of archiveKinds) {
+    const rows = upload[kind]
+    if (!rows?.length) continue
+    sheets[kind] = rows
+    sources[kind] = "excel"
+    counts[kind] = rows.length
+  }
+  return { ...snapshot, sheets, sources, counts, filename: meta.filename, updatedAt: meta.at, updatedBy: meta.actor }
+}
+
+export function getCarryoverCandidates(book: AnnualBook | null, state: Record<string, any>, upload: ImportSheets) {
+  if (!book) return []
+  const year = book.activeYear
+  const prior = book.years[String(year - 1)]
+  const active = book.years[String(year)]
+  if (!prior?.closedAt || !active || active.closedAt) return []
+  const previous = prior.data?.typeAnalysis?.newReplacement?.records
+  const current = active.data?.typeAnalysis?.newReplacement?.records
+  if (!Array.isArray(previous) || !previous.length || !Array.isArray(current)) return []
+  const reported = new Set([...previous, ...current].map(row => contractCode(row.idCode || row.customerId)))
+  const liveIds = new Set(list(state.contracts).map(row => contractCode(row.idCode || row.customerId)))
+  const integrated = [...list(state.collection?.integrated), ...list(state.collection?.longTerm)]
+  return (upload.contracts ?? []).filter(row => {
+    if (reported.has(row.code) || liveIds.has(row.code) || !new RegExp(`^(?:${year - 1}|${String(year - 1).slice(-2)})년\\s*(?:0?[1-9]|1[0-2])월$`).test(row.month)) return false
+    return integrated.some(existing => contractCode(existing.idCode || existing.customerId) === row.code &&
+      str(existing.companyName).replace(/\s/g, "") === row.company.replace(/\s/g, ""))
+  })
+}
+
+export function appendCarryovers(book: AnnualBook, rows: ArchiveRow[], at: string): AnnualBook {
+  const key = String(book.activeYear)
+  const active = book.years[key]
+  const data = active.data
+  const analysis = data.typeAnalysis
+  const records = analysis.newReplacement.records
+  const date = `${key}.01.01`
+  const additions = rows.map((row, i) => ({
+    no: records.length + i + 1, date, idCode: row.code, companyName: row.company,
+    departmentName: row.department, industry: row.industry, group: row.industry || "기타",
+    recommender: row.owner, businessType: "기타", replacementType: row.replacement || "신규",
+    note: [`${book.activeYear - 1}년 미반영 이월`, row.note].filter(Boolean).join(" · "),
+    sourceId: `excel-carryover-${key}-${row.code}`,
+  }))
+  return { ...book, revision: book.revision + 1, years: { ...book.years, [key]: {
+    ...active, data: { ...data, typeAnalysis: { ...analysis, sourceUpdatedAt: at, newReplacement: {
+      ...analysis.newReplacement, records: [...records, ...additions],
+    } } },
+  } } }

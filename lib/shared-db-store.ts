@@ -738,6 +738,7 @@ const uploadGuardKeys = [
   STORE_KEYS.dashboardContractUploads, STORE_KEYS.dashboardContracts, STORE_KEYS.dashboardTermination,
   STORE_KEYS.dashboardCollection, STORE_KEYS.dashboard, STORE_KEYS.dashboardContractDeletions,
   STORE_KEYS.dashboardContractHistory,
+  STORE_KEYS.annualReports,
 ] as const
 
 export async function readContractUploadSnapshots() {
@@ -753,20 +754,26 @@ export async function readContractUploadState() {
     termination: parseJsonObject(raw.dashboard_termination) ?? fallback.termination,
     collection: parseJsonObject(raw.dashboard_collection) ?? fallback.collection,
   }
-  return { raw, state, snapshots: parseJsonValue<import("@/lib/contract-workbook").ContractSnapshot[]>(raw.dashboard_contract_uploads) ?? [] }
+  return { raw, state, annual: parseJsonObject<import("@/lib/annual-report").AnnualBook>(raw.dashboard_annual_reports),
+    snapshots: parseJsonValue<import("@/lib/contract-workbook").ContractSnapshot[]>(raw.dashboard_contract_uploads) ?? [] }
 }
 
 export async function commitContractUpload(
   expected: Awaited<ReturnType<typeof readContractUploadState>>,
   snapshot: import("@/lib/contract-workbook").ContractSnapshot,
   contracts?: unknown[],
+  annual?: import("@/lib/annual-report").AnnualBook,
+  replaceExisting = false,
 ) {
   ensureWritableStoreConfigured()
   if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
   if (CENTRAL_DB_API_URL) throw new Error("현재 중앙 DB 연결은 엑셀 일괄 반영을 지원하지 않습니다.")
-  const archive = JSON.stringify([snapshot, ...expected.snapshots])
+  const archive = JSON.stringify(replaceExisting
+    ? expected.snapshots.map(item => item.id === snapshot.id ? snapshot : item)
+    : [snapshot, ...expected.snapshots])
   if (Buffer.byteLength(archive) > 6 * 1024 * 1024) throw new Error("스냅샷 보관 용량을 초과했습니다. 기존 백업은 변경되지 않았습니다.")
   const writes: [SharedKey, string][] = [[STORE_KEYS.dashboardContractUploads, archive]]
+  if (annual) writes.push([STORE_KEYS.annualReports, JSON.stringify(annual)])
   if (contracts) {
     const next = JSON.stringify(contracts)
     writes.push([STORE_KEYS.dashboardContracts, next], [
