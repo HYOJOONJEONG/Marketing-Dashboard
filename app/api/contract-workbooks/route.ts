@@ -1,0 +1,95 @@
+import { createHash, randomUUID } from "node:crypto"
+import { after, NextResponse } from "next/server"
+import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
+import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
+import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
+import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
+import { buildContractSnapshotPlan, importRevision } from "@/lib/contract-snapshot-plan"
+import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
+
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+const maxBytes = 3 * 1024 * 1024
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
+}
+
+async function authorize(edit = false) {
+  const auth = await requireApiPermission("newContractsList", edit ? "edit" : "view")
+  if (!auth.ok) return auth
+  const { user, permissionIndex } = auth.context
+  if (!hasPermission(permissionIndex, "newContractsList", "view") ||
+      !hasPermission(permissionIndex, "terminationManagement", "view") ||
+      getContractAccessScope(user, permissionIndex) !== "all") {
+    return { ok: false as const, response: json({ error: "전체 계약과 해지 목록을 조회할 수 있는 계정만 사용할 수 있습니다." }, 403) }
+  }
+  return auth
+}
+
+export async function GET(request: Request) {
+  const auth = await authorize()
+  if (!auth.ok) return auth.response
+  try {
+    const snapshots = await readContractUploadSnapshots()
+    const id = new URL(request.url).searchParams.get("id")
+    if (!id) return json({ snapshots: snapshots.map(snapshotSummary) })
+    const snapshot = snapshots.find(item => item.id === id)
+    return snapshot ? json({ snapshot }) : json({ error: "스냅샷을 찾을 수 없습니다." }, 404)
+  } catch {
+    return json({ error: "스냅샷을 불러오지 못했습니다." }, 503)
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await authorize(true)
+  if (!auth.ok) return auth.response
+  const length = Number(request.headers.get("content-length")) || 0
+  if (length > maxBytes + 65536) return json({ error: "3MB 이하의 엑셀만 올릴 수 있습니다." }, 413)
+  const form = await request.formData().catch(() => null)
+  const file = form?.get("file")
+  const mode = form?.get("mode")
+  if (!(file instanceof File) || !/\.xls[mx]$/i.test(file.name) || !["preview", "commit"].includes(String(mode))) {
+    return json({ error: ".xlsx 또는 .xlsm 파일을 선택해주세요." }, 400)
+  }
+  if (file.size > maxBytes) return json({ error: "3MB 이하의 엑셀만 올릴 수 있습니다." }, 413)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let upload: ReturnType<typeof parseContractWorkbook>
+  try { upload = parseContractWorkbook(bytes) } catch (error) {
+    return json({ error: error instanceof Error && /[가-힣]/.test(error.message) ? error.message : "엑셀 형식을 읽을 수 없습니다." }, 400)
+  }
+  try {
+    const current = await readContractUploadState()
+    const revision = createHash("sha256").update(importRevision(current.raw)).update(bytes).digest("hex")
+    const { user, state, sessionId } = auth.context
+    const id = randomUUID()
+    const plan = buildContractSnapshotPlan(current.state, upload, {
+      id, at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160),
+    }, user, state.users.filter(owner => !owner.deletedAt))
+    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot) })
+    if (form?.get("revision") !== revision) return json({ error: "미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요." }, 409)
+    if (plan.summary.conflicts.length) return json({ error: "서로 다른 회사의 같은 고객번호를 먼저 확인해주세요." }, 409)
+    const changed = plan.summary.added + plan.summary.updated > 0
+    const written = await commitContractUpload(current, plan.snapshot, changed ? plan.contracts : undefined)
+    if (!written) return json({ error: "다른 사용자가 목록을 저장했습니다. 다시 미리보기로 확인해주세요." }, 409)
+    const added = plan.contracts.slice(0, plan.summary.added)
+    if (added.length) {
+      const ipAddress = getRequestIp(request)
+      after(async () => {
+        await updateAuthState(authState => {
+          for (const row of added) appendActivityLog(authState, {
+            actorUserId: user.id, actorName: user.name, actionType: "contract_create",
+            targetType: "contract", targetId: row.id, pageKey: "newContractsList", beforeValue: "",
+            afterValue: JSON.stringify({ idCode: row.idCode, companyName: row.companyName, outcome: "등록 확인", source: "excel", snapshotId: id }),
+            ipAddress, sessionId, success: true,
+          })
+        }).catch(() => console.error("contract_workbook_audit_failed", { snapshotId: id, count: added.length }))
+      })
+    }
+    return json({ summary: plan.summary, snapshot: snapshotSummary(plan.snapshot) })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : ""
+    console.error("contract_workbook_save_failed", detail)
+    return json({ error: detail.startsWith("스냅샷 보관 용량") || detail.startsWith("현재 ") ? detail : "엑셀 저장 결과를 확인하지 못했습니다. 스냅샷 목록을 확인해주세요." }, 503)
+  }
+}

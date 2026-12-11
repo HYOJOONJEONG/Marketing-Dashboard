@@ -15,6 +15,7 @@ import { OptionBadges } from "./option-dashboard/OptionBadges"
 import { DailyReportPage } from "./daily-report/daily-report-page"
 import { PersonalDashboard } from "./me/personal-dashboard"
 import { AdminConsole } from "./admin/admin-console"
+import { ContractWorkbookPanel } from "./contract-workbook-panel"
 import { TypeAnalysisDashboard } from "./type-analysis/type-analysis-dashboard"
 import { SalesWatchPreview } from "./sales-watch-preview"
 import dynamic from "next/dynamic"
@@ -3856,6 +3857,8 @@ export function DashboardShell({
   const canViewCollections = hasAccess("collectionManagement", "view")
   const canViewTermination = hasAccess("terminationManagement", "view")
   const canViewWeeklySelection = hasAccess("weeklySelection", "view")
+  const canViewContractSnapshots = canViewContracts && canViewTermination &&
+    (hasAccess("contractManagement", "admin") || currentUser?.role === "admin" || currentUser?.role === "director")
   const canViewTypeAnalysis = hasAccess("typeAnalysis", "view")
   const canViewSalesWatch = hasAccess("salesWatch", "view")
   const canViewOptionDashboard = hasAccess("optionDashboard", "view")
@@ -10449,6 +10452,9 @@ export function DashboardShell({
                       {contractMonthRows.map((chunk, rowIndex) => (
                         <tbody key={`contract-month-block-${rowIndex}`}>
                           <tr>
+          {canViewContractSnapshots && (view === "contracts" || view === "termination") && (
+            <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"} canUpload={canEditContracts} />
+          )}
                             {chunk.map((row) => {
                               const isCurrent = row.sortKey === currentMonthKey
                               return (

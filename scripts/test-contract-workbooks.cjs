@@ -1,0 +1,95 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const ts = require('typescript')
+const cache = new Map()
+function load(name) {
+  if (cache.has(name)) return cache.get(name)
+  const outputs = {}
+  cache.set(name, outputs)
+  const input = fs.readFileSync(path.join(__dirname, '../lib', name + '.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(input, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: outputs, require: key => key.startsWith('./') ? load(key.slice(2)) : require(key), TextDecoder })
+  return outputs
+}
+const { parseContractWorkbook } = load('contract-workbook')
+const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
+const { buildContractSnapshotPlan } = load('contract-snapshot-plan')
+const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
+const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', filename: 'example.xlsm' }
+const user = { id: 'actor', teamId: 'team' }
+const row = (code, fields = {}) => ({
+  code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
+})
+
+test('snapshot weeks use Korean Monday boundaries and the correct week-year', () => {
+  assert.equal(snapshotWeek('2026-12-06T14:59:59Z').key, '2026-11-30')
+  assert.equal(snapshotWeek('2026-12-06T15:00:00Z').label, '2026년 50주차 (12.7 ~ 12.13)')
+  assert.equal(snapshotWeek('2027-01-01T05:00:00Z').label, '2026년 53주차 (12.28 ~ 1.3)')
+  assert.equal(snapshotWeek('2027-01-03T15:00:00Z').label, '2027년 1주차 (1.4 ~ 1.10)')
+  const weeks = groupSnapshotsByWeek([
+    { id: 'old', at: '2026-12-06T14:00:00Z' },
+    { id: 'early', at: '2026-12-06T16:00:00Z' },
+    { id: 'latest', at: '2026-12-11T05:00:00Z' },
+  ])
+  assert.equal(weeks.map(week => week.snapshots.map(item => item.id).join(',')).join('/'), 'latest,early/old')
+})
+
+test('named workbook tabs round-trip and preserve a text customer ID', () => {
+  const headers = ['회사명', '부서', 'ID', '계약월', '계약서 회수', '계약서 미회수']
+  const bytes = buildWorksheetsXlsx([
+    { name: '신규계약 리스트', values: [headers, ['테스트 & 금융', '채권', '00123', '27년 1월', 'o', '']], widths: [20, 20, 20, 20, 20, 20] },
+    { name: '해지', values: [headers], widths: [20, 20, 20, 20, 20, 20] },
+    { name: '청구보류', values: [headers], widths: [20, 20, 20, 20, 20, 20] },
+  ])
+  const tabs = parseContractWorkbook(bytes)
+  assert.equal(tabs.contracts[0].code, '00123')
+  assert.equal(tabs.contracts[0].company, '테스트 & 금융')
+  assert.equal(tabs.contracts[0].status, '회수')
+  assert.equal(tabs.hold.length, 0)
+})
+
+test('duplicated identifiers and conflicting status flags never enter an import plan', () => {
+  const header = ['회사명', 'ID', '계약서 회수', '계약서 미회수']
+  const book = rows => buildWorksheetsXlsx([{ name: '신규계약리스트', widths: [20, 20, 20, 20], values: [header, ...rows] }])
+  assert.throws(() => parseContractWorkbook(book([['A', 'E1'], ['A', 'e1']])), /두 번/)
+  assert.throws(() => parseContractWorkbook(book([['A', 'E1', 'o', 'o']])), /모두 표시/)
+})
+
+test('upsert preserves unrelated rows, weekly flags and ownership; empty archive sheets keep current lists', () => {
+  const state = {
+    contracts: [
+      { id: 'stable', idCode: 'E1', companyName: '테스트금융', includedInWeekly: true, recommender: '기존 권유자', note: '기존 메모' },
+      { id: 'unrelated', idCode: 'E2', companyName: '별도 업체' },
+    ],
+    collection: { integrated: [{ idCode: 'E5' }] },
+    termination: { sheets: [{ items: [{ customerId: 'E4', companyName: '해지사' }], holdItems: [{ customerId: 'E6', companyName: '보류사' }] }] },
+  }
+  const plan = buildContractSnapshotPlan(state, {
+    contracts: [row('E1', { department: '채권' }), row('E3'), row('E5'), row('E2')],
+    termination: [],
+  }, meta, user, [])
+  assert.equal(plan.summary.added, 1)
+  assert.equal(plan.summary.updated, 1)
+  assert.equal(plan.summary.alreadyIntegrated, 1)
+  assert.equal(plan.summary.conflicts.join(','), 'E2')
+  assert.equal(plan.contracts[1].id, 'stable')
+  assert.equal(plan.contracts[1].includedInWeekly, true)
+  assert.equal(plan.contracts[1].recommender, '기존 권유자')
+  assert.equal(plan.contracts[1].note, '기존 메모')
+  assert.equal(plan.contracts[2], state.contracts[1])
+  assert.equal(plan.snapshot.sheets.termination[0].code, 'E4')
+  assert.equal(plan.snapshot.sheets.hold[0].code, 'E6')
+  assert.equal(plan.snapshot.sources.termination, 'dashboard')
+})
+
+test('the supplied production template can be parsed without opening Excel', { skip: !process.env.TEST_CONTRACT_WORKBOOK }, () => {
+  const parsed = parseContractWorkbook(fs.readFileSync(process.env.TEST_CONTRACT_WORKBOOK))
+  assert.ok(parsed.contracts.length > 0)
+  assert.ok(Array.isArray(parsed.termination))
+  assert.equal(parsed.hold, undefined)
+  console.log('Workbook row counts:', Object.fromEntries(Object.entries(parsed).map(([key, rows]) => [key, rows.length])))
+})

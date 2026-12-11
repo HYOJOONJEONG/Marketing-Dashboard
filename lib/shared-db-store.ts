@@ -48,6 +48,7 @@ const STORE_KEYS = {
   dashboardContracts: "dashboard_contracts",
   dashboardContractDeletions: "dashboard_contract_deletions",
   dashboardContractHistory: "dashboard_contract_history",
+  dashboardContractUploads: "dashboard_contract_uploads",
   dashboardTypeAnalysis: "dashboard_type_analysis",
   dashboardCollection: "dashboard_collection",
   dashboardTermination: "dashboard_termination",
@@ -745,6 +746,64 @@ export async function writeTerminationDashboardState(expected: string | null, va
   if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("Shared DB is mounted read-only.")
   const entries = keys.map(key => [kvValueKey(DASHBOARD_SLICE_KEYS[key]), JSON.stringify(value[key] ?? null)] as const)
   const script = "local v=redis.call('GET',KEYS[1]); if (v or '')~=ARGV[1] then return 0 end; for i=2,#KEYS do redis.call('SET',KEYS[i],ARGV[i]) end; return 1"
+const uploadGuardKeys = [
+  STORE_KEYS.dashboardContractUploads, STORE_KEYS.dashboardContracts, STORE_KEYS.dashboardTermination,
+  STORE_KEYS.dashboardCollection, STORE_KEYS.dashboard, STORE_KEYS.dashboardContractDeletions,
+  STORE_KEYS.dashboardContractHistory,
+] as const
+
+export async function readContractUploadSnapshots() {
+  return parseJsonValue<import("@/lib/contract-workbook").ContractSnapshot[]>(await readRawValue(STORE_KEYS.dashboardContractUploads)) ?? []
+}
+
+export async function readContractUploadState() {
+  const values = await readRawValues([...uploadGuardKeys])
+  const raw = Object.fromEntries(uploadGuardKeys.map(key => [key, values.get(key) ?? null])) as Record<typeof uploadGuardKeys[number], string | null>
+  const fallback = parseJsonObject<Record<string, unknown>>(raw.dashboard_state) ?? {}
+  const state = {
+    contracts: parseJsonValue<unknown[]>(raw.dashboard_contracts) ?? fallback.contracts,
+    termination: parseJsonObject(raw.dashboard_termination) ?? fallback.termination,
+    collection: parseJsonObject(raw.dashboard_collection) ?? fallback.collection,
+  }
+  return { raw, state, snapshots: parseJsonValue<import("@/lib/contract-workbook").ContractSnapshot[]>(raw.dashboard_contract_uploads) ?? [] }
+}
+
+export async function commitContractUpload(
+  expected: Awaited<ReturnType<typeof readContractUploadState>>,
+  snapshot: import("@/lib/contract-workbook").ContractSnapshot,
+  contracts?: unknown[],
+) {
+  ensureWritableStoreConfigured()
+  if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
+  if (CENTRAL_DB_API_URL) throw new Error("현재 중앙 DB 연결은 엑셀 일괄 반영을 지원하지 않습니다.")
+  const archive = JSON.stringify([snapshot, ...expected.snapshots])
+  if (Buffer.byteLength(archive) > 6 * 1024 * 1024) throw new Error("스냅샷 보관 용량을 초과했습니다. 기존 백업은 변경되지 않았습니다.")
+  const writes: [SharedKey, string][] = [[STORE_KEYS.dashboardContractUploads, archive]]
+  if (contracts) {
+    const next = JSON.stringify(contracts)
+    writes.push([STORE_KEYS.dashboardContracts, next], [
+      STORE_KEYS.dashboardContractHistory,
+      appendContractHistory(expected.raw.dashboard_contract_history, expected.raw.dashboard_contracts ?? JSON.stringify(expected.state.contracts ?? []), next, "신규계약 엑셀 반영"),
+    ])
+  }
+  if (kvConfigured() || redisConfigured()) {
+    const script = "local n=tonumber(ARGV[1]); for i=1,n do if (redis.call('GET',KEYS[i]) or '')~=ARGV[i+1] then return 0 end end; for i=n+1,#KEYS do redis.call('SET',KEYS[i],ARGV[i+1]) end; return 1"
+    const command = ["EVAL", script, uploadGuardKeys.length + writes.length, ...uploadGuardKeys.map(kvValueKey),
+      ...writes.map(([key]) => kvValueKey(key)), uploadGuardKeys.length, ...uploadGuardKeys.map(key => expected.raw[key] ?? ""),
+      ...writes.map(([, value]) => value)]
+    return (kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)) === 1
+  }
+  const pending = writeQueue.catch(() => undefined).then(async () => {
+    const store = await loadStore()
+    if (uploadGuardKeys.some(key => (store.kv_store[key]?.value ?? null) !== expected.raw[key])) return false
+    for (const [key, value] of writes) store.kv_store[key] = { value, updated_at: snapshot.at }
+    await saveStore(store)
+    return true
+  })
+  writeQueue = pending.then(() => undefined)
+  return pending
+}
+
   const command = ["EVAL", script, entries.length + 1, kvValueKey(STORE_KEYS.dashboardTermination),
     ...entries.map(([key]) => key), expected ?? "", ...entries.map(([, raw]) => raw)]
   return (kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)) === 1
