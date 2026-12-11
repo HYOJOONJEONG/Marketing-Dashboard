@@ -4,7 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
-import { appendCarryovers, buildContractSnapshotPlan, getCarryoverCandidates, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
+import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
@@ -33,11 +33,53 @@ export async function GET(request: Request) {
   try {
     const snapshots = (await readContractUploadSnapshots()).filter(item => !item.deletedAt)
     const id = new URL(request.url).searchParams.get("id")
+    if (id === "carryover-corrections") {
+      const allowed = hasPermission(auth.context.permissionIndex, "typeAnalysis", "edit") && hasPermission(auth.context.permissionIndex, "newContractsList", "edit")
+      if (!allowed) return json({ candidates: [] })
+      const current = await readContractUploadState()
+      return json({ candidates: getCarryoverCorrections(current.annual, current.state, current.snapshots) })
+    }
     if (!id) return json({ snapshots: snapshots.map(snapshotSummary) })
     const snapshot = snapshots.find(item => item.id === id)
     return snapshot ? json({ snapshot }) : json({ error: "스냅샷을 찾을 수 없습니다." }, 404)
   } catch {
     return json({ error: "스냅샷을 불러오지 못했습니다." }, 503)
+  }
+}
+
+export async function PATCH(request: Request) {
+  const auth = await authorize(true)
+  if (!auth.ok) return auth.response
+  if (!hasPermission(auth.context.permissionIndex, "typeAnalysis", "edit")) return json({ error: "유형분석 수정 권한이 없습니다." }, 403)
+  const data = await request.json().catch(() => null)
+  if (!Array.isArray(data?.codes) || !data.codes.length || data.codes.length > 100 || data.codes.some((code: unknown) => typeof code !== "string")) {
+    return json({ error: "정정할 계약을 선택해주세요." }, 400)
+  }
+  try {
+    const current = await readContractUploadState()
+    const codes = new Set<string>(data.codes)
+    const rows = getCarryoverCorrections(current.annual, current.state, current.snapshots).filter(row => codes.has(row.code))
+    if (!current.annual || rows.length !== codes.size) return json({ error: "정정 대상이 바뀌었습니다. 다시 확인해주세요." }, 409)
+    const { user, state, sessionId } = auth.context
+    const at = new Date().toISOString()
+    const correction = buildCarryoverCorrection(current.annual, current.state, rows, {
+      id: randomUUID(), at, actor: user.name, filename: "",
+    }, user, state.users.filter(owner => !owner.deletedAt))
+    if (!await commitContractUpload(current, null, correction.contracts, correction.annual)) return json({ error: "다른 변경이 발생했습니다. 다시 확인해주세요." }, 409)
+    const ipAddress = getRequestIp(request)
+    after(async () => {
+      await updateAuthState(authState => {
+        for (const contract of correction.contracts.slice(0, rows.length)) appendActivityLog(authState, {
+          actorUserId: user.id, actorName: user.name, actionType: "contract_create", targetType: "contract",
+          targetId: contract.id, pageKey: "newContractsList", beforeValue: "",
+          afterValue: JSON.stringify({ idCode: contract.idCode, companyName: contract.companyName, reason: "유형분석 이월을 신규계약으로 정정" }),
+          ipAddress, sessionId, success: true,
+        })
+      }).catch(() => console.error("carryover_correction_audit_failed", { count: rows.length }))
+    })
+    return json({ count: rows.length })
+  } catch {
+    return json({ error: "정정 결과를 확인하지 못했습니다. 두 목록을 새로고침해 확인해주세요." }, 503)
   }
 }
 

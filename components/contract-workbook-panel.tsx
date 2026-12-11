@@ -45,6 +45,8 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
   const [preview, setPreview] = useState<Preview | null>(null)
   const [carrySelection, setCarrySelection] = useState<string[]>([])
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
+  const [corrections, setCorrections] = useState<Preview["carryovers"]>([])
+  const [correctionCodes, setCorrectionCodes] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
@@ -58,8 +60,26 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
       .then(body => setSnapshots(body.snapshots))
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
       .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false) })
+    if (canUpload) fetch(`${endpoint}?id=carryover-corrections`, { cache: "no-store", signal: controller.signal })
+      .then(responseData<{ candidates: Preview["carryovers"] }>)
+      .then(body => setCorrections(body.candidates))
+      .catch(() => {})
     return () => controller.abort()
-  }, [open, mode])
+  }, [open, mode, canUpload])
+
+  async function correctCarryovers() {
+    if (!window.confirm(`선택한 ${correctionCodes.length}건을 신규계약 리스트에 추가하고, 올해 유형분석의 기존 이월 행만 취소할까요?`)) return
+    setBusy(true); setError(""); setNotice("")
+    try {
+      const result = await responseData<{ count: number }>(await fetch(endpoint, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: correctionCodes }),
+      }))
+      setNotice(`신규계약 리스트로 ${result.count}건 정정했습니다.`)
+      setCorrections(prev => prev.filter(row => !correctionCodes.includes(row.code)))
+      setCorrectionCodes([])
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "이월 정정에 실패했습니다.") }
+    finally { setBusy(false) }
+  }
 
   async function upload(mode: "preview" | "commit", source: File) {
     setBusy(true)
@@ -191,6 +211,17 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
             </div>
           </div>}
         </div> : <div className="space-y-3">
+          {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
+          {canUpload && corrections.length > 0 && <fieldset className="space-y-1 border-b border-slate-200 pb-3 text-sm">
+            <legend className="font-semibold">신규계약 리스트로 이월 정정</legend>
+            {corrections.map(row => <label key={row.code} className="flex min-h-8 items-center gap-2">
+              <input type="checkbox" disabled={busy} checked={correctionCodes.includes(row.code)} onChange={event => {
+                const checked = event.target.checked
+                setCorrectionCodes(prev => checked ? [...prev, row.code] : prev.filter(code => code !== row.code))
+              }} />{row.code} · {row.company} · {row.department}
+            </label>)}
+            <button type="button" className={button} disabled={busy || !correctionCodes.length} onClick={() => void correctCarryovers()}>선택 건 정정</button>
+          </fieldset>}
           <div className="flex flex-wrap gap-2" aria-label="내려받을 목록">
             {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={kind === key} className={`${button} ${kind === key ? "border-blue-600 text-blue-700" : ""}`} onClick={() => setKind(key)}>{title}</button>)}
           </div>

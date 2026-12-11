@@ -760,7 +760,7 @@ export async function readContractUploadState() {
 
 export async function commitContractUpload(
   expected: Awaited<ReturnType<typeof readContractUploadState>>,
-  snapshot: import("@/lib/contract-workbook").ContractSnapshot,
+  snapshot: import("@/lib/contract-workbook").ContractSnapshot | null,
   contracts?: unknown[],
   annual?: import("@/lib/annual-report").AnnualBook,
   replaceExisting = false,
@@ -768,11 +768,14 @@ export async function commitContractUpload(
   ensureWritableStoreConfigured()
   if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
   if (CENTRAL_DB_API_URL) throw new Error("현재 중앙 DB 연결은 엑셀 일괄 반영을 지원하지 않습니다.")
-  const archive = JSON.stringify(replaceExisting
-    ? expected.snapshots.map(item => item.id === snapshot.id ? snapshot : item)
-    : [snapshot, ...expected.snapshots])
-  if (Buffer.byteLength(archive) > 6 * 1024 * 1024) throw new Error("스냅샷 보관 용량을 초과했습니다. 기존 백업은 변경되지 않았습니다.")
-  const writes: [SharedKey, string][] = [[STORE_KEYS.dashboardContractUploads, archive]]
+  const writes: [SharedKey, string][] = []
+  if (snapshot) {
+    const archive = JSON.stringify(replaceExisting
+      ? expected.snapshots.map(item => item.id === snapshot.id ? snapshot : item)
+      : [snapshot, ...expected.snapshots])
+    if (Buffer.byteLength(archive) > 6 * 1024 * 1024) throw new Error("스냅샷 보관 용량을 초과했습니다. 기존 백업은 변경되지 않았습니다.")
+    writes.push([STORE_KEYS.dashboardContractUploads, archive])
+  }
   if (annual) writes.push([STORE_KEYS.annualReports, JSON.stringify(annual)])
   if (contracts) {
     const next = JSON.stringify(contracts)
@@ -791,7 +794,8 @@ export async function commitContractUpload(
   const pending = writeQueue.catch(() => undefined).then(async () => {
     const store = await loadStore()
     if (uploadGuardKeys.some(key => (store.kv_store[key]?.value ?? null) !== expected.raw[key])) return false
-    for (const [key, value] of writes) store.kv_store[key] = { value, updated_at: snapshot.at }
+    const updatedAt = snapshot?.at ?? new Date().toISOString()
+    for (const [key, value] of writes) store.kv_store[key] = { value, updated_at: updatedAt }
     await saveStore(store)
     return true
   })

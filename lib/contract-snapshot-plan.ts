@@ -138,3 +138,39 @@ export function appendCarryovers(book: AnnualBook, rows: ArchiveRow[], at: strin
     } } },
   } } }
 }
+
+export function getCarryoverCorrections(book: AnnualBook | null, state: Record<string, any>, snapshots: ContractSnapshot[]) {
+  if (!book) return []
+  const active = book.years[String(book.activeYear)]
+  if (!active || active.closedAt) return []
+  const records = list(active.data?.typeAnalysis?.newReplacement?.records)
+  const live = new Set(list(state.contracts).map(row => contractCode(row.idCode || row.customerId)))
+  const candidates: ArchiveRow[] = []
+  for (const record of records) {
+    const code = contractCode(record.idCode)
+    if (!code || live.has(code) || record.sourceId !== `excel-carryover-${book.activeYear}-${code}`) continue
+    if (records.filter(row => contractCode(row.idCode) === code).length !== 1) continue
+    const original = snapshots.filter(item => !item.deletedAt && item.sources.contracts === "excel")
+      .flatMap(item => item.sheets.contracts).find(row => row.code === code &&
+        row.company === record.companyName && row.department === record.departmentName && row.owner === record.recommender)
+    if (original) candidates.push(original)
+  }
+  return candidates
+}
+
+export function buildCarryoverCorrection(book: AnnualBook, state: Record<string, any>, rows: ArchiveRow[],
+  meta: Pick<ContractSnapshot, "id" | "at" | "actor" | "filename">, user: { id: string; teamId: string },
+  owners: { id: string; name: string; teamId: string }[]) {
+  const plan = buildContractSnapshotPlan({ ...state, collection: {} }, { contracts: rows }, meta, user, owners)
+  if (plan.summary.added !== rows.length) throw new Error("신규계약 목록이 변경되었습니다.")
+  const key = String(book.activeYear)
+  const active = book.years[key]
+  const analysis = active.data.typeAnalysis
+  const sourceIds = new Set(rows.map(row => `excel-carryover-${key}-${row.code}`))
+  const records = analysis.newReplacement.records.filter((row: { sourceId?: string }) => !sourceIds.has(row.sourceId ?? ""))
+  return { contracts: plan.contracts, annual: { ...book, revision: book.revision + 1, years: {
+    ...book.years, [key]: { ...active, data: { ...active.data, typeAnalysis: {
+      ...analysis, sourceUpdatedAt: meta.at, newReplacement: { ...analysis.newReplacement, records },
+    } } },
+  } } }
+}

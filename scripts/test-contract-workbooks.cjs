@@ -22,7 +22,7 @@ function load(name) {
 }
 const { parseContractWorkbook } = load('contract-workbook')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
-const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot } = load('contract-snapshot-plan')
+const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
 const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', filename: 'example.xlsm' }
 const user = { id: 'actor', teamId: 'team' }
@@ -120,6 +120,26 @@ test('an archive-only replacement preserves its original week, exact ID and unto
   assert.equal(updated.sheets.contracts[0].code, 'E4')
   assert.equal(updated.sheets.termination, old.sheets.termination)
   assert.equal(updated.sheets.hold, old.sheets.hold)
+})
+
+test('a correction adds the original contract and removes only its own carryover record', () => {
+  const original = row('E1', { owner: '담당', department: '채권', month: '26년 4월' })
+  const prior = { closedAt: '2026-12-03', data: {} }
+  const other = { idCode: 'E2', sourceId: 'weekly-E2' }
+  const book = { activeYear: 2027, revision: 1, years: { 2026: prior, 2027: { data: {
+    typeAnalysis: { newReplacement: { records: [other] } },
+  } } } }
+  const imported = appendCarryovers(book, [original], meta.at)
+  const state = { contracts: [], collection: { integrated: [{ idCode: 'E1' }] } }
+  const snapshot = buildContractSnapshotPlan(state, { contracts: [original] }, meta, user, []).snapshot
+  const candidates = getCarryoverCorrections(imported, state, [snapshot])
+  const corrected = buildCarryoverCorrection(imported, state, candidates, meta, user, [{ id: 'owner', name: '담당', teamId: 'team-2' }])
+  assert.equal(corrected.contracts.length, 1)
+  assert.equal(corrected.contracts[0].recommenderUserId, 'owner')
+  assert.equal(corrected.contracts[0].includedInWeekly, false)
+  assert.equal(corrected.annual.years[2026], prior)
+  assert.equal(corrected.annual.years[2027].data.typeAnalysis.newReplacement.records[0], other)
+  assert.equal(getCarryoverCorrections(corrected.annual, { contracts: corrected.contracts }, [snapshot]).length, 0)
 })
 
 test('the supplied production template can be parsed without opening Excel', { skip: !process.env.TEST_CONTRACT_WORKBOOK }, () => {
