@@ -4,6 +4,10 @@ export function isRegistrationActivity(row: Pick<ActivityLogRecord, "actionType"
   return row.actionType === "contract_create" || row.actionType === "termination_create"
 }
 
+function isContractActivity(row: Pick<ActivityLogRecord, "actionType">) {
+  return isRegistrationActivity(row) || row.actionType === "termination_delete"
+}
+
 function readRegistrationData(afterValue: string) {
   let data: Record<string, unknown> = {}
   try { data = JSON.parse(afterValue || "{}") || {} } catch {}
@@ -22,7 +26,7 @@ export function registrationActivitiesForAdmin(
   contracts: { id?: unknown; idCode?: unknown; companyName?: unknown }[],
   analysisRecords: { sourceId?: unknown; idCode?: unknown; companyName?: unknown }[],
 ) {
-  const registrations = rows.filter(isRegistrationActivity)
+  const registrations = rows.filter(isContractActivity)
   const missingIds = new Set(registrations.filter(row =>
     row.actionType === "contract_create" && row.success && row.targetType === "contract" &&
     row.targetId && !readRegistrationData(row.afterValue).idCode,
@@ -53,14 +57,14 @@ export function registrationActivitiesForAdmin(
 }
 
 export function contractActivityDisplay(row: Pick<ActivityLogRecord, "actionType" | "afterValue" | "success">) {
-  if (!isRegistrationActivity(row)) return null
+  if (!isContractActivity(row)) return null
   const data = readRegistrationData(row.afterValue)
   const { idCode } = data
-  const operation = row.actionType === "termination_create" ? "해지 등록" : "신규계약 등록"
+  const operation = row.actionType === "termination_delete" ? "해지 삭제" : row.actionType === "termination_create" ? "해지 등록" : "신규계약 등록"
   const outcome = row.success ? "성공" : data.outcome === "저장 결과 미확인" ? "저장 결과 미확인" : "실패"
   const title = `${idCode ? idCode + " " : ""}${operation}`
   return {
-    title, outcome,
+    title, outcome, operation, idCode, companyName: data.companyName, reason: data.reason,
     label: `${title} · ${outcome}`,
     detail: [data.companyName, data.reason, idCode ? "" : "고객번호 기록 없음"].filter(Boolean).join(" · "),
   }

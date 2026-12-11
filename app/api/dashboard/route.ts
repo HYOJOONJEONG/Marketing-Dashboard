@@ -1227,36 +1227,74 @@ export async function GET(request: Request) {
   }
 }
 
+type ContractAuditRow = { id?: unknown; idCode?: unknown; customerId?: unknown; companyName?: unknown }
+
 type RegistrationAudit = {
   session?: Pick<NonNullable<Awaited<ReturnType<typeof resolveRequestSession>>>, "user" | "sessionId">
-  row?: { id?: unknown; idCode?: unknown; customerId?: unknown; companyName?: unknown }
+  row?: ContractAuditRow
+  deletedRows?: ContractAuditRow[]
+}
+
+function findDeletedTerminationRows(existing: any, incoming: any, merged: any): ContractAuditRow[] {
+  const lists = [
+    ["items", "deletedItemIds"],
+    ["holdItems", "deletedHoldIds"],
+    ["confirmedItems", "deletedConfirmedItemIds"],
+  ] as const
+  const remaining = new Set<string>()
+  for (const sheet of merged?.sheets || []) {
+    for (const list of ["items", "holdItems", "confirmedItems", "releasedHoldItems"]) {
+      for (const row of sheet[list] || []) remaining.add(safeText(row?.id))
+    }
+  }
+  const deleted = new Map<string, ContractAuditRow>()
+  for (const [list, key] of lists) {
+    const previous = normalizeDeletedRowMap(existing?.[key])
+    const requested = normalizeDeletedRowMap(incoming?.[key])
+    if (!Object.keys(requested).some(id => !Object.hasOwn(previous, id))) continue
+    for (const sheet of existing?.sheets || []) {
+      for (const row of sheet[list] || []) {
+        const id = safeText(row?.id)
+        if (id && Object.hasOwn(requested, id) && !Object.hasOwn(previous, id) && !remaining.has(id)) {
+          deleted.set(id, row)
+        }
+      }
+    }
+  }
+  return Array.from(deleted.values())
 }
 
 async function recordRegistration(request: Request, response: Response, audit: RegistrationAudit, termination: boolean) {
-  if (!audit.row && (termination || response.ok)) return
-  const title = termination ? "해지 등록" : "신규계약 등록"
-  const idCode = safeText(audit.row?.idCode || audit.row?.customerId).slice(0, 64)
-  const companyName = safeText(audit.row?.companyName).slice(0, 120)
+  const attempts: { row?: ContractAuditRow; actionType: string; title: string }[] =
+    (audit.deletedRows || []).map(row => ({ row, actionType: "termination_delete", title: "해지 삭제" }))
+  if (audit.row || (!termination && !response.ok)) {
+    attempts.unshift({ row: audit.row, actionType: termination ? "termination_create" : "contract_create", title: termination ? "해지 등록" : "신규계약 등록" })
+  }
+  if (!attempts.length) return
   const actorName = audit.session?.user.name || "세션 확인 불가"
-  const outcome = response.ok ? "등록 확인" : response.status >= 500 ? "저장 결과 미확인" : "저장 안 됨"
   const errorBody = response.ok ? null : await response.clone().json().catch(() => null)
   const reason = response.status >= 500 ? "서버 오류 (계약 목록에서 결과 확인 필요)" : safeText(errorBody?.error).slice(0, 200)
-  const detail = [title, companyName, idCode, outcome, reason].filter(Boolean).join(" · ")
-  const evidence = { action: title, actorName, companyName, idCode, outcome, status: response.status, reason, requestId: safeText(audit.row?.id).slice(0, 100) }
+  const evidence = attempts.map(({ row, actionType, title }) => {
+    const idCode = safeText(row?.idCode || row?.customerId).slice(0, 64)
+    const companyName = safeText(row?.companyName).slice(0, 120)
+    const outcome = response.ok ? (actionType === "termination_delete" ? "삭제 확인" : "등록 확인") : response.status >= 500 ? "저장 결과 미확인" : "저장 안 됨"
+    const detail = [title, companyName, idCode, outcome, reason].filter(Boolean).join(" · ")
+    return { actionType, action: title, actorName, companyName, idCode, outcome, status: response.status, reason, requestId: safeText(row?.id).slice(0, 100), detail }
+  })
   if (!audit.session) {
     console.warn("dashboard_registration_without_session", evidence)
     return
   }
   const session = audit.session
   await updateAuthState(state => {
-    appendActivityLog(state, {
+    for (const event of evidence) appendActivityLog(state, {
       actorUserId: session.user.id, actorName,
-      actionType: termination ? "termination_create" : "contract_create",
+      actionType: event.actionType,
       targetType: termination ? "termination" : "contract",
-      targetId: evidence.requestId || idCode,
+      targetId: event.requestId || event.idCode,
       pageKey: termination ? "terminationManagement" : "newContractsList",
       beforeValue: "",
-      afterValue: JSON.stringify({ detail, ...evidence }),
+      afterValue: JSON.stringify(event),
       ipAddress: getRequestIp(request), sessionId: session.sessionId, success: response.ok,
     })
   }).catch(() => console.error("dashboard_registration_audit_fallback", evidence))
@@ -1423,6 +1461,8 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
         EMPTY_DASHBOARD
       existingDataForActivity = existingData
       const existingTermination = terminationSnapshot.data ?? existingData?.termination
+      const mergedTermination = mergeTerminationState(existingTermination, incomingBody.termination)
+      audit.deletedRows = findDeletedTerminationRows(existingTermination, incomingBody.termination, mergedTermination)
       if (registrationId && audit.row?.customerId) {
         const customerId = normalizeContractIdCode(audit.row.customerId)
         const duplicate = ((existingTermination as any)?.sheets || []).some((sheet: any) =>
@@ -1447,7 +1487,7 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
       }
       nextBody = {
         ...nextBody,
-        termination: mergeTerminationState(existingTermination, incomingBody.termination),
+        termination: mergedTermination,
       }
     }
 

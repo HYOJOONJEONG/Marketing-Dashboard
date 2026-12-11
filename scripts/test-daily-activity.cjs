@@ -88,3 +88,25 @@ test('contract activity shows the customer ID, outcome and reason without leakin
   assert.equal(api.contractActivityDisplay({ ...row, success: true }).label, 'E230557 해지 등록 · 성공')
   assert.equal(api.contractActivityDisplay({ ...row, afterValue: '{"outcome":"저장 결과 미확인"}' }).outcome, '저장 결과 미확인')
 })
+
+test('Excel includes every page of contract actions and treats IDs and formula-like text as strings', () => {
+  const xlsx = {}
+  const { unzipSync, strFromU8 } = require('fflate')
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/contract-activity-xlsx.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports: xlsx, require: name => name === './daily-activity' ? api : require(name) })
+  const row = {
+    ...rows[1], success: false, actorName: '홍길동', actionType: 'termination_delete',
+    afterValue: JSON.stringify({ idCode: '00123', companyName: '=A1&B1', reason: '경합으로 저장 실패' }),
+  }
+  const records = api.registrationActivitiesForAdmin([rows[4], ...Array(120).fill(row)], [], [])
+  assert.equal(records.length, 120)
+  const archive = unzipSync(xlsx.buildContractActivityWorkbook(records))
+  const worksheet = strFromU8(archive['xl/worksheets/sheet1.xml'])
+  assert.match(worksheet, /A1:G121/)
+  assert.match(worksheet, /r="C121" t="inlineStr"><is><t xml:space="preserve">00123/)
+  assert.match(worksheet, /해지 삭제/)
+  assert.match(worksheet, /=A1&amp;B1/)
+  assert.match(worksheet, /경합으로 저장 실패/)
+  assert.doesNotMatch(worksheet, /<f[ >]|sessionId|ipAddress/)
+})
