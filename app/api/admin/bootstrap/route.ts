@@ -3,8 +3,8 @@ import { NextResponse } from "next/server"
 import { readDashboardState } from "@/lib/shared-db-store"
 import { requireAnyApiPermission } from "@/lib/auth/server"
 import { ADMIN_CONSOLE_ACCESS_KEYS, ADMIN_PERMISSION_ROW_KEYS, MENU_LABELS } from "@/lib/auth/model"
-import { isRegistrationActivity } from "@/lib/daily-activity"
-import { buildPermissionIndex, createEmptyPermissionIndex } from "@/lib/auth/permissions"
+import { registrationActivitiesForAdmin } from "@/lib/daily-activity"
+import { buildPermissionIndex, createEmptyPermissionIndex, hasPermission } from "@/lib/auth/permissions"
 import { getTeamName, listOnlinePresence, toSafeUser } from "@/lib/auth/store"
 import { getIndustryGroupLabel } from "@/lib/industry-groups"
 
@@ -88,7 +88,13 @@ export async function GET() {
     })),
     permissionChangeLogs: auth.context.state.permissionChangeLogs,
     userChangeLogs: auth.context.state.userChangeLogs,
-    activityLogs: auth.context.state.activityLogs.filter(isRegistrationActivity),
+    activityLogs: hasPermission(buildPermissionIndex(auth.context.state, auth.context.user), "activityLog", "view")
+      ? registrationActivitiesForAdmin(
+        auth.context.state.activityLogs,
+        Array.isArray(dashboard.contracts) ? dashboard.contracts : [],
+        Array.isArray(dashboard.typeAnalysis?.newReplacement?.records) ? dashboard.typeAnalysis.newReplacement.records : [],
+      )
+      : [],
     onlineUsers: listOnlinePresence(auth.context.state),
     teamMap,
   })

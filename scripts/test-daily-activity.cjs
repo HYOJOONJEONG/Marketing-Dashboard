@@ -34,6 +34,31 @@ test('authorized daily records are newest first', () => {
 test('admin and daily activity share a registration-only filter', () => {
   assert.deepEqual(rows.filter(api.isRegistrationActivity).map(row => row.id), ['yesterday', 'midnight', 'other', 'invalid'])
 })
+test('admin resolves legacy new contract IDs only from an exact, unambiguous match', () => {
+  const legacy = { actionType: 'contract_create', targetType: 'contract', success: true, afterValue: '{"recommender":"담당자"}' }
+  const records = [
+    { ...legacy, targetId: 'current' },
+    { ...legacy, targetId: 'reflected' },
+    { ...legacy, targetId: 'conflict' },
+    { ...legacy, targetId: 'missing' },
+    { ...legacy, targetId: 'current', success: false },
+    { ...legacy, targetId: 'current', afterValue: '{"idCode":"E230557"}' },
+  ]
+  const result = api.registrationActivitiesForAdmin(records, [
+    { id: 'current', idCode: 'E260001', companyName: 'Example' },
+    { id: 'conflict', idCode: 'E260003' },
+  ], [
+    { sourceId: 'reflected', idCode: 'E260002' },
+    { sourceId: 'conflict', idCode: 'E260004' },
+  ])
+  assert.equal(api.contractActivityDisplay(result[0]).title, 'E260001 신규계약 등록')
+  assert.equal(api.contractActivityDisplay(result[1]).title, 'E260002 신규계약 등록')
+  for (const index of [2, 3, 4]) {
+    assert.equal(api.contractActivityDisplay(result[index]).detail, '고객번호 기록 없음')
+  }
+  assert.equal(api.contractActivityDisplay(result[5]).title, 'E230557 신규계약 등록')
+  assert.equal(records[0].afterValue, legacy.afterValue)
+})
 test('panel payload is bounded to 100 rows', () => {
   assert.equal(api.dailyActivityRows(Array.from({ length: 120 }, (_, id) => ({ ...rows[1], id: String(id) })), 'one', true, now).length, 100)
 })
