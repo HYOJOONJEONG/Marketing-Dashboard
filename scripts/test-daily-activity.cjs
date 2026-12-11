@@ -10,16 +10,19 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../l
 }).outputText, { exports: api })
 const now = new Date('2026-09-16T00:00:00Z')
 const rows = [
-  { id: 'yesterday', createdAt: '2026-09-15T14:59:59Z', actorUserId: 'one' },
-  { id: 'midnight', createdAt: '2026-09-15T15:00:00Z', actorUserId: 'one', actionType: 'login', ipAddress: 'private', sessionId: 'private' },
-  { id: 'other', createdAt: '2026-09-16T00:00:00Z', actorUserId: 'two' },
-  { id: 'invalid', createdAt: 'bad-date', actorUserId: 'one' },
+  { id: 'yesterday', createdAt: '2026-09-15T14:59:59Z', actorUserId: 'one', actionType: 'contract_create' },
+  { id: 'midnight', createdAt: '2026-09-15T15:00:00Z', actorUserId: 'one', actionType: 'contract_create', success: true, ipAddress: 'private', sessionId: 'private' },
+  { id: 'other', createdAt: '2026-09-16T00:00:00Z', actorUserId: 'two', actionType: 'termination_create' },
+  { id: 'invalid', createdAt: 'bad-date', actorUserId: 'one', actionType: 'contract_create' },
+  ...['login', 'logout', 'dashboard_put', 'contract_update'].map(actionType => ({
+    id: actionType, createdAt: '2026-09-16T00:00:00Z', actorUserId: 'one', actionType,
+  })),
 ]
 test('Korean midnight boundary and own-record permissions', () => {
   const result = api.dailyActivityRows(rows, 'one', false, now)
   assert.equal(result.length, 1)
   assert.equal(result[0].id, 'midnight')
-  assert.equal(result[0].label, '로그인')
+  assert.equal(result[0].label, '신규계약 등록 · 성공')
   assert.equal(result[0].ipAddress, undefined)
   assert.equal(result[0].sessionId, undefined)
 })
@@ -27,6 +30,9 @@ test('authorized daily records are newest first', () => {
   const result = api.dailyActivityRows(rows, 'one', true, now)
   assert.equal(result.length, 2)
   assert.equal(result[0].id, 'other')
+})
+test('admin and daily activity share a registration-only filter', () => {
+  assert.deepEqual(rows.filter(api.isRegistrationActivity).map(row => row.id), ['yesterday', 'midnight', 'other', 'invalid'])
 })
 test('panel payload is bounded to 100 rows', () => {
   assert.equal(api.dailyActivityRows(Array.from({ length: 120 }, (_, id) => ({ ...rows[1], id: String(id) })), 'one', true, now).length, 100)
@@ -50,7 +56,10 @@ test('contract activity shows the customer ID, outcome and reason without leakin
   }
   const [result] = api.dailyActivityRows([row], 'one', false, now)
   assert.equal(result.label, 'E230557 해지 등록 · 실패')
+  assert.equal(result.title, 'E230557 해지 등록')
+  assert.equal(result.outcome, '실패')
   assert.equal(result.detail, '흥국증권 · 중복 고객번호')
   assert.equal(result.sessionId, undefined)
   assert.equal(api.contractActivityDisplay({ ...row, success: true }).label, 'E230557 해지 등록 · 성공')
+  assert.equal(api.contractActivityDisplay({ ...row, afterValue: '{"outcome":"저장 결과 미확인"}' }).outcome, '저장 결과 미확인')
 })

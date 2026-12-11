@@ -9924,7 +9924,7 @@ export function DashboardShell({
                   </div>
                 </div>
                 </> : <>
-                  <div className="mb-2 text-[11px] font-semibold text-slate-500">오늘 · {activityScope === "all" ? "전체 활동" : "내 활동"} · 최근 {dailyActivities.length}건</div>
+                  <div className="mb-2 text-[11px] font-semibold text-slate-500">오늘 · {activityScope === "all" ? "전체 등록 기록" : "내 등록 기록"} · 최근 {dailyActivities.length}건</div>
                   {dailyActivities.length ? dailyActivities.map(activity => (
                     <div key={activity.id} className="border-b border-slate-100 py-2 last:border-0">
                       <div className="flex min-w-0 items-center justify-between gap-2 text-[11px]">
@@ -9934,7 +9934,7 @@ export function DashboardShell({
                       <div className={`mt-0.5 break-words text-[12px] ${activity.success ? "text-slate-600" : "text-rose-600"}`}>{activity.label}</div>
                       {activity.detail && <div className="mt-0.5 break-words text-[11px] text-slate-600">{activity.detail}</div>}
                     </div>
-                  )) : <p className="py-5 text-center text-[12px] text-slate-400">오늘 기록된 활동이 없습니다.</p>}
+                  )) : <p className="py-5 text-center text-[12px] text-slate-500">오늘 기록된 신규계약·해지 등록이 없습니다.</p>}
                 </>}
                 </div>
               </div>
