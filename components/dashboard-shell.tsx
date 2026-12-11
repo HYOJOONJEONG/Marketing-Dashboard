@@ -10432,6 +10432,9 @@ export function DashboardShell({
             </div>
           )}
 
+          {canViewContractSnapshots && (view === "contracts" || view === "termination") && (
+            <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"} canUpload={canEditContracts} />
+          )}
           {view === "contracts" && (
             <div className={`${cardClass} p-5`}>
               <div className="mb-3 flex items-center justify-between">
@@ -10452,9 +10455,6 @@ export function DashboardShell({
                       {contractMonthRows.map((chunk, rowIndex) => (
                         <tbody key={`contract-month-block-${rowIndex}`}>
                           <tr>
-          {canViewContractSnapshots && (view === "contracts" || view === "termination") && (
-            <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"} canUpload={canEditContracts} />
-          )}
                             {chunk.map((row) => {
                               const isCurrent = row.sortKey === currentMonthKey
                               return (
