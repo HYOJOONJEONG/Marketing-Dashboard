@@ -10439,8 +10439,10 @@ export function DashboardShell({
             </div>
           )}
 
-          {canViewContractSnapshots && (view === "contracts" || view === "termination") && (
-            <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"} canUpload={canEditContracts} />
+          {((view === "contracts" && canViewContracts) || (view === "termination" && canViewTermination)) && (
+            <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"}
+              canViewArchives={canViewContractSnapshots} canUpload={canViewContractSnapshots && canEditContracts}
+              currentRows={view === "contracts" ? { contracts: sortedContracts } : { termination: terminationItems, hold: filteredHoldItems }} />
           )}
           {view === "contracts" && (
             <div className={`${cardClass} p-5`}>

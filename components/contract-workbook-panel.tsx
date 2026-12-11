@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Download, FileSpreadsheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import type { ArchiveKind, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
+import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
 import { groupSnapshotsByWeek } from "@/lib/contract-snapshot-weeks"
 
 const endpoint = "/api/contract-workbooks"
@@ -32,11 +32,32 @@ const values = (row: ContractSnapshot["sheets"]["contracts"][number], kind: Arch
   [row.code, row.company, row.department, row.industry, row.month, row.owner, row.status, row.replacement, row.note,
     ...(kind === "contracts" ? [] : [row.receivedDate || "", (kind === "termination" ? row.penalty : row.endDate) || ""])]
 
-export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: boolean; initialKind: ArchiveKind }) {
+const asText = (value: unknown) => String(value ?? "")
+function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): ArchiveRow {
+  const contract = kind === "contracts"
+  return {
+    code: asText(contract ? row.idCode : row.customerId), company: asText(row.companyName),
+    department: asText(row.departmentName), industry: asText(row.industry),
+    month: asText(contract ? row.contractMonth : kind === "hold" ? row.startDate : row.terminationDate),
+    owner: asText(contract ? row.recommender : row.manager),
+    status: contract ? asText(row.documentStatus) : kind === "hold" ? "청구보류" : "해지 진행",
+    replacement: contract ? asText(row.replacementType) : "",
+    note: [contract ? "" : asText(row.reason), asText(row.note)].filter(Boolean).join(" · "),
+    receivedDate: asText(row.receivedDate), endDate: asText(row.endDate), penalty: asText(row.penalty),
+  }
+}
+
+export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows }: {
+  canUpload: boolean
+  canViewArchives: boolean
+  initialKind: "contracts" | "termination"
+  currentRows: Partial<Record<ArchiveKind, Record<string, unknown>[]>>
+}) {
+  const contextTabs = tabs.filter(([key]) => initialKind === "contracts" ? key === "contracts" : key !== "contracts")
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<"upload" | "download">("download")
-  const [kind, setKind] = useState(initialKind)
+  const [kind, setKind] = useState<ArchiveKind>(initialKind)
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([])
   const [selected, setSelected] = useState<Record<string, ContractSnapshot>>({})
   const [loadingId, setLoadingId] = useState("")
@@ -52,7 +73,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
   const [notice, setNotice] = useState("")
 
   useEffect(() => {
-    if (!open || mode !== "download") return
+    if (!open || mode !== "download" || !canViewArchives) return
     const controller = new AbortController()
     setHistoryLoading(true)
     fetch(endpoint, { cache: "no-store", signal: controller.signal })
@@ -60,12 +81,12 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
       .then(body => setSnapshots(body.snapshots))
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
       .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false) })
-    if (canUpload) fetch(`${endpoint}?id=carryover-corrections`, { cache: "no-store", signal: controller.signal })
+    if (canUpload && initialKind === "contracts") fetch(`${endpoint}?id=carryover-corrections`, { cache: "no-store", signal: controller.signal })
       .then(responseData<{ candidates: Preview["carryovers"] }>)
       .then(body => setCorrections(body.candidates))
       .catch(() => {})
     return () => controller.abort()
-  }, [open, mode, canUpload])
+  }, [open, mode, canUpload, canViewArchives, initialKind])
 
   async function correctCarryovers() {
     if (!window.confirm(`선택한 ${correctionCodes.length}건을 신규계약 리스트에 추가하고, 올해 유형분석의 기존 이월 행만 취소할까요?`)) return
@@ -137,22 +158,23 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
     finally { setLoadingId("") }
   }
 
-  async function download(snapshot: ContractSnapshot, list?: ArchiveKind) {
+  async function download(rows: ArchiveRow[], list: ArchiveKind, snapshotAt?: string) {
     try {
       const { buildWorksheetsXlsx } = await import("@/lib/contract-activity-xlsx")
-      const exportTabs = list ? tabs.filter(([key]) => key === list) : tabs
-      const data = buildWorksheetsXlsx(exportTabs.map(([key, title]) => ({
+      const title = tabs.find(([key]) => key === list)?.[1] ?? "계약"
+      const data = buildWorksheetsXlsx([{
         name: title,
-        values: [[...fields, ...extraFields[key]], ...snapshot.sheets[key].map(row => values(row, key))],
-        widths: [16, 27, 28, 16, 18, 15, 15, 14, 40, ...extraFields[key].map(() => 17)],
-      })))
+        values: [[...fields, ...extraFields[list]], ...rows.map(row => values(row, list))],
+        widths: [16, 27, 28, 16, 18, 15, 15, 14, 40, ...extraFields[list].map(() => 17)],
+      }])
       const url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }))
       const link = document.createElement("a")
       link.href = url
-      link.download = `${list ? exportTabs[0][1] : "계약"}_스냅샷_${snapshot.at.slice(0, 19).replace(/:/g, "-")}.xlsx`
+      const stamp = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul" }).format(snapshotAt ? new Date(snapshotAt) : new Date()).replace(/:/g, "-").replace(" ", "_")
+      link.download = `${title}_${snapshotAt ? "스냅샷" : "현재목록"}_${stamp}.xlsx`
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch { setError("스냅샷 엑셀을 만들지 못했습니다.") }
+    } catch { setError("엑셀을 만들지 못했습니다.") }
   }
 
   return <Dialog open={open} onOpenChange={setOpen}>
@@ -163,7 +185,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
     </div>
     <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-4xl">
       <header className="border-b border-slate-200 px-5 pb-3 pt-5 pr-12">
-        <DialogTitle>계약 엑셀</DialogTitle>
+        <DialogTitle>{initialKind === "contracts" ? "신규계약 엑셀" : "해지 진행사항 엑셀"}</DialogTitle>
         <DialogDescription className="sr-only">계약 엑셀 올리기 및 주차별 스냅샷 내리기</DialogDescription>
         <div className="mt-4 flex gap-2" aria-label="엑셀 작업">
           {canUpload && <button type="button" className={`${button} ${mode === "upload" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "upload"} disabled={busy} onClick={() => { if (mode !== "upload") { setReplacement(null); setPreview(null); setFile(null) }; setError(""); setMode("upload") }}>
@@ -212,6 +234,14 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
           </div>}
         </div> : <div className="space-y-3">
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
+          <div className="space-y-2 border-b border-slate-200 pb-3">
+            <h3 className="text-sm font-semibold text-slate-900">현재 대시보드 목록</h3>
+            <div className="flex flex-wrap gap-2">
+              {contextTabs.map(([key, title]) => <button className={button} type="button" key={key} onClick={() => void download((currentRows[key] ?? []).map(row => liveExportRow(row, key)), key)}>
+                <Download size={15} aria-hidden="true" /> {title} 다운로드 ({currentRows[key]?.length ?? 0}건)
+              </button>)}
+            </div>
+          </div>
           {canUpload && corrections.length > 0 && <fieldset className="space-y-1 border-b border-slate-200 pb-3 text-sm">
             <legend className="font-semibold">신규계약 리스트로 이월 정정</legend>
             {corrections.map(row => <label key={row.code} className="flex min-h-8 items-center gap-2">
@@ -222,9 +252,11 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
             </label>)}
             <button type="button" className={button} disabled={busy || !correctionCodes.length} onClick={() => void correctCarryovers()}>선택 건 정정</button>
           </fieldset>}
-          <div className="flex flex-wrap gap-2" aria-label="내려받을 목록">
-            {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={kind === key} className={`${button} ${kind === key ? "border-blue-600 text-blue-700" : ""}`} onClick={() => setKind(key)}>{title}</button>)}
-          </div>
+          {canViewArchives && <>
+          <h3 className="text-sm font-semibold text-slate-900">과거 스냅샷</h3>
+          {contextTabs.length > 1 && <div className="flex flex-wrap gap-2" aria-label="과거 스냅샷 목록">
+            {contextTabs.map(([key, title]) => <button type="button" key={key} aria-pressed={kind === key} className={`${button} ${kind === key ? "border-blue-600 text-blue-700" : ""}`} onClick={() => setKind(key)}>{title}</button>)}
+          </div>}
           {historyLoading && <p role="status" className="text-sm">주차별 목록 불러오는 중…</p>}
           {!historyLoading && snapshots.length === 0 && !error && <p className="py-2 text-sm text-slate-500">저장된 스냅샷이 없습니다.</p>}
           {groupSnapshotsByWeek(snapshots).map(week => <section key={week.key} className="border-t border-slate-200 pt-3" aria-label={week.label}>
@@ -246,8 +278,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <span className="text-slate-600">{snapshot.sources[kind] === "excel" ? "업로드한 엑셀" : "저장 당시 목록"}</span>
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className={button} onClick={() => void download(snapshot, kind)}><Download size={15} aria-hidden="true" /> 이 목록 다운로드</button>
-                        <button type="button" className={button} onClick={() => void download(snapshot)}>3개 목록 한 번에</button>
+                        <button type="button" className={button} onClick={() => void download(snapshot.sheets[kind], kind, snapshot.at)}><Download size={15} aria-hidden="true" /> 스냅샷 다운로드</button>
                       </div>
                     </div>
                     {snapshot.sheets[kind].length ? <div className="max-h-56 overflow-auto rounded-md border border-slate-200">
@@ -261,6 +292,7 @@ export function ContractWorkbookPanel({ canUpload, initialKind }: { canUpload: b
               })}
             </ul>
           </section>)}
+          </>}
         </div>}
       </div>
     </DialogContent>
