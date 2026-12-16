@@ -1,10 +1,10 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Download, FileSpreadsheet, Trash2, Upload } from "lucide-react"
+import { Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
-import { groupSnapshotsByWeek } from "@/lib/contract-snapshot-weeks"
+import { groupSnapshotsByWeek, snapshotWeek } from "@/lib/contract-snapshot-weeks"
 
 const endpoint = "/api/contract-workbooks"
 const tabs = [
@@ -47,6 +47,143 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
     note: [contract ? "" : asText(row.reason), asText(row.note)].filter(Boolean).join(" · "),
     receivedDate: asText(row.receivedDate), endDate: asText(row.endDate), penalty: asText(row.penalty),
   }
+}
+
+type HistorySheet = { id: string; at: string; updatedAt?: string; count: number; rows?: ArchiveRow[] }
+const sheetColumns: Record<ArchiveKind, [keyof ArchiveRow, string][]> = {
+  contracts: [["company","회사명"],["department","부서"],["code","ID"],["industry","업종"],["month","계약월"],["status","계약서 회수"],["owner","권유자"],["replacement","대체여부"],["note","비고"]],
+  termination: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","해지일"],["penalty","위약금"],["note","해지 사유 · 비고"]],
+  hold: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","시작일"],["endDate","종료일"],["note","보류 사유 · 비고"]],
+}
+
+function saveWorkbook(data: Uint8Array, filename: string) {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }))
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function HistoryGrid({ kind }: { kind: ArchiveKind }) {
+  const [history, setHistory] = useState<HistorySheet[]>([])
+  const [id, setId] = useState("")
+  const cache = useRef(new Map<string, HistorySheet>())
+  const [active, setActive] = useState<HistorySheet>()
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(false)
+  const [scope, setScope] = useState("")
+  const [query, setQuery] = useState("")
+  const [owner, setOwner] = useState("")
+  const [error, setError] = useState("")
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (id && cache.current.has(id)) return
+    const controller = new AbortController()
+    setError("")
+    const url = endpoint + "?sheet=" + kind + (id ? "&id=" + encodeURIComponent(id) : "")
+    fetch(url, { cache: "no-store", signal: controller.signal })
+      .then(responseData<{ sheets: HistorySheet[]; scope: string }>)
+      .then(({ sheets, scope }) => {
+        if (controller.signal.aborted) return
+        setScope(scope)
+        const sheet = sheets[0]
+        if (id && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 창을 다시 열어주세요.")
+        if (sheet?.rows) {
+          cache.current.set(sheet.id, sheet)
+          setActive(sheet)
+          if (cache.current.size > 8) cache.current.delete(cache.current.keys().next().value!)
+        }
+        if (!id) setId(sheet?.id ?? "")
+        const summary = (item: HistorySheet) => ({ ...item, rows: undefined })
+        setHistory(prev => id ? prev.map(item => item.id === id ? summary(sheet) : item) : sheets.map(summary))
+      })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
+    return () => controller.abort()
+  }, [kind, id, retry])
+  const rows = active?.id === id ? active.rows ?? [] : []
+  const columns = sheetColumns[kind]
+  const term = query.trim().toLowerCase()
+  const visible = rows.map((row,i) => ({row, no:i+1})).filter(({row}) =>
+    (!owner || owner === row.owner) && (!term || columns.some(([key]) => String(row[key] ?? "").toLowerCase().includes(term))))
+  async function exportSheet() {
+    if (!active || !visible.length) return
+    setExporting(true)
+    setExportError(false)
+    try {
+      const { buildWorksheetsXlsx } = await import("@/lib/contract-activity-xlsx")
+      const title = tabs.find(([key]) => key === kind)![1]
+      const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "medium" })
+        .format(new Date(active.at)).replace(/:/g, "-").replace(" ", "_")
+      const data = buildWorksheetsXlsx([{
+        name: title,
+        values: [["No.", ...columns.map(([,label]) => label)], ...visible.map(({no,row}) =>
+          [String(no), ...columns.map(([key]) => asText(row[key]))])],
+        widths: [8, ...columns.map(([key]) => key === "note" ? 42 : key === "company" || key === "department" ? 28 : 16)],
+      }])
+      saveWorkbook(data, `${title}_과거시트_${stamp}${term || owner ? "_필터" : ""}.xlsx`)
+    } catch { setExportError(true) }
+    finally { setExporting(false) }
+  }
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
+      <strong>{active?.id === id && snapshotWeek(active.at)?.label}</strong>
+      {scope && <span className="text-slate-600">{scope === "own" ? "본인 담당" : scope === "team" ? "팀 담당" : "전체"} · {visible.length} / {rows.length}건</span>}
+      {active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
+      <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
+        <option value="">담당자 전체</option>
+        {Array.from(new Set(rows.map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
+      </select>
+      <input type="search" aria-label="시트 검색" placeholder="고객번호, 회사명, 부서 검색" className="h-9 min-w-0 max-w-full rounded border px-3" value={query} onChange={e=>setQuery(e.target.value)} />
+      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={exporting || !visible.length} onClick={exportSheet}>
+        <Download size={16} aria-hidden="true"/>{exporting ? "준비 중" : `${term || owner ? "검색 결과" : "시트"} 다운로드 (${visible.length}건)`}
+      </button>
+      {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
+    </div>
+    <div key={id} className="min-h-0 flex-1 overflow-auto overscroll-contain">
+      {error ? <p role="alert" className="p-5">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>
+      : !scope || (id && active?.id !== id) ? <p role="status" className="p-5">시트 불러오는 중…</p>
+      : !visible.length ? <p className="p-5">{!history.length ? "업로드한 시트가 없습니다." : "조회 조건에 해당하는 행이 없습니다."}</p>
+      : <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm">
+        <thead className="sticky top-0 z-10 bg-slate-100"><tr>{["No.",...columns.map(c=>c[1])].map((label,i)=>
+          <th scope="col" key={label} className={`border-b border-r bg-slate-100 px-3 py-2 ${i===0?"sticky left-0":""}`}>{label}</th>)}</tr></thead>
+        <tbody>{visible.map(({row,no})=><tr key={no} className="text-slate-800 hover:bg-emerald-50">
+          <th scope="row" className="sticky left-0 border-b border-r bg-slate-50 px-3 text-right font-normal tabular-nums text-slate-500">{no}</th>
+          {columns.map(([key])=><td key={key} className={`border-b border-r border-slate-200 px-3 py-2 ${key==="code"?"font-medium tabular-nums text-blue-800":key==="penalty"?"text-right tabular-nums":""}`}>{row[key]}</td>)}
+        </tr>)}</tbody>
+      </table>}
+    </div>
+    <div className="flex shrink-0 overflow-x-auto border-t bg-slate-100" role="group" aria-label="업로드 일시">
+      {history.map(item=><button type="button" key={item.id} aria-pressed={item.id===id}
+        onClick={event=>{if(item.id!==id){
+          event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"})
+          const cached = cache.current.get(item.id)
+          if (cached) {
+            cache.current.delete(item.id)
+            cache.current.set(item.id, cached)
+          }
+          setError("");setExportError(false);setActive(cached);setId(item.id);setOwner("")
+        }}}
+        className="shrink-0 border-r border-b-2 border-b-transparent px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
+        {date.format(new Date(item.at))} · {item.count}건
+      </button>)}
+    </div>
+  </div>
+}
+
+function HistoryViewer({ initialKind }: { initialKind: "contracts" | "termination" }) {
+  const [kind, setKind] = useState<ArchiveKind>(initialKind)
+  return <Dialog>
+    <DialogTrigger asChild><button type="button" className={button}><Sheet size={16}/> 과거 시트 보기</button></DialogTrigger>
+    <DialogContent className="flex h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[94vw]">
+      <header className="flex flex-wrap items-center gap-3 border-b py-3 pl-4 pr-12">
+        <DialogTitle>{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} · 과거 시트</DialogTitle>
+        <DialogDescription>읽기 전용</DialogDescription>
+        {initialKind === "termination" && tabs.slice(1).map(([key,label])=><button type="button" key={key} className={button+" aria-pressed:bg-blue-50 aria-pressed:text-blue-700"} aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
+      </header>
+      <HistoryGrid kind={kind} key={kind}/>
+    </DialogContent>
+  </Dialog>
 }
 
 export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows, onPendingSaved, saving }: {
@@ -174,18 +311,14 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         values: [[...fields, ...extraFields[list]], ...rows.map(row => values(row, list))],
         widths: [16, 27, 28, 16, 18, 15, 15, 14, 40, ...extraFields[list].map(() => 17)],
       }])
-      const url = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }))
-      const link = document.createElement("a")
-      link.href = url
       const stamp = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul" }).format(snapshotAt ? new Date(snapshotAt) : new Date()).replace(/:/g, "-").replace(" ", "_")
-      link.download = `${title}_${snapshotAt ? "스냅샷" : "현재목록"}_${stamp}.xlsx`
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      saveWorkbook(data, `${title}_${snapshotAt ? "스냅샷" : "현재목록"}_${stamp}.xlsx`)
     } catch { setError("엑셀을 만들지 못했습니다.") }
   }
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <div className="mb-3 flex justify-end">
+    <div className="mb-3 flex justify-end gap-2">
+      <HistoryViewer initialKind={initialKind} />
       <DialogTrigger asChild>
         <button type="button" className={button}><FileSpreadsheet size={16} aria-hidden="true" /> 엑셀</button>
       </DialogTrigger>

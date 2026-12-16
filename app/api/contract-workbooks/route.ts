@@ -29,6 +29,32 @@ async function authorize(edit = false) {
 }
 
 export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams
+  const kind = params.get("sheet")
+  if (kind === "contracts" || kind === "termination" || kind === "hold") {
+    const auth = await requireApiPermission(kind === "contracts" ? "newContractsList" : "terminationManagement", "view")
+    if (!auth.ok) return auth.response
+    const { user, state, permissionIndex } = auth.context
+    const scope = kind === "contracts" ? getContractAccessScope(user, permissionIndex) : "all"
+    // Archived workbooks identify owners by name only. Never guess between namesakes.
+    const allowed = new Set(state.users.filter(person => !person.deletedAt &&
+      (scope === "team" ? person.teamId === user.teamId : person.id === user.id) &&
+      person.name.trim() && state.users.filter(other => other.name.trim() === person.name.trim()).length === 1
+    ).map(person => person.name.trim()))
+    try {
+      const id = params.get("id")
+      const history = (await readContractUploadSnapshots()).filter(item =>
+        !item.deletedAt && item.sources[kind] === "excel" && (!id || item.id === id))
+      history.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
+      const sheets = history.map((item, index) => {
+        const rows = scope === "all" ? item.sheets[kind] : item.sheets[kind].filter(row => allowed.has(row.owner.trim()))
+        return { id: item.id, at: item.at, updatedAt: item.updatedAt, count: rows.length, rows: index === 0 ? rows : undefined }
+      })
+      return json({ sheets, scope })
+    } catch {
+      return json({ error: "과거 시트를 불러오지 못했습니다." }, 503)
+    }
+  }
   const auth = await authorize()
   if (!auth.ok) return auth.response
   try {
