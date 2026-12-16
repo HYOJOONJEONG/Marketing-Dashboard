@@ -35,7 +35,10 @@ export async function GET(request: Request) {
     const auth = await requireApiPermission(kind === "contracts" ? "newContractsList" : "terminationManagement", "view")
     if (!auth.ok) return auth.response
     const { user, state, permissionIndex } = auth.context
-    const scope = kind === "contracts" ? getContractAccessScope(user, permissionIndex) : "all"
+    // Only the read-only sheet viewer and its client-side export share this exception.
+    const scope = kind === "contracts" && user.loginId !== "이홍민"
+      ? getContractAccessScope(user, permissionIndex)
+      : "all"
     // Archived workbooks identify owners by name only. Never guess between namesakes.
     const allowed = new Set(state.users.filter(person => !person.deletedAt &&
       (scope === "team" ? person.teamId === user.teamId : person.id === user.id) &&
