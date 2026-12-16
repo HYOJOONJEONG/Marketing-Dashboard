@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import path from "path"
 import { NextResponse } from "next/server"
 import { requireAnyApiPermission, requireApiPermission } from "@/lib/auth/server"
-import { readDashboardState, readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
+import { readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
 import seedOptionsMock from "@/data/options-dashboard.mock.json"
 import lmeFreeSeedRecords from "@/data/lme-free-options.seed.json"
 import { buildOptionLabels, filterConfirmedOptions } from "@/lib/option-termination"
@@ -19,6 +19,13 @@ const CATEGORY_LABELS: Record<string, string> = {
   SIGNAGE: "전광판",
   API: "API",
   SOFR: "SOFR",
+  M365: "M365",
+}
+
+function optionCategories(mock: any) {
+  const categories = mock.categories || []
+  return categories.some((cat: any) => cat.category_code === "M365") ? categories :
+    [...categories, { category_code: "M365", category_name_ko: "M365", display_order: 100 }]
 }
 
 const INDEX_COUNTABLE_SUB_TYPES = new Set([
@@ -830,7 +837,7 @@ async function loadAppStateIndustryMap() {
     return new Map(industryMapCache.value)
   }
   try {
-    const appState = (await readDashboardState<any>(APP_STATE_PATH)) || {}
+    const appState = (await readDashboardStateSlices<any>(["contracts", "collection"], APP_STATE_PATH)) || {}
     const map = new Map<string, string>()
     const put = (company: unknown, industry: unknown) => {
       const companyName = normalizeCompanyKey(company)
@@ -873,6 +880,11 @@ function buildCounts(records: any[], categories: any[]) {
   }
   for (const cat of categories) {
     const code = cat.category_code
+    if (code === "M365") {
+      counts[code] = new Set(active.filter(row => normalizeCategoryCode(row.category_code) === code)
+        .map(row => normalizeOptionUserId(row.user_id)).filter(Boolean)).size
+      continue
+    }
     if (code === "BOND") {
       // 해외채권은 동일 사용자ID가 여러 행에 있을 수 있으므로 엑셀/상세목록의 행 건수 기준으로 집계합니다.
       counts[code] = contractRecords.filter((row) => normalizeCategoryCode(row.category_code) === code).length
@@ -926,7 +938,9 @@ export async function GET(req: Request) {
   const includeRecords = searchParams.get("includeRecords") !== "0"
 
   try {
-    const mock = await loadMock()
+    const [mock, dashboard] = await Promise.all([
+      loadMock(), labelsOnly ? undefined : readDashboardStateSlices<any>(["termination"], APP_STATE_PATH),
+    ])
     if (labelsOnly) {
       return NextResponse.json({
         labels: buildOptionLabels(mock.optionRecords || [], CATEGORY_LABELS),
@@ -938,7 +952,7 @@ export async function GET(req: Request) {
     const sofrHydrated = await hydrateSofrFromBundledMockIfNewer(mock)
     const indexHydrated = await hydrateIndexFromBundledMockIfMissing(mock)
     const lmeFreeSeeded = hydrateLmeFreeSeedOnce(mock)
-    if (privacyScrubbed || sofrNormalized || sofrHydrated || indexHydrated || lmeFreeSeeded) {
+    if (searchParams.get("readOnly") !== "1" && (privacyScrubbed || sofrNormalized || sofrHydrated || indexHydrated || lmeFreeSeeded)) {
       await writeOptionsMock(mock, {
         menuLabel: "유료 옵션 정보 현황",
         changeLabel: lmeFreeSeeded
@@ -950,11 +964,10 @@ export async function GET(req: Request) {
             : "옵션 개인정보 필드 정리",
       })
     }
-    const categories = (mock.categories || []).map((cat: any) => ({
+    const categories = optionCategories(mock).map((cat: any) => ({
       ...cat,
       category_name_ko: cat.category_name_ko || CATEGORY_LABELS[cat.category_code] || cat.category_code,
     }))
-    const dashboard = await readDashboardStateSlices<any>(["termination"], APP_STATE_PATH)
     const optionRecordsRaw = filterConfirmedOptions(mock.optionRecords || [], dashboard?.termination)
     const computedCounts = buildCounts(optionRecordsRaw, categories)
     const historyCounts = mock.historyCounts || []
@@ -1045,8 +1058,8 @@ export async function POST(req: Request) {
     const action = payload?.action
     const mock = await loadMock()
     scrubOptionPrivacyFields(mock)
-    const appStateIndustryMap = await loadAppStateIndustryMap()
-    const categories = mock.categories || []
+    const appStateIndustryMap = action === "upsert" ? await loadAppStateIndustryMap() : new Map<string, string>()
+    const categories = optionCategories(mock)
     const optionRecords = mock.optionRecords || []
     const companyIndustryMap = buildCompanyIndustryMap(optionRecords)
     for (const [company, industry] of appStateIndustryMap.entries()) {
@@ -1062,6 +1075,17 @@ export async function POST(req: Request) {
       affectedCategoryCode = categoryCode
       affectedIdKind = idKind
       const normalizedUserId = normalizeOptionUserId(record.user_id || record.apply_ids)
+      if (categoryCode === "M365") {
+        if (!String(record.company_name || "").trim() || !normalizedUserId ||
+            normalizedUserId !== String(record.user_id || "").trim().toUpperCase() || /[\s,;/]/.test(normalizedUserId)) {
+          return NextResponse.json({ ok: false, error: "회사명과 사용자 ID 한 개를 입력해주세요." }, { status: 400 })
+        }
+        if (optionRecords.some((row: any) => normalizeCategoryCode(row.category_code) === "M365" &&
+            getOptionIdKind(row) === idKind && (!record.record_id || row.record_id !== record.record_id) &&
+            normalizeOptionUserId(row.user_id) === normalizedUserId)) {
+          return NextResponse.json({ ok: false, error: "같은 구분에 이미 등록된 M365 ID입니다." }, { status: 409 })
+        }
+      }
       const recordId =
         categoryCode === "SOFR" && normalizedUserId
           ? idKind === "contract"
@@ -1100,9 +1124,9 @@ export async function POST(req: Request) {
         category_name_ko: categoryLabel,
         sub_type: resolvedIndustry,
         industry: resolvedIndustry,
-        user_id: categoryCode === "SOFR" ? normalizedUserId : record.user_id,
+        user_id: categoryCode === "SOFR" || categoryCode === "M365" ? normalizedUserId : record.user_id,
         apply_count: categoryCode === "SOFR" ? "1" : record.apply_count,
-        apply_ids: categoryCode === "SOFR" ? normalizedUserId : record.apply_ids,
+        apply_ids: categoryCode === "SOFR" || categoryCode === "M365" ? normalizedUserId : record.apply_ids,
         status: normalizeStatus(record.status),
         is_active: Number(record.is_active ?? 1),
       }
@@ -1180,6 +1204,7 @@ export async function POST(req: Request) {
 
     const nextMock = {
       ...mock,
+      categories,
       optionRecords: finalOptionRecords,
       seedCounts,
       historyCounts,

@@ -978,7 +978,7 @@ const paidOptionInfoColumns = [
   },
 ] as const
 
-const paidOptionOrderedTitles = ["해외채권", "해외지수", "해외종목", "LME", "전광판", "SOFR"] as const
+const paidOptionOrderedTitles = ["해외채권", "해외지수", "해외종목", "LME", "전광판", "SOFR", "M365"] as const
 const paidOptionTitleByCode: Record<string, string> = {
   BOND: "해외채권",
   INDEX: "해외지수",
@@ -987,6 +987,7 @@ const paidOptionTitleByCode: Record<string, string> = {
   SIGNAGE: "전광판",
   API: "API",
   SOFR: "SOFR",
+  M365: "M365",
 }
 
 function normalizePaidOptionTitle(text: unknown, fallback = "") {
@@ -1027,7 +1028,7 @@ function buildPaidOptionInfoColumns(columns: any[]) {
     sourceByTitle.set(title, column)
   })
 
-  return paidOptionOrderedTitles.map((title, index) => {
+  return paidOptionOrderedTitles.filter(title => title !== "M365" || sourceByTitle.has(title)).map((title, index) => {
     const fromSource = sourceByTitle.get(title) || {}
     const fromBase = baseByTitle.get(title) || {}
     const sourceRows = title === "해외지수" ? fromBase?.rows : fromSource?.rows
@@ -1174,7 +1175,9 @@ function getPaidOptionRecordCountByCode(records: any[]) {
     if (!isContractPaidOptionRecord(record)) return
     const code = String(record?.category_code || "").trim().toUpperCase()
     if (!code || code === "API") return
-    byCode.set(code, [...(byCode.get(code) || []), record])
+    if (code === "M365") return // Use the server's unique active paid ID count.
+    if (!byCode.has(code)) byCode.set(code, [])
+    byCode.get(code)!.push(record)
   })
 
   const countByCode = new Map<string, number>()
@@ -1217,7 +1220,11 @@ function applyOptionDashboardPayloadToPaidOptionColumns(columns: any[], payload:
       count_value: count,
     })
   })
-  return applySeedTotalsToPaidOptionColumns(columns, cardsWithRecordCounts)
+  const source = buildPaidOptionInfoColumns(columns)
+  if (existingCodes.has("M365") && !source.some(column => column.title === "M365")) {
+    source.push({ id: "paid-option-m365", title: "M365", total: "0건", rows: [] })
+  }
+  return applySeedTotalsToPaidOptionColumns(source, cardsWithRecordCounts)
 }
 
 function buildTerminationOverviewRows(rows: any[]) {
@@ -5685,7 +5692,7 @@ export function DashboardShell({
   async function reloadPaidOptionInfo() {
     setPaidOptionImportStatus("불러오는 중...")
     try {
-      const response = await fetch(`/api/options?basis=seed&category=all&activeOnly=1&includeRecords=1&refresh=1&t=${Date.now()}`, {
+      const response = await fetch(`/api/options?basis=seed&category=all&activeOnly=1&includeRecords=1&refresh=1&readOnly=1&t=${Date.now()}`, {
         cache: "no-store",
       })
       if (!response.ok) {

@@ -19,7 +19,7 @@ function normalizeOptionIdKind(value: unknown): OptionIdKind {
   return "contract"
 }
 
-export function OptionDashboardPage() {
+export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [basis, setBasis] = useState<"seed" | "latest" | "date">("seed")
   const [date, setDate] = useState("")
@@ -32,7 +32,6 @@ export function OptionDashboardPage() {
     basis,
     date,
     category: categoryFilter,
-    search,
     refreshKey,
   })
 
@@ -195,4 +194,4 @@ export function OptionDashboardPage() {
       </div>
     </div>
   )
-}
+})

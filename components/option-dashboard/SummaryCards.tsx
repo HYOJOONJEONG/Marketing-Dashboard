@@ -14,12 +14,13 @@ const accentByCode: Record<string, string> = {
   LME: "bg-amber-500",
   SIGNAGE: "bg-cyan-500",
   SOFR: "bg-violet-500",
+  M365: "bg-green-600",
 }
 
 export function SummaryCards({ cards, activeCode, onSelect }: Props) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
-      <div className="grid gap-1.5 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid gap-1.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr))]">
       {cards.map((card) => {
         const isActive = activeCode === card.category_code
         const accentClass = accentByCode[card.category_code] || "bg-slate-400"
@@ -28,7 +29,8 @@ export function SummaryCards({ cards, activeCode, onSelect }: Props) {
             type="button"
             key={card.category_code}
             onClick={() => onSelect?.(card.category_code)}
-            className={`group flex h-14 w-full items-center justify-between gap-3 rounded-xl border px-3 text-left transition ${
+            aria-pressed={isActive}
+            className={`group flex h-14 w-full items-center justify-between gap-1 rounded-lg border px-2 text-left transition-colors ${
               isActive
                 ? "border-blue-300 bg-white text-slate-950 shadow-sm ring-1 ring-blue-100"
                 : "border-transparent bg-transparent text-slate-700 hover:border-slate-200 hover:bg-white"
@@ -44,7 +46,7 @@ export function SummaryCards({ cards, activeCode, onSelect }: Props) {
               <span className={`text-[20px] font-black leading-none ${isActive ? "text-slate-950" : "text-slate-800"}`}>
                 {card.count_value ?? 0}
               </span>
-              <span className="text-[11px] font-bold text-slate-400">건</span>
+              <span className="text-[11px] font-bold text-slate-500">{card.category_code === "M365" ? "대" : "건"}</span>
             </span>
           </button>
         )

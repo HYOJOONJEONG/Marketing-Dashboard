@@ -55,8 +55,6 @@ type Params = {
   refreshKey?: number
 }
 
-const responseCache = new Map<string, { timestamp: number; data: OptionDashboardResponse }>()
-
 function buildDetailQuery(params: Params) {
   const searchParams = new URLSearchParams()
   searchParams.set("basis", params.basis)
@@ -68,6 +66,7 @@ function buildDetailQuery(params: Params) {
 }
 
 export function useOptionDashboardData(params: Params) {
+  const responseCache = useMemo(() => new Map<string, OptionDashboardResponse>(), [params.refreshKey])
   const [data, setData] = useState<OptionDashboardResponse | null>(null)
   const [dataKey, setDataKey] = useState("")
   const [loading, setLoading] = useState(false)
@@ -84,7 +83,7 @@ export function useOptionDashboardData(params: Params) {
     let mounted = true
     const cached = responseCache.get(detailCacheKey)
     if (cached) {
-      setData(cached.data)
+      setData(cached)
       setDataKey(detailCacheKey)
     }
 
@@ -102,7 +101,8 @@ export function useOptionDashboardData(params: Params) {
       })
       .then((json) => {
         if (!mounted) return
-        responseCache.set(detailCacheKey, { timestamp: Date.now(), data: json })
+        if (responseCache.size >= 8) responseCache.delete(responseCache.keys().next().value ?? "")
+        responseCache.set(detailCacheKey, json)
         setData(json)
         setDataKey(detailCacheKey)
       })
@@ -120,7 +120,7 @@ export function useOptionDashboardData(params: Params) {
       mounted = false
       controller.abort()
     }
-  }, [detailCacheKey, detailQuery, params.refreshKey])
+  }, [detailCacheKey, detailQuery, responseCache])
 
   return { data, loading, detailLoading, error, isStale: Boolean(data && dataKey !== detailCacheKey) }
 }

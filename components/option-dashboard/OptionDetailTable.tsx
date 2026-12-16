@@ -149,7 +149,9 @@ export function OptionDetailTable({
 
   const isBondView = selectedCategoryCode === "BOND"
   const isSignageView = selectedCategoryCode === "SIGNAGE"
-  const isSofrView = selectedCategoryCode === "SOFR"
+  const isSingleIdView = selectedCategoryCode === "SOFR" || selectedCategoryCode === "M365"
+  const [limit, setLimit] = React.useState(60)
+  React.useEffect(() => setLimit(60), [selectedCategoryCode, idKind, search])
   const isStockView = selectedCategoryCode === "STOCK"
   const tableClass = tableBaseClass
   const actionColumnClass = isSignageView
@@ -246,7 +248,7 @@ export function OptionDetailTable({
             valueClass: "leading-4",
           },
         ]
-      : isSofrView
+      : isSingleIdView
         ? [
             { key: "row_no", label: "NO", headerClass: "w-14", cellClass: "whitespace-nowrap text-center" },
             { key: "request_date", label: "등록일", headerClass: "w-28", cellClass: "whitespace-nowrap text-center" },
@@ -323,7 +325,7 @@ export function OptionDetailTable({
       const rightRaw = String(right).trim()
       const leftNum = Number(leftRaw.replace(/[^0-9.-]/g, ""))
       const rightNum = Number(rightRaw.replace(/[^0-9.-]/g, ""))
-      if (leftRaw && rightRaw && !Number.isNaN(leftNum) && !Number.isNaN(rightNum)) {
+      if (/^-?[\d,.]+$/.test(leftRaw) && /^-?[\d,.]+$/.test(rightRaw) && !Number.isNaN(leftNum) && !Number.isNaN(rightNum)) {
         return sortDir === "asc" ? leftNum - rightNum : rightNum - leftNum
       }
       const text = String(left).localeCompare(String(right))
@@ -362,10 +364,10 @@ export function OptionDetailTable({
 
   const hasDuplicateUserId = React.useCallback(
     (userId: unknown, exceptRecordId?: string) => {
-      if (!isSofrView) return false
+      if (!isSingleIdView) return false
       return hasExistingUserId(userId, exceptRecordId)
     },
-    [hasExistingUserId, isSofrView],
+    [hasExistingUserId, isSingleIdView],
   )
 
   const newRecordDuplicateUserId =
@@ -772,7 +774,7 @@ export function OptionDetailTable({
                 ))}
               </select>
             </div>
-            <div className={isSofrView ? "col-span-3" : "col-span-2"}>
+            <div className={isSingleIdView ? "col-span-3" : "col-span-2"}>
               <div className={labelClass}>회사명</div>
               <input value={newRecord?.company_name || ""} onChange={(event) => handleNewChange("company_name", event.target.value)} placeholder="회사명" className={inputClass} />
             </div>
@@ -796,7 +798,7 @@ export function OptionDetailTable({
               <div className={labelClass}>청구월</div>
               <input value={newRecord?.billing_month || ""} onChange={(event) => handleNewChange("billing_month", event.target.value)} placeholder="청구월" className={inputClass} />
             </div>
-            {!isSofrView && (
+            {!isSingleIdView && (
               <div className="col-span-2">
                 <div className={labelClass}>상태</div>
                 <input value={newRecord?.status || ""} onChange={(event) => handleNewChange("status", event.target.value)} placeholder="상태" className={inputClass} />
@@ -876,7 +878,7 @@ export function OptionDetailTable({
                 </td>
               </tr>
             ) : (
-              sortedRecords.map((row, index) => {
+              sortedRecords.slice(0, limit).map((row, index) => {
                 const isEditing = editingId && row.record_id === editingId
                 const rowKey = getRecordRowKey(row, index)
                 const rowUserId = normalizeUserId(row.user_id)
@@ -1038,6 +1040,12 @@ export function OptionDetailTable({
           </tbody>
         </table>
       </div>
+      {sortedRecords.length > limit && (
+        <div className="flex justify-center gap-5 text-sm font-semibold text-blue-700">
+          <button type="button" className="py-3" onClick={() => setLimit(n => n + 60)}>더 보기 ({limit} / {sortedRecords.length})</button>
+          <button type="button" className="py-3" onClick={() => setLimit(sortedRecords.length)}>전체 보기</button>
+        </div>
+      )}
     </div>
   )
 }

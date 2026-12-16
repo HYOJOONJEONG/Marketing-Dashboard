@@ -9,6 +9,47 @@ const code = ts.transpileModule(fs.readFileSync(require('node:path').join(__dirn
 const moduleObject = { exports: {} }
 vm.runInNewContext(code, { exports: moduleObject.exports, module: moduleObject })
 const { filterConfirmedOptions, buildOptionLabels } = moduleObject.exports
+
+test('M365 counts active paid IDs only and rejects duplicate entries', async () => {
+  let db = { categories: [], optionRecords: [] }
+  let termination = state()
+  const mocks = {
+    'next/server': { NextResponse: { json: (body, init) => ({ ...body, http: init?.status ?? 200 }) } },
+    '@/lib/auth/server': { requireAnyApiPermission: () => ({ ok: true }), requireApiPermission: () => ({ ok: true }) },
+    '@/lib/shared-db-store': {
+      readOptionsMock: () => structuredClone(db),
+      writeOptionsMock: value => { db = structuredClone(value) },
+      readDashboardStateSlices: () => ({ termination }),
+    },
+    '@/lib/option-termination': moduleObject.exports,
+    '@/data/options-dashboard.mock.json': { optionRecords: [] },
+    '@/data/lme-free-options.seed.json': [],
+    'fs/promises': {},
+    path: require('node:path'),
+  }
+  const route = {}
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../app/api/options/route.ts'), 'utf8')
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText, { exports: route, require: key => mocks[key], process: { cwd: () => '.', env: {} }, URL, console })
+  const count = async () => {
+    const result = await route.GET({ url: 'https://example.test/api/options?category=M365' })
+    assert.equal(result.http, 200, result.error)
+    return result.cards.find(card => card.category_code === 'M365').count_value
+  }
+  const save = (record_id, id_kind, user_id, is_active = 1) => route.POST({
+    json: () => ({ action: 'upsert', record: { record_id, id_kind, user_id, is_active, category_code: 'M365', company_name: 'Test' } }),
+  })
+  assert.equal(await count(), 0)
+  for (const row of [['1','contract','E160279'], ['2','trial','E160280'], ['3','free','E160281'], ['4','contract','E160282',0]]) {
+    const result = await save(...row)
+    assert.equal(result.http, 200, result.error)
+  }
+  assert.equal((await save('5','contract','e160279')).http, 409)
+  assert.equal(await count(), 1)
+  termination = state([{ customerId: 'E160279' }])
+  assert.equal(await count(), 0)
+})
 const clean = (value) => JSON.parse(JSON.stringify(value))
 const bond = { user_id: 'E160279', company_name: 'Example', category_code: 'BOND', is_active: 1 }
 const state = (confirmedItems = []) => ({ currentSheetId: 'current', sheets: [{ id: 'current', items: [{ customerId: 'E160279', selected: true }], confirmedItems }] })
