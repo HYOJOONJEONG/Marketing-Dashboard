@@ -764,6 +764,7 @@ export async function commitContractUpload(
   contracts?: unknown[],
   annual?: import("@/lib/annual-report").AnnualBook,
   replaceExisting = false,
+  termination?: Record<string, unknown>,
 ) {
   ensureWritableStoreConfigured()
   if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
@@ -776,6 +777,7 @@ export async function commitContractUpload(
     if (Buffer.byteLength(archive) > 6 * 1024 * 1024) throw new Error("스냅샷 보관 용량을 초과했습니다. 기존 백업은 변경되지 않았습니다.")
     writes.push([STORE_KEYS.dashboardContractUploads, archive])
   }
+  if (termination) writes.push([STORE_KEYS.dashboardTermination, JSON.stringify(termination)])
   if (annual) writes.push([STORE_KEYS.annualReports, JSON.stringify(annual)])
   if (contracts) {
     const next = JSON.stringify(contracts)

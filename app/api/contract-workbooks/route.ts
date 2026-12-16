@@ -4,6 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
+import { planPendingLists } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -104,7 +105,17 @@ export async function POST(request: Request) {
     const current = await readContractUploadState()
     const snapshotId = String(form?.get("snapshotId") || "")
     const replacing = mode === "replace-preview" || mode === "replace-commit"
-    const revision = createHash("sha256").update(importRevision(current.raw)).update(replacing ? snapshotId : "").update(bytes).digest("hex")
+    const pending = !replacing && form?.get("scope") === "termination"
+    if (pending) {
+      if (!hasPermission(auth.context.permissionIndex, "terminationManagement", "edit")) return json({ error: "해지 수정 권한이 필요합니다." }, 403)
+      delete upload.contracts
+      if (!upload.termination?.length && !upload.hold?.length) return json({ error: "해지·청구보류 행이 없습니다." }, 400)
+    } else if (!replacing && form?.get("scope") === "contracts") {
+      delete upload.termination
+      delete upload.hold
+      if (!upload.contracts?.length) return json({ error: "신규계약 행이 없습니다. 해지 파일은 해지 진행사항에서 올려주세요." }, 400)
+    } else if (!replacing) return json({ error: "새로고침한 후 다시 파일을 선택해주세요." }, 400)
+    const revision = createHash("sha256").update(importRevision(current.raw)).update(replacing ? snapshotId : pending ? "termination" : "contracts").update(bytes).digest("hex")
     const { user, state, sessionId } = auth.context
     if (replacing) {
       const existing = current.snapshots.find(item => item.id === snapshotId && !item.deletedAt)
@@ -121,6 +132,31 @@ export async function POST(request: Request) {
     const plan = buildContractSnapshotPlan(current.state, upload, {
       id, at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160),
     }, user, state.users.filter(owner => !owner.deletedAt))
+    if (pending) {
+      const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id)
+      const { counts, skipped, conflicts, addedRows, termination } = changes
+      const summary = { ...plan.summary, counts, skipped, conflicts }
+      const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [] }
+      if (mode === "preview") return json(result)
+      if (conflicts.length) return json({ error: "충돌 항목을 먼저 확인해주세요." }, 409)
+      if (form?.get("revision") !== revision || !await commitContractUpload(current, plan.snapshot, undefined, undefined, false, termination)) {
+        return json({ error: "목록이 변경됐습니다. 파일을 다시 선택해주세요." }, 409)
+      }
+      if (addedRows.length) {
+        const ipAddress = getRequestIp(request)
+        after(async () => {
+          await updateAuthState(authState => {
+            for (const row of addedRows) appendActivityLog(authState, {
+              actorUserId: user.id, actorName: user.name, actionType: "termination_create", targetType: "termination",
+              targetId: row.id, pageKey: "terminationManagement", beforeValue: "",
+              afterValue: JSON.stringify({ idCode: row.customerId, companyName: row.companyName, outcome: "등록 확인", source: "excel", snapshotId: id }),
+              ipAddress, sessionId, success: true,
+            })
+          }).catch(() => console.error("termination_workbook_audit_failed", { id }))
+        })
+      }
+      return json({ ...result, termination })
+    }
     const canCarry = hasPermission(auth.context.permissionIndex, "typeAnalysis", "edit")
     const carryovers = canCarry ? getCarryoverCandidates(current.annual, current.state, upload) : []
     if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carryovers, carryoverYear: current.annual?.activeYear })

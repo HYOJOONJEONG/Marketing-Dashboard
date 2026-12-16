@@ -10441,7 +10441,19 @@ export function DashboardShell({
 
           {((view === "contracts" && canViewContracts) || (view === "termination" && canViewTermination)) && (
             <ContractWorkbookPanel key={view} initialKind={view === "contracts" ? "contracts" : "termination"}
-              canViewArchives={canViewContractSnapshots} canUpload={canViewContractSnapshots && canEditContracts}
+              canViewArchives={canViewContractSnapshots} canUpload={canViewContractSnapshots && canEditContracts && (view === "contracts" || hasAccess("terminationManagement", "edit"))}
+              saving={!!dirtyViews.termination || isSavingDashboard}
+              onPendingSaved={termination => {
+                const next = { ...(pendingDataRef.current || data), termination }
+                pendingDataRef.current = next
+                setData(next)
+                setTerminationQuery("")
+                setTerminationReasonFilter("all")
+                setTerminationDateFilter("all")
+                setHoldQuery("")
+                setHoldReceivedDateFilter("all")
+                setHoldEndDateFilter("all")
+              }}
               currentRows={view === "contracts" ? { contracts: sortedContracts } : { termination: terminationItems, hold: filteredHoldItems }} />
           )}
           {view === "contracts" && (

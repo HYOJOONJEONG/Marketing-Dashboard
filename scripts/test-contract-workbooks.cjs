@@ -21,6 +21,7 @@ function load(name) {
   return outputs
 }
 const { parseContractWorkbook } = load('contract-workbook')
+const { planPendingLists } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
@@ -167,9 +168,40 @@ test('dated tabs split the two lists and convert serial dates without merging pr
   assert.equal(parsed.hold[0].endDate, '2027-02-07')
 })
 
+test('pending list import keeps unrelated and confirmed records, skips cross-list IDs and preserves blank fields', () => {
+  const keep = {customerId:'K'}
+  const sheet = {items:[keep, {customerId:'e1',companyName:'테스트금융',id:'old',penalty:300,note:'memo'}],
+    confirmedItems:[{customerId:'E2'}],holdItems:[{customerId:'H'}],releasedHoldItems:[{customerId:'E3'}]}
+  const upload = {termination:['E1','E2','E3','H'].map(code=>row(code,{month:'2027-01-31'}))}
+  const p = planPendingLists({sheets:[sheet]},upload,'test')
+  assert.equal(p.skipped.join(), 'E2,H')
+  const out = p.termination.sheets[0]
+  assert.equal(out.items[1],keep)
+  assert.equal(out.confirmedItems,sheet.confirmedItems)
+  assert.equal(out.items[2].penalty,300)
+  assert.equal(out.items[2].note,'memo')
+  assert.equal(out.items[2].id,'old')
+  assert.equal(out.items[2].terminationDate,'2027.01.31')
+  assert.equal(out.weeklyTerminationCount,1)
+  assert.equal(sheet.items.length,2)
+  assert.equal(planPendingLists({sheets:[sheet]}, {termination:[row('X')]},'bad').conflicts.length,1)
+})
+
 test('the supplied dated termination report imports both sections', { skip: !process.env.TEST_DATED_CONTRACT_WORKBOOK }, () => {
   const parsed = parseContractWorkbook(fs.readFileSync(process.env.TEST_DATED_CONTRACT_WORKBOOK))
-  assert.ok(parsed.termination.length > 0)
-  assert.ok(Array.isArray(parsed.hold))
+  const seed = {items:[],holdItems:[],confirmedItems:[]}
+  const initial = planPendingLists({sheets:[seed]},parsed,'first')
+  assert.equal(initial.conflicts.join(), '')
+  const sheet = initial.termination.sheets[0]
+  assert.equal(sheet.items.length,57)
+  assert.equal(sheet.holdItems.length,34)
+  assert.equal(sheet.confirmedItems.length,0)
+  const partial = {...sheet,items:sheet.items.slice(0,33)}
+  const applied = planPendingLists({sheets:[partial]},parsed,'second')
+  assert.equal(applied.counts.termination.added,24)
+  const repeat = planPendingLists(applied.termination,parsed,'third')
+  assert.equal(repeat.counts.termination.unchanged,57)
+  assert.equal(repeat.counts.hold.unchanged,34)
+  console.log('Simulated import',applied.counts,'repeat',repeat.counts)
   console.log('Dated workbook row counts:', Object.fromEntries(Object.entries(parsed).map(([key, rows]) => [key, rows.length])))
 })

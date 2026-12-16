@@ -81,6 +81,84 @@ export function buildContractSnapshotPlan(state: Record<string, any>, upload: Im
   return { snapshot, contracts, summary: { added: additions.length, updated: updates.size, unchanged, alreadyIntegrated, conflicts } }
 }
 
+function dashboardDate(value = "", monthOnly = false) {
+  if (!value.trim()) return ""
+  const match = value.trim().match(/^(\d{4}|\d{2})[.년\/-]\s*(\d{1,2})(?:[.월\/-]\s*(\d{1,2}))?[일월.]?$/)
+  if (!match || (!monthOnly && !match[3])) return null
+  const year = match[1].length === 2 ? "20" + match[1] : match[1]
+  const iso = [year, match[2].padStart(2, "0"), (match[3] || "1").padStart(2, "0")].join("-")
+  const date = new Date(iso + "T00:00:00Z")
+  if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(iso)) return null
+  return iso.slice(0, monthOnly ? 7 : 10).replace(/-/g, ".")
+}
+
+export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string) {
+  const sheets = list(state?.sheets)
+  const first = sheets[0]
+  if (!first || !Array.isArray(first.items) || (first.holdItems != null && !Array.isArray(first.holdItems))) {
+    throw new Error("현재 해지 목록을 읽을 수 없습니다.")
+  }
+  const next = { ...first }
+  const conflicts: string[] = []
+  const skipped: string[] = []
+  const addedRows: any[] = []
+  const stats = () => ({ added: 0, updated: 0, unchanged: 0, total: 0 })
+  const counts = { termination: stats(), hold: stats() }
+  const codeOf = (item: any) => contractCode(item.customerId || item.idCode)
+  const termCodes = new Set(upload.termination?.map(row => row.code))
+  for (const kind of ["termination", "hold"] as const) {
+    const hold = kind === "hold"
+    const key = hold ? "holdItems" : "items"
+    const counter = hold ? "weeklyBillingHoldCount" : "weeklyTerminationCount"
+    const current = list(first[key])
+    const blocked = new Set(sheets.flatMap((sheet, index) => [
+      ...list(sheet.confirmedItems), ...list(sheet[hold ? "items" : "holdItems"]),
+      ...list(index ? sheet[key] : []), ...list(hold ? sheet.releasedHoldItems : []),
+    ]).map(codeOf))
+    const additions: any[] = []
+    const updates = new Map()
+    const count = counts[kind]
+    for (const row of upload[kind] ?? []) {
+      const { code } = row
+      if (hold && termCodes.has(code)) { conflicts.push(code + " 두 목록 중복"); continue }
+      if (blocked.has(code)) { skipped.push(code); continue }
+      const matches = current.filter(item => codeOf(item) === code)
+      const old = matches[0]
+      const company = (v: string) => str(v).replace(/\s|㈜|\(주\)/g, "")
+      if (matches.length > 1 || (old && company(old.companyName) !== company(row.company))) {
+        conflicts.push(code + " 고객사 또는 중복 확인"); continue
+      }
+      const receivedDate = dashboardDate(row.receivedDate)
+      const start = dashboardDate(row.month, hold)
+      const endDate = dashboardDate(row.endDate, true)
+      const fee = row.penalty?.replace(/[,원\s]/g, "")
+      if (receivedDate === null || start === null || (!hold && !start && !old?.terminationDate) ||
+          (hold && endDate === null) || (!hold && fee && !/^\d+$/.test(fee))) {
+        conflicts.push(code + " 날짜 또는 위약금 확인"); continue
+      }
+      const fields = {
+        receivedDate, manager: row.owner, departmentName: row.department, reason: row.reason, note: row.memo,
+        ...(hold ? { startDate: start, endDate } : { terminationDate: start, penalty: fee ? Number(fee) : undefined }),
+      }
+      const populated = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null && v !== ""))
+      if (old) {
+        if (Object.entries(populated).some(([k, v]) => old[k] !== v)) updates.set(old, { ...old, ...populated })
+        else count.unchanged++
+      } else {
+        additions.push({ id: kind + "-" + id + "-" + code, no: "0", customerId: code, companyName: row.company,
+          ...fields, ...(hold ? {} : { selected: false, penalty: Number(fee || 0) }) })
+      }
+    }
+    count.added = additions.length
+    count.updated = updates.size
+    count.total = current.length + additions.length
+    if (!hold) addedRows.push(...additions)
+    if (count.added || count.updated) next[key] = [...additions, ...current.map(item => updates.get(item) ?? item)]
+    if (count.added) next[counter] = (Number(first[counter]) || 0) + count.added
+  }
+  return { termination: { ...state, sheets: [next, ...sheets.slice(1)] }, counts, skipped, conflicts, addedRows }
+}
+
 export function importRevision(raw: Record<string, string | null>) {
   return createHash("sha256").update(JSON.stringify(raw)).digest("hex")
 }

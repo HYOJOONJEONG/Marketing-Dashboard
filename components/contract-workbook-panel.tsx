@@ -16,7 +16,9 @@ const extraFields = { contracts: [], termination: ["접수일", "위약금"], ho
 const button = "inline-flex min-h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
 type Preview = {
   revision: string
-  summary: { added: number; updated: number; unchanged: number; alreadyIntegrated: number; conflicts: string[] }
+  termination?: Record<string, unknown>
+  summary: { added: number; updated: number; unchanged: number; alreadyIntegrated: number; conflicts: string[]
+    skipped?: string[]; counts?: Record<"termination" | "hold", { added: number; updated: number; unchanged: number; total: number }> }
   snapshot: SnapshotSummary
   carryovers: { code: string; company: string; department: string }[]
   carryoverYear?: number
@@ -47,7 +49,9 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
   }
 }
 
-export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows }: {
+export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows, onPendingSaved, saving }: {
+  onPendingSaved: (termination: Record<string, unknown>) => void
+  saving: boolean
   canUpload: boolean
   canViewArchives: boolean
   initialKind: "contracts" | "termination"
@@ -109,6 +113,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     if (mode === "preview") { setOpen(true); setFile(source); setPreview(null); setCarrySelection([]) }
     const form = new FormData()
     form.set("file", source)
+    form.set("scope", initialKind)
     form.set("mode", replacement ? `replace-${mode}` : mode)
     if (replacement) form.set("snapshotId", replacement.id)
     if (mode === "commit" && preview) {
@@ -123,7 +128,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== result.snapshot.id)))
         setPreview(null)
         setFile(null)
-        setNotice(replacement ? "스냅샷을 교체했습니다. 기존 계약과 유형분석은 변경되지 않았습니다."
+        if (result.termination) onPendingSaved(result.termination)
+        setNotice(result.summary?.counts ? `반영 완료 · 해지 ${result.summary.counts.termination.total}건 · 청구보류 ${result.summary.counts.hold.total}건 · 제외 ${result.summary.skipped?.length ?? 0}건`
+          : replacement ? "스냅샷을 교체했습니다. 기존 계약과 유형분석은 변경되지 않았습니다."
           : `신규 ${result.summary.added}건 추가, ${result.summary.updated}건 갱신 · 유형분석 이월 ${result.carried ?? 0}건 · 스냅샷 저장 완료`)
         setReplacement(null)
       }
@@ -212,9 +219,18 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview && file && <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
-            {!replacement && <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>}
-            <p>{tabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
-            <p className="text-slate-600">{replacement ? "비어 있거나 없는 시트는 기존 스냅샷을 유지합니다. 운영 계약과 유형분석은 바뀌지 않습니다." : "해지·청구보류는 스냅샷에만 저장되며 현재 목록은 바뀌지 않습니다."}</p>
+            {!replacement && !preview.summary.counts && <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>}
+            <p>{contextTabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
+            {replacement && <p>스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>}
+            {preview.summary?.counts && <>
+              {(["termination", "hold"] as const).map(key => {
+                const count = preview.summary.counts![key]
+                return <p key={key}>{key === "termination" ? "해지" : "청구보류"} 추가 {count.added} · 갱신 {count.updated} · 동일 {count.unchanged} · 반영 후 총 {count.total}건</p>
+              })}
+              <p>기존 행은 삭제하지 않습니다. 해지확정은 별도 처리합니다.</p>
+              {!!preview.summary.skipped?.length && <p className="text-amber-800">타 목록·확정·보류 해제 이력으로 제외: {preview.summary.skipped.join(", ")}</p>}
+              {saving && <p>현재 입력 내용을 먼저 저장해주세요.</p>}
+            </>}
             {!!preview.carryovers?.length && <fieldset className="space-y-1 border-y border-slate-200 py-2">
               <legend className="font-semibold">{preview.carryoverYear}년 유형분석에 이월할 계약</legend>
               <p className="text-slate-600">계약서통합관리에는 있지만 전년도 최종본과 올해 유형분석에 없는 계약입니다. 체크한 건만 유형분석에 반영됩니다.</p>
@@ -226,9 +242,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
                 <span>{row.code} · {row.company}{row.department && ` · ${row.department}`}</span>
               </label>)}
             </fieldset>}
-            {!!preview.summary?.conflicts.length && <p className="break-all text-rose-700">고객번호 충돌: {preview.summary.conflicts.join(", ")}</p>}
+            {!!preview.summary?.conflicts.length && <p className="break-all text-rose-700">반영 전 확인 필요: {preview.summary.conflicts.join(", ")}</p>}
             <div className="flex flex-wrap gap-2">
-              <button className={button} type="button" disabled={busy || !!preview.summary?.conflicts.length} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : "반영 및 스냅샷 저장"}</button>
+              <button className={button} type="button" disabled={busy || !!preview.summary?.conflicts.length || (!!preview.summary?.counts && saving)} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : "반영 및 스냅샷 저장"}</button>
               <button className={button} type="button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError("") }}>선택 취소</button>
             </div>
           </div>}

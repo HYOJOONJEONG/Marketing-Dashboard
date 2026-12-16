@@ -5,7 +5,7 @@ export type ArchiveKind = typeof archiveKinds[number]
 export type ArchiveRow = {
   code: string; company: string; department: string; industry: string; month: string
   owner: string; status: string; replacement: string; note: string
-  receivedDate?: string; endDate?: string; penalty?: string
+  receivedDate?: string; endDate?: string; penalty?: string; reason?: string; memo?: string
 }
 export type ImportSheets = Partial<Record<ArchiveKind, ArchiveRow[]>>
 export type ContractSnapshot = {
@@ -137,6 +137,7 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
         owner: val("권유자", "담당자"), status: marked(received) ? "회수" : marked(missing) ? "미회수" : val("계약서상태", "상태") || (datedSheet ? (kind === "termination" ? "해지 확정" : "청구보류") : ""),
         replacement: val("대체여부"), note: [val("해지사유", "보류사유"), val("비고")].filter(Boolean).join(" · "),
         receivedDate: excelDate(val("접수일")), endDate: excelDate(val("종료일", "종료월")), penalty: val("위약금"),
+        ...(kind === "contracts" ? {} : { reason: val("해지사유", "보류사유"), memo: val("비고") }),
       })
     }
     output[kind] = imported
