@@ -76,15 +76,26 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
   if (!workbook || !rels) invalid("Excel 통합문서(.xlsx 또는 .xlsm)를 확인해주세요.")
   const targets = new Map(Array.from(rels.matchAll(/<Relationship\b([^>]*)>/g), m => [attr(m[1], "Id"), attr(m[1], "Target")]))
   const sheetPaths = new Map<ArchiveKind, string>()
+  const datedPaths: { date: string; path: string }[] = []
+  const date1904 = /<workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(workbook)
+  const excelDate = (value: string) => {
+    if (!/^\d{5}(?:\.\d+)?$/.test(value)) return value
+    const origin = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)
+    return new Date(origin + Math.floor(Number(value)) * 86_400_000).toISOString().slice(0, 10)
+  }
   for (const sheet of workbook.matchAll(/<sheet\b([^>]*)>/g)) {
     const name = normalize(xmlText(attr(sheet[1], "name")))
     const kind = ["신규계약", "신규계약리스트"].includes(name) ? "contracts" : ["해지", "해지리스트"].includes(name) ? "termination" : ["청구보류", "청구보류리스트"].includes(name) ? "hold" : null
-    if (!kind || ["hidden", "veryHidden"].includes(attr(sheet[1], "state"))) continue
+    const dated = name.match(/^(?:20)?(\d{2})[.\-/](\d{2})[.\-/](\d{2})$/)
+    if ((!kind && !dated) || ["hidden", "veryHidden"].includes(attr(sheet[1], "state"))) continue
     const target = targets.get(attr(sheet[1], "r:id")) ?? ""
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target}`
-    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || sheetPaths.has(kind)) invalid("시트 이름이나 경로가 중복되었거나 올바르지 않습니다.")
-    sheetPaths.set(kind, path)
+    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || (kind && sheetPaths.has(kind))) invalid("시트 이름이나 경로가 중복되었거나 올바르지 않습니다.")
+    if (kind) sheetPaths.set(kind, path)
+    else if (dated) datedPaths.push({ date: dated.slice(1).join("-"), path })
   }
+  const dated = datedPaths.sort((a, b) => b.date.localeCompare(a.date))[0]
+  if (dated) for (const kind of ["termination", "hold"] as const) if (!sheetPaths.has(kind)) sheetPaths.set(kind, dated.path)
   if (!sheetPaths.size) invalid("신규계약리스트, 해지리스트 또는 청구보류리스트 시트를 찾을 수 없습니다.")
   const sheets = readParts(bytes, new Set(sheetPaths.values()))
   const shared = Array.from((metadata.get("xl/sharedStrings.xml") ?? "").matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g), m => rich(m[1]))
@@ -93,7 +104,11 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
     const xml = sheets.get(path)
     if (!xml) return invalid("엑셀 시트를 읽을 수 없습니다.")
     const rows = cellRows(xml, shared)
-    const headerIndex = rows.findIndex(({ cells }) => [...cells.values()].some(v => /^(회사명|고객사)$/.test(normalize(v))) && [...cells.values()].some(v => /^(id|아이디|고객번호)$/.test(normalize(v))))
+    const isHeader = ({ cells }: typeof rows[number]) => [...cells.values()].some(v => /^(회사명|고객사)$/.test(normalize(v))) && [...cells.values()].some(v => /^(id|아이디|고객번호)$/.test(normalize(v)))
+    const datedSheet = dated?.path === path
+    const headerIndex = rows.findIndex(row => isHeader(row) && (!datedSheet || [...row.cells.values()].some(v =>
+      kind === "termination" ? /^(해지일|해지월)$/.test(normalize(v)) : /^(보류사유|종료일|종료월)$/.test(normalize(v)))))
+    if (headerIndex < 0 && datedSheet) continue
     if (headerIndex < 0) invalid(`${kind === "contracts" ? "신규계약" : kind === "termination" ? "해지" : "청구보류"} 시트에서 회사명과 ID 열을 찾을 수 없습니다.`)
     const header = rows[headerIndex]
     const column = (names: string[], cells = header.cells) => [...cells].find(([, value]) => names.includes(normalize(value)))?.[0] ?? ""
@@ -103,7 +118,10 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
     const missing = column(["계약서미회수"]) || (subHeader ? column(["미회수"], subHeader.cells) : "")
     const seen = new Set<string>()
     const imported: ArchiveRow[] = []
-    for (const { number, cells } of rows.slice(headerIndex + (subHeader ? 2 : 1))) {
+    for (const row of rows.slice(headerIndex + (subHeader ? 2 : 1))) {
+      if (datedSheet && (isHeader(row) || [...row.cells.values()].some(value =>
+        /^(?:\d+[.)])?(?:해지(?:확정|진행)?|청구보류(?:고객)?)(?:리스트|목록)$/.test(normalize(value))))) break
+      const { number, cells } = row
       const val = (...headers: string[]) => (cells.get(column(headers)) ?? "").slice(0, 300)
       const company = val("회사명", "고객사")
       const code = contractCode(val("id", "아이디", "고객번호"))
@@ -115,13 +133,14 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
       if (marked(received) && marked(missing)) invalid(`${number}행: ${code}의 회수·미회수가 모두 표시되어 있습니다.`)
       imported.push({
         code, company, department: val("부서", "고객부서"), industry: val("업종"),
-        month: val("계약월", "해지월", "해지일", "보류시작월", "시작월", "시작일", "계약월·일자"),
-        owner: val("권유자", "담당자"), status: marked(received) ? "회수" : marked(missing) ? "미회수" : val("계약서상태", "상태"),
-        replacement: val("대체여부"), note: val("비고", "해지사유", "보류사유"),
-        receivedDate: val("접수일"), endDate: val("종료일", "종료월"), penalty: val("위약금"),
+        month: excelDate(val("계약월", "해지월", "해지일", "보류시작월", "시작월", "시작일", "계약월·일자")),
+        owner: val("권유자", "담당자"), status: marked(received) ? "회수" : marked(missing) ? "미회수" : val("계약서상태", "상태") || (datedSheet ? (kind === "termination" ? "해지 확정" : "청구보류") : ""),
+        replacement: val("대체여부"), note: [val("해지사유", "보류사유"), val("비고")].filter(Boolean).join(" · "),
+        receivedDate: excelDate(val("접수일")), endDate: excelDate(val("종료일", "종료월")), penalty: val("위약금"),
       })
     }
     output[kind] = imported
   }
+  if (!Object.keys(output).length) invalid("업로드할 계약이나 해지·청구보류 표의 머리글을 찾지 못했습니다.")
   return output
 }

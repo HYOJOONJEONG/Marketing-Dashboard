@@ -149,3 +149,27 @@ test('the supplied production template can be parsed without opening Excel', { s
   assert.equal(parsed.hold, undefined)
   console.log('Workbook row counts:', Object.fromEntries(Object.entries(parsed).map(([key, rows]) => [key, rows.length])))
 })
+
+test('dated tabs split the two lists and convert serial dates without merging previous weeks', () => {
+  const old = { name: '26.12.31', widths: [12, 12, 12], values: [['고객번호', '고객사', '해지일'], ['E1', 'Old', '2026-12-31']] }
+  const latest = { name: '27.01.07', widths: [12, 12, 12, 12, 12], values: [
+    ['해지 확정 리스트'],
+    ['고객번호', '고객사', '해지일', '접수일', '해지 사유'],
+    ['E2', 'Current', '2027-01-07', '46203', '계약만료'],
+    ['청구보류 고객 리스트'],
+    ['고객번호', '시작일', '종료일', '고객사', '보류 사유'],
+    ['E3', '2027-01-07', '2027-02-07', 'Held', '점검'],
+  ] }
+  const parsed = parseContractWorkbook(buildWorksheetsXlsx([old, latest]))
+  assert.equal(parsed.termination.map(row => row.code).join(), 'E2')
+  assert.match(parsed.termination[0].receivedDate, /^2026-\d{2}-\d{2}$/)
+  assert.equal(parsed.hold[0].code, 'E3')
+  assert.equal(parsed.hold[0].endDate, '2027-02-07')
+})
+
+test('the supplied dated termination report imports both sections', { skip: !process.env.TEST_DATED_CONTRACT_WORKBOOK }, () => {
+  const parsed = parseContractWorkbook(fs.readFileSync(process.env.TEST_DATED_CONTRACT_WORKBOOK))
+  assert.ok(parsed.termination.length > 0)
+  assert.ok(Array.isArray(parsed.hold))
+  console.log('Dated workbook row counts:', Object.fromEntries(Object.entries(parsed).map(([key, rows]) => [key, rows.length])))
+})
