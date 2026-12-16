@@ -171,20 +171,12 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
   </div>
 }
 
-function HistoryViewer({ initialKind }: { initialKind: "contracts" | "termination" }) {
-  const [kind, setKind] = useState<ArchiveKind>(initialKind)
-  return <Dialog>
-    <DialogTrigger asChild><button type="button" className={button}><Sheet size={16}/> 과거 시트 보기</button></DialogTrigger>
-    <DialogContent className="flex h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[94vw]">
-      <header className="flex flex-wrap items-center gap-3 border-b py-3 pl-4 pr-12">
-        <DialogTitle>{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} · 과거 시트</DialogTitle>
-        <DialogDescription>읽기 전용</DialogDescription>
-        {initialKind === "termination" && tabs.slice(1).map(([key,label])=><button type="button" key={key} className={button+" aria-pressed:bg-blue-50 aria-pressed:text-blue-700"} aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
-      </header>
-      <HistoryGrid kind={kind} key={kind}/>
-    </DialogContent>
-  </Dialog>
-}
+const workbookActions = [
+  { mode: "download", label: "내리기", icon: Download },
+  { mode: "upload", label: "올리기", icon: Upload },
+  { mode: "history", label: "과거 시트", icon: Sheet },
+] as const
+
 
 export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows, onPendingSaved, saving }: {
   onPendingSaved: (termination: Record<string, unknown>) => void
@@ -197,7 +189,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const contextTabs = tabs.filter(([key]) => initialKind === "contracts" ? key === "contracts" : key !== "contracts")
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<"upload" | "download">("download")
+  const [mode, setMode] = useState<(typeof workbookActions)[number]["mode"]>("download")
   const [kind, setKind] = useState<ArchiveKind>(initialKind)
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([])
   const [selected, setSelected] = useState<Record<string, ContractSnapshot>>({})
@@ -318,25 +310,42 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
 
   return <Dialog open={open} onOpenChange={setOpen}>
     <div className="mb-3 flex justify-end gap-2">
-      <HistoryViewer initialKind={initialKind} />
       <DialogTrigger asChild>
-        <button type="button" className={button}><FileSpreadsheet size={16} aria-hidden="true" /> 엑셀</button>
+        <button type="button" className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50"}>
+          <FileSpreadsheet size={16} aria-hidden="true" /> 엑셀
+        </button>
       </DialogTrigger>
     </div>
-    <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-4xl">
-      <header className="border-b border-slate-200 px-5 pb-3 pt-5 pr-12">
-        <DialogTitle>{initialKind === "contracts" ? "신규계약 엑셀" : "해지 진행사항 엑셀"}</DialogTitle>
-        <DialogDescription className="sr-only">계약 엑셀 올리기 및 주차별 스냅샷 내리기</DialogDescription>
-        <div className="mt-4 flex gap-2" aria-label="엑셀 작업">
-          {canUpload && <button type="button" className={`${button} ${mode === "upload" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "upload"} disabled={busy} onClick={() => { if (mode !== "upload") { setReplacement(null); setPreview(null); setFile(null) }; setError(""); setMode("upload") }}>
-            <Upload size={15} aria-hidden="true" /> 올리기
-          </button>}
-          <button type="button" className={`${button} ${mode === "download" ? "border-blue-600 text-blue-700" : ""}`} aria-pressed={mode === "download"} onClick={() => { setError(""); setMode("download") }}>
-            <Download size={15} aria-hidden="true" /> 내리기
-          </button>
+    <DialogContent className={"flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 " +
+      (mode === "history" ? "h-[85dvh] sm:max-w-[94vw]" : "sm:max-w-4xl")}>
+      <header className="shrink-0 border-b border-slate-200 px-4 py-3">
+        <DialogTitle className="pr-9">{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} 엑셀</DialogTitle>
+        <DialogDescription className="sr-only">현재 목록 다운로드, 엑셀 등록 및 과거 시트 조회</DialogDescription>
+        <div role="group" aria-label="엑셀 작업" className="mt-3 flex w-full rounded-lg bg-slate-100 p-1 sm:w-fit">
+          {workbookActions.map(({mode: action, label, icon: Icon}) => {
+            if (action === "upload" && !canUpload) return null
+            return <button key={action} type="button" aria-pressed={mode === action} disabled={busy}
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 text-sm font-medium text-slate-600 hover:text-slate-950 disabled:opacity-50 aria-pressed:bg-white aria-pressed:text-emerald-800 aria-pressed:shadow-sm sm:flex-none sm:gap-2 sm:px-5"
+              onClick={() => {
+                if (mode === action) return
+                if (action === "upload") { setReplacement(null); setPreview(null); setFile(null) }
+                setError("")
+                setMode(action)
+              }}>
+              <Icon size={16} aria-hidden="true"/>{label}
+            </button>
+          })}
         </div>
       </header>
-      <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
+      {mode === "history" ? <>
+        <div className="flex items-center gap-2 border-b px-4 py-2">
+          {contextTabs.length > 1 && contextTabs.map(([key,label]) =>
+            <button type="button" key={key} className={button+" aria-pressed:bg-blue-50 aria-pressed:text-blue-700"}
+              aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
+          <span className="text-xs text-slate-500">읽기 전용</span>
+        </div>
+        <HistoryGrid kind={kind} key={kind}/>
+      </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
           {replacement && <p className="break-all text-sm font-medium">스냅샷 교체: {replacement.filename}</p>}
@@ -443,7 +452,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           </section>)}
           </>}
         </div>}
-      </div>
+      </div>}
     </DialogContent>
   </Dialog>
 }
