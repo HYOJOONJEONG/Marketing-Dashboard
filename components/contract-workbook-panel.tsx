@@ -65,7 +65,7 @@ function saveWorkbook(data: Uint8Array, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function HistoryGrid({ kind }: { kind: ArchiveKind }) {
+function HistoryGrid({ kind, current }: { kind: ArchiveKind; current: Record<string, unknown>[] }) {
   const [history, setHistory] = useState<HistorySheet[]>([])
   const [id, setId] = useState("")
   const cache = useRef(new Map<string, HistorySheet>())
@@ -78,7 +78,7 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
   const [error, setError] = useState("")
   const [retry, setRetry] = useState(0)
   useEffect(() => {
-    if (id && cache.current.has(id)) return
+    if (id ? cache.current.has(id) : scope) return
     const controller = new AbortController()
     setError("")
     const url = endpoint + "?sheet=" + kind + (id ? "&id=" + encodeURIComponent(id) : "")
@@ -94,42 +94,41 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
           setActive(sheet)
           if (cache.current.size > 8) cache.current.delete(cache.current.keys().next().value!)
         }
-        if (!id) setId(sheet?.id ?? "")
         const summary = (item: HistorySheet) => ({ ...item, rows: undefined })
         setHistory(prev => id ? prev.map(item => item.id === id ? summary(sheet) : item) : sheets.map(summary))
       })
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
     return () => controller.abort()
-  }, [kind, id, retry])
-  const rows = active?.id === id ? active.rows ?? [] : []
+  }, [kind, id, retry, scope])
+  const rows = !id ? current.map(row => liveExportRow(row, kind)) : active?.id === id ? active.rows ?? [] : []
   const columns = sheetColumns[kind]
   const term = query.trim().toLowerCase()
   const visible = rows.map((row,i) => ({row, no:i+1})).filter(({row}) =>
     (!owner || owner === row.owner) && (!term || columns.some(([key]) => String(row[key] ?? "").toLowerCase().includes(term))))
   async function exportSheet() {
-    if (!active || !visible.length) return
+    if (!visible.length) return
     setExporting(true)
     setExportError(false)
     try {
       const { buildWorksheetsXlsx } = await import("@/lib/contract-activity-xlsx")
       const title = tabs.find(([key]) => key === kind)![1]
       const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "medium" })
-        .format(new Date(active.at)).replace(/:/g, "-").replace(" ", "_")
+        .format(id && active ? new Date(active.at) : new Date()).replace(/:/g, "-").replace(" ", "_")
       const data = buildWorksheetsXlsx([{
         name: title,
         values: [["No.", ...columns.map(([,label]) => label)], ...visible.map(({no,row}) =>
           [String(no), ...columns.map(([key]) => asText(row[key]))])],
         widths: [8, ...columns.map(([key]) => key === "note" ? 42 : key === "company" || key === "department" ? 28 : 16)],
       }])
-      saveWorkbook(data, `${title}_과거시트_${stamp}${term || owner ? "_필터" : ""}.xlsx`)
+      saveWorkbook(data, `${title}_${id ? "과거시트" : "현재목록"}_${stamp}${term || owner ? "_필터" : ""}.xlsx`)
     } catch { setExportError(true) }
     finally { setExporting(false) }
   }
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
-      <strong>{active?.id === id && snapshotWeek(active.at)?.label}</strong>
-      {scope && <span className="text-slate-600">{scope === "own" ? "본인 담당" : scope === "team" ? "팀 담당" : "전체"} · {visible.length} / {rows.length}건</span>}
-      {active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
+      <strong>{!id ? "현재 목록" : active?.id === id && snapshotWeek(active.at)?.label}</strong>
+      <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "전체 · ")}{visible.length} / {rows.length}건</span>
+      {id && active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
       <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
         <option value="">담당자 전체</option>
         {Array.from(new Set(rows.map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
@@ -141,9 +140,9 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
       {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
     </div>
     <div key={id} className="min-h-0 flex-1 overflow-auto overscroll-contain">
-      {error ? <p role="alert" className="p-5">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>
-      : !scope || (id && active?.id !== id) ? <p role="status" className="p-5">시트 불러오는 중…</p>
-      : !visible.length ? <p className="p-5">{!history.length ? "업로드한 시트가 없습니다." : "조회 조건에 해당하는 행이 없습니다."}</p>
+      {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
+      {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
+      : !visible.length ? <p className="p-5">조회 조건에 해당하는 행이 없습니다.</p>
       : <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm">
         <thead className="sticky top-0 z-10 bg-slate-100"><tr>{["No.",...columns.map(c=>c[1])].map((label,i)=>
           <th scope="col" key={label} className={`border-b border-r bg-slate-100 px-3 py-2 ${i===0?"sticky left-0":""}`}>{label}</th>)}</tr></thead>
@@ -153,7 +152,14 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
         </tr>)}</tbody>
       </table>}
     </div>
-    <div className="flex shrink-0 overflow-x-auto border-t bg-slate-100" role="group" aria-label="업로드 일시">
+    <div className="flex shrink-0 overflow-x-auto border-t bg-slate-100" role="group" aria-label="시트 선택">
+      <button type="button" aria-pressed={!id} onClick={() => {
+        if (id) { setId(""); setOwner(""); setQuery(""); setError(""); setExportError(false) }
+      }} className="sticky left-0 inline-flex shrink-0 items-center gap-2 border-r border-b-2 border-b-transparent bg-slate-100 px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
+        <Sheet size={15}/>현재 목록 · {current.length}건
+      </button>
+      {!scope && !error && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">과거 시트 조회 중…</span>}
+      {scope && !history.length && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">저장된 과거 시트 없음</span>}
       {history.map(item=><button type="button" key={item.id} aria-pressed={item.id===id}
         onClick={event=>{if(item.id!==id){
           event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"})
@@ -162,7 +168,7 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
             cache.current.delete(item.id)
             cache.current.set(item.id, cached)
           }
-          setError("");setExportError(false);setActive(cached);setId(item.id);setOwner("")
+          setError("");setExportError(false);setActive(cached);setId(item.id);setOwner("");setQuery("")
         }}}
         className="shrink-0 border-r border-b-2 border-b-transparent px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
         {date.format(new Date(item.at))} · {item.count}건
@@ -172,9 +178,9 @@ function HistoryGrid({ kind }: { kind: ArchiveKind }) {
 }
 
 const workbookActions = [
+  { mode: "history", label: "시트 보기", icon: Sheet },
   { mode: "download", label: "내리기", icon: Download },
   { mode: "upload", label: "올리기", icon: Upload },
-  { mode: "history", label: "과거 시트", icon: Sheet },
 ] as const
 
 
@@ -189,7 +195,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const contextTabs = tabs.filter(([key]) => initialKind === "contracts" ? key === "contracts" : key !== "contracts")
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
-  const [mode, setMode] = useState<(typeof workbookActions)[number]["mode"]>("download")
+  const [mode, setMode] = useState<(typeof workbookActions)[number]["mode"]>("history")
   const [kind, setKind] = useState<ArchiveKind>(initialKind)
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([])
   const [selected, setSelected] = useState<Record<string, ContractSnapshot>>({})
@@ -308,7 +314,10 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     } catch { setError("엑셀을 만들지 못했습니다.") }
   }
 
-  return <Dialog open={open} onOpenChange={setOpen}>
+  return <Dialog open={open} onOpenChange={next => {
+    if (next && !busy) setMode("history")
+    setOpen(next)
+  }}>
     <div className="mb-3 flex justify-end gap-2">
       <DialogTrigger asChild>
         <button type="button" className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50"}>
@@ -316,12 +325,11 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         </button>
       </DialogTrigger>
     </div>
-    <DialogContent className={"flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 " +
-      (mode === "history" ? "h-[85dvh] sm:max-w-[94vw]" : "sm:max-w-4xl")}>
-      <header className="shrink-0 border-b border-slate-200 px-4 py-3">
-        <DialogTitle className="pr-9">{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} 엑셀</DialogTitle>
+    <DialogContent className="flex h-[92dvh] w-[96vw] max-w-[96vw] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[96vw]">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 sm:pr-14">
+        <DialogTitle className="flex items-center gap-2 pr-9"><FileSpreadsheet size={20} className="text-emerald-700"/>{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} 엑셀</DialogTitle>
         <DialogDescription className="sr-only">현재 목록 다운로드, 엑셀 등록 및 과거 시트 조회</DialogDescription>
-        <div role="group" aria-label="엑셀 작업" className="mt-3 flex w-full rounded-lg bg-slate-100 p-1 sm:w-fit">
+        <div role="group" aria-label="엑셀 작업" className="flex w-full rounded-lg bg-slate-100 p-1 sm:w-fit">
           {workbookActions.map(({mode: action, label, icon: Icon}) => {
             if (action === "upload" && !canUpload) return null
             return <button key={action} type="button" aria-pressed={mode === action} disabled={busy}
@@ -344,7 +352,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
           <span className="text-xs text-slate-500">읽기 전용</span>
         </div>
-        <HistoryGrid kind={kind} key={kind}/>
+        <HistoryGrid kind={kind} key={kind} current={currentRows[kind] ?? []}/>
       </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
