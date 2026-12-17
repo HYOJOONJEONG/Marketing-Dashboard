@@ -102,6 +102,18 @@ test('stale termination save cannot overwrite a newer registration', async () =>
   assert.deepEqual(JSON.parse(values.get(key)), second)
 })
 
+test('appending a contract preserves concurrent edits and rejects duplicate customer IDs', async () => {
+  const { store, values } = memoryRedis()
+  const key = 'shared-kv:value:dashboard_contracts'
+  values.set(key, JSON.stringify([{ ...row('E100001'), departmentName: 'current' }]))
+  const add = rows => store.writeDashboardState({ contracts: rows }, undefined, ['contracts'], [], true)
+  await add([row('E100002'), { ...row('E100001'), departmentName: 'stale' }])
+  await assert.rejects(add([{ id: 'other', idCode: 'e100002' }]), /중복/)
+  const saved = JSON.parse(values.get(key))
+  assert.equal(saved.length, 2)
+  assert.equal(saved.find(item => item.id === 'E100001').departmentName, 'current')
+})
+
 test('concurrent writes retry against latest data and preserve all five selections', async () => {
   const db = memoryRedis()
   const initial = ['a', 'b', 'c', 'd', 'e'].map(id => row(id))

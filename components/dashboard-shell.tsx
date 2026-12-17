@@ -1065,14 +1065,6 @@ function buildManualPaidOptionSummaryColumns(columns: any[]) {
   }))
 }
 
-function getJsonByteLength(value: unknown) {
-  try {
-    return new Blob([typeof value === "string" ? value : JSON.stringify(value ?? null)]).size
-  } catch {
-    return String(value ?? "").length
-  }
-}
-
 function formatCountToKoreanUnit(value: unknown, fallback = "0건") {
   const text = String(value ?? "").trim()
   if (!text) return fallback
@@ -3489,7 +3481,7 @@ function compactIndustryStatsForSave(rows: any[]) {
 }
 
 function compactAdditionalSalesForSave(rows: any[]) {
-  return normalizeAdditionalSalesRows(rows || []).slice(0, 200).map((row: any) => ({
+  return normalizeAdditionalSalesRows(rows || []).map((row: any) => ({
     idCode: sanitizeCellValue(row?.idCode, ""),
     company: sanitizeCellValue(row?.company, ""),
     amount: normalizeAdditionalSaleAmount(row?.amount),
@@ -3526,35 +3518,11 @@ function buildManualWeeklySavePatch(weeklyReport: any, includePaidOptionColumns:
   }
 }
 
-function compactManualInputRequestBody(body: string) {
-  try {
-    const parsed = JSON.parse(body)
-    const includePaidOptionColumns =
-      Array.isArray(parsed?.weeklyReport?.paidOptionInfoColumns) ||
-      Array.isArray(parsed?.paidOptionSourceColumns)
-    const compact: any = {
-      weeklyReport: buildManualWeeklySavePatch(parsed?.weeklyReport || {}, includePaidOptionColumns),
-    }
-    if (Array.isArray(parsed?.paidOptionSourceColumns)) {
-      compact.paidOptionSourceColumns = buildManualPaidOptionSummaryColumns(parsed.paidOptionSourceColumns)
-    }
-    let serialized = JSON.stringify(compact)
-    if (getJsonByteLength(serialized) > 200_000) {
-      delete compact.paidOptionSourceColumns
-      delete compact.weeklyReport.paidOptionInfoColumns
-      serialized = JSON.stringify(compact)
-    }
-    return serialized
-  } catch {
-    return body
-  }
-}
-
 function manualPersistMatches(expectedWeeklyReport: any, actualWeeklyReport: any) {
   if (!actualWeeklyReport || typeof actualWeeklyReport !== "object" || Array.isArray(actualWeeklyReport)) return false
   const expectedSaveVersion = String(expectedWeeklyReport?.manualSaveVersion || "").trim()
   const actualSaveVersion = String(actualWeeklyReport?.manualSaveVersion || "").trim()
-  if (expectedSaveVersion && actualSaveVersion === expectedSaveVersion) return true
+  if (expectedSaveVersion) return actualSaveVersion === expectedSaveVersion
 
   const expectedSavedAt = String(expectedWeeklyReport?.manualLastSavedAt || "").trim()
   const actualSavedAt = String(actualWeeklyReport?.manualLastSavedAt || "").trim()
@@ -3777,6 +3745,7 @@ export function DashboardShell({
   })
   const [contractCreateStatus, setContractCreateStatus] = useState<CreateStatus>("idle")
   const expiredSessionRef = useRef(false)
+  const registrationRequestsRef = useRef<Record<string, { signature: string; id: string }>>({})
   const [terminationCreateStatus, setTerminationCreateStatus] = useState<CreateStatus>("idle")
   const [holdCreateStatus, setHoldCreateStatus] = useState<CreateStatus>("idle")
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
@@ -3838,8 +3807,10 @@ export function DashboardShell({
   const dirtyViewsRef = useRef<Partial<Record<ViewKey, boolean>>>({})
   const manualDraftRef = useRef<any>(manualDraft)
   const manualPreviewDraftRef = useRef<any | null>(manualPreviewDraft)
-  const manualBaseDraftRef = useRef<any>(cloneData(manualDraft))
+  const manualBaseDraftRef = useRef<any>(null)
+  if (manualBaseDraftRef.current === null) manualBaseDraftRef.current = cloneData(manualDraft)
   const manualSaveInFlightRef = useRef(false)
+  const manualQueuedSaveRef = useRef<{ id: number; draft: any } | null>(null)
   const manualSaveRequestIdRef = useRef(0)
   const manualSaveScrollRef = useRef<{ x: number; y: number } | null>(null)
   const manualPreviewClearTimerRef = useRef<number | null>(null)
@@ -3863,9 +3834,9 @@ export function DashboardShell({
   const canDeleteContracts = hasAccess("newContractsList", "edit")
   const canViewCollections = hasAccess("collectionManagement", "view")
   const canViewTermination = hasAccess("terminationManagement", "view")
-  const canViewWeeklySelection = hasAccess("weeklySelection", "view")
   const canViewContractSnapshots = canViewContracts && canViewTermination &&
     (hasAccess("contractManagement", "admin") || currentUser?.role === "admin" || currentUser?.role === "director")
+  const canViewWeeklySelection = hasAccess("weeklySelection", "view")
   const canViewTypeAnalysis = hasAccess("typeAnalysis", "view")
   const canViewSalesWatch = hasAccess("salesWatch", "view")
   const canViewOptionDashboard = hasAccess("optionDashboard", "view")
@@ -4096,7 +4067,7 @@ export function DashboardShell({
     [data.paidOptionSourceColumns, weeklyReport.paidOptionInfoColumns],
   )
   const personalDashboardData = useMemo(() => {
-    if (!currentUser) return null
+    if (!currentUser || view !== "my-page") return null
     const industryOptions = Array.from(
       new Set(
         [
@@ -4126,7 +4097,7 @@ export function DashboardShell({
       ),
       industryOptions,
     }
-  }, [currentUser, data])
+  }, [currentUser, data, view])
 
   const selectedSheet = useMemo(
     () => termination.sheets?.[0] || null,
@@ -4241,7 +4212,9 @@ export function DashboardShell({
   }, [currentUser?.id, currentUser?.name])
   useEffect(() => {
     if (!currentUser?.name) return
-    setTerminationDraft((prev: any) => (prev.manager ? prev : { ...prev, manager: currentUser.name }))
+    let savedDraft = {}
+    try { savedDraft = JSON.parse(window.sessionStorage.getItem(`infobiz:termination-draft:${currentUser.id}`) || "{}") } catch {}
+    setTerminationDraft((prev: any) => ({ ...prev, manager: currentUser.name, ...savedDraft }))
     setHoldDraft((prev: any) => (prev.manager ? prev : { ...prev, manager: currentUser.name }))
   }, [currentUser?.name])
   useEffect(() => {
@@ -4361,6 +4334,49 @@ export function DashboardShell({
     void fetch("/api/auth/logout", { method: "POST", keepalive: true, signal: AbortSignal.timeout(3000) })
       .catch(() => null)
       .finally(() => window.location.replace("/"))
+  }
+
+  function registrationRequestId(kind: "contract" | "termination", fields: object) {
+    const key = `infobiz:registration:${currentUser?.id || ""}:${kind}`
+    const signature = JSON.stringify(fields)
+    let previous = registrationRequestsRef.current[key]
+    if (!previous) {
+      try { previous = JSON.parse(window.sessionStorage.getItem(key) || "null") } catch {}
+    }
+    if (previous?.signature === signature) return previous.id
+    const entry = { signature, id: `${kind}-${crypto.randomUUID()}` }
+    registrationRequestsRef.current[key] = entry
+    try { window.sessionStorage.setItem(key, JSON.stringify(entry)) } catch {}
+    return entry.id
+  }
+
+  function clearRegistrationRequest(kind: "contract" | "termination") {
+    const key = `infobiz:registration:${currentUser?.id || ""}:${kind}`
+    delete registrationRequestsRef.current[key]
+    try { window.sessionStorage.removeItem(key) } catch {}
+  }
+
+  async function sendRegistration(payload: object, id: string, receiptKey: "contract" | "item") {
+    const body = JSON.stringify(payload)
+    let failure = new Error("저장 결과를 확인하지 못했습니다. 입력을 유지했습니다. 다시 저장해 주세요.")
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response: Response | undefined
+      try {
+        response = await fetch("/api/dashboard", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body,
+          signal: AbortSignal.timeout(12000),
+        })
+        if (response.status === 401) { logoutExpiredSession(); return null }
+        const result = await response.json().catch(() => null)
+        if (response.ok && result?.ok && result[receiptKey]?.id === id) return result[receiptKey]
+        if (typeof result?.error === "string") failure = new Error(result.error)
+      } catch {
+        // A timeout can occur after the write. Retry with the same request ID.
+      }
+      if (response && response.status >= 400 && response.status < 500 && response.status !== 429) break
+      if (attempt === 0) await new Promise(resolve => window.setTimeout(resolve, 350))
+    }
+    throw failure
   }
 
   const handleLogout = () => {
@@ -4940,35 +4956,21 @@ export function DashboardShell({
         ...(keepalive ? { keepalive: true } : {}),
       })
       const payload = await response.json().catch(() => null)
-      if (!response.ok || payload?.ok === false) {
+      if (response.status === 401) logoutExpiredSession()
+      if (!response.ok || payload?.ok !== true) {
         if (response.status === 413) {
-          try {
-            const parsed = JSON.parse(body)
-            const sourceViews = Array.isArray(parsed?.sourceViews) ? parsed.sourceViews : []
-            if (sourceViews.includes("manual-input") && parsed?.data?.weeklyReport) {
-              return await sendManualInputUpdate(JSON.stringify({
-                weeklyReport: parsed.data.weeklyReport,
-                ...(Array.isArray(parsed?.data?.paidOptionSourceColumns)
-                  ? { paidOptionSourceColumns: parsed.data.paidOptionSourceColumns }
-                  : {}),
-              }))
-            }
-          } catch {
-            // Fall through to the user-facing error below.
-          }
-          throw new Error("저장 요청 데이터가 너무 큽니다. 화면을 새로고침한 뒤 다시 저장해주세요.")
+          throw new Error("저장 요청이 너무 커서 반영하지 못했습니다. 입력한 내용을 보관한 뒤 다시 시도해주세요.")
         }
-        throw new Error(payload?.error || `Dashboard save failed (${response.status})`)
+        throw new Error(payload?.error || `서버의 저장 확인을 받지 못했습니다. (${response.status})`)
       }
-      return payload || { ok: true }
+      return payload
     } finally {
       if (timeout) window.clearTimeout(timeout)
     }
   }
 
   async function sendManualInputUpdate(body: string) {
-    let requestBody = compactManualInputRequestBody(body)
-    requestBody = JSON.stringify({ ...JSON.parse(requestBody), reportYear: initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || 2026 })
+    const requestBody = JSON.stringify({ ...JSON.parse(body), reportYear: initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || 2026 })
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 15000)
     try {
@@ -4979,27 +4981,12 @@ export function DashboardShell({
         signal: controller.signal,
       })
       const payload = await response.json().catch(() => null)
-      if (!response.ok || payload?.ok === false) {
-        if (response.status === 413) {
-          const compact = JSON.parse(requestBody)
-          delete compact.paidOptionSourceColumns
-          delete compact.weeklyReport?.paidOptionInfoColumns
-          requestBody = JSON.stringify(compact)
-          const retryResponse = await fetch("/api/dashboard/manual-input", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: requestBody,
-            signal: controller.signal,
-          })
-          const retryPayload = await retryResponse.json().catch(() => null)
-          if (retryResponse.ok && retryPayload?.ok !== false) {
-            return retryPayload || { ok: true }
-          }
-          throw new Error(retryPayload?.error || "저장 요청 데이터가 너무 큽니다. 옵션정보를 제외한 값도 저장하지 못했습니다.")
-        }
+      if (response.status === 401) logoutExpiredSession()
+      if (!response.ok || payload?.ok !== true) {
+        if (response.status === 413) throw new Error("저장 용량을 초과했습니다. 옵션정보를 포함한 전체 입력을 유지했습니다.")
         throw new Error(payload?.error || `수동입력 저장 실패 (${response.status})`)
       }
-      return payload || { ok: true }
+      return payload
     } finally {
       window.clearTimeout(timeout)
     }
@@ -5118,7 +5105,7 @@ export function DashboardShell({
       data: pickTopLevelState(payloadSource, changedKeys),
     })
     const savePayload = await queueDashboardUpdate(payload)
-    if (pendingDataRef.current !== sourceData) return
+    if ((pendingDataRef.current || latestDataRef.current) !== sourceData) return savePayload
     setData(nextDataWithMeta)
     pendingDataRef.current = nextDataWithMeta
     scheduleLocalDashboardCache(nextDataWithMeta)
@@ -5267,10 +5254,6 @@ export function DashboardShell({
     }
   }, [])
 
-  useEffect(() => {
-    dirtyViewsRef.current = dirtyViews
-  }, [dirtyViews])
-
   function markManualInputDirty() {
     manualSaveRequestIdRef.current += 1
     setManualSaveStatus({
@@ -5328,29 +5311,35 @@ export function DashboardShell({
     if (view !== "daily-report") return
     let cancelled = false
     let timer: number | null = null
+    let controller: AbortController | null = null
 
     const refreshDailyReport = async () => {
-      if (document.visibilityState === "hidden") return
+      if (cancelled || controller || document.visibilityState === "hidden") return
       if (isEditingDashboardInput()) return
-      if (dailyReportSaveInFlightRef.current) return
+      if (dailyReportSaveInFlightRef.current || dirtyViewsRef.current["daily-report"]) return
+      const base = pendingDataRef.current || latestDataRef.current
+      const request = new AbortController()
+      controller = request
+      const timeout = window.setTimeout(() => request.abort(), 15000)
       try {
-        const response = await fetch("/api/dashboard?slice=dailyReport", { cache: "no-store" })
+        const response = await fetch("/api/dashboard?slice=dailyReport", { cache: "no-store", signal: request.signal })
+        if (response.status === 401 && !cancelled) { logoutExpiredSession(); return }
         if (!response.ok) return
         const latest = await response.json()
-        if (cancelled) return
-        if (dailyReportSaveInFlightRef.current) return
-        if (latest?.dailyReport) {
-          if (isEditingDashboardInput()) return
-          setData((prev: any) => {
-            const mergedDailyReport = mergeDailyReportClientState(prev?.dailyReport, latest.dailyReport)
-            const nextData = { ...prev, dailyReport: mergedDailyReport, ui: latest.ui || prev.ui }
-            pendingDataRef.current = nextData
-            scheduleLocalDashboardCache(nextData)
-            return nextData
-          })
-        }
+        if (cancelled || !latest?.dailyReport || isEditingDashboardInput()) return
+        if (dailyReportSaveInFlightRef.current || dirtyViewsRef.current["daily-report"]) return
+        const current = pendingDataRef.current || latestDataRef.current
+        if (current !== base || !dashboardSlicesDiffer(current, latest, ["dailyReport", "ui"])) return
+        const dailyReport = mergeDailyReportClientState(current?.dailyReport, latest.dailyReport)
+        const nextData = { ...current, dailyReport, ui: mergeDashboardUiClientState(current.ui, latest.ui) }
+        pendingDataRef.current = nextData
+        setData(nextData)
+        scheduleLocalDashboardCache(nextData)
       } catch {
         // Ignore transient polling issues for collaborative daily reports.
+      } finally {
+        window.clearTimeout(timeout)
+        controller = null
       }
     }
 
@@ -5371,6 +5360,7 @@ export function DashboardShell({
     void refreshDailyReport().finally(scheduleRefresh)
     return () => {
       cancelled = true
+      controller?.abort()
       if (timer) window.clearTimeout(timer)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
@@ -5406,6 +5396,7 @@ export function DashboardShell({
           headers: etag && lastApplied === baseData ? { "If-None-Match": etag } : {},
         })
         if (response.status === 304) return
+        if (response.status === 401 && !cancelled) { logoutExpiredSession(); return }
         if (!response.ok) return
         const latest = await response.json()
         if (cancelled || hasDirtyDashboardWork(stateKeys)) return
@@ -5515,16 +5506,15 @@ export function DashboardShell({
   }
 
   function updateManualField(field: string, value: string) {
-    markManualInputDirty()
     if (field === "revenueHeaderText") {
       setManualRevenueHeaderEdited(true)
     }
     if (field === "revenueUnitPrice" || field === "additionalContractCount") {
       const digitsOnly = String(value ?? "").replace(/[^\d]/g, "")
-      updateManualDraft((prev: any) => ({ ...prev, [field]: digitsOnly }))
+      updateManualLiveDraft((prev: any) => ({ ...prev, [field]: digitsOnly }))
       return
     }
-    updateManualDraft((prev: any) => ({ ...prev, [field]: value }))
+    updateManualLiveDraft((prev: any) => ({ ...prev, [field]: value }))
   }
 
   function getCreateButtonLabel(status: CreateStatus, idleLabel = "등록") {
@@ -5603,16 +5593,14 @@ export function DashboardShell({
   }
 
   function updateManualSummaryField(field: string, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => ({
+    updateManualLiveDraft((prev: any) => ({
       ...prev,
       manualSummary: { ...prev.manualSummary, [field]: value },
     }))
   }
 
   function updateManualRevenueCell(rowIndex: number, monthIndex: number, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const revenueRows = cloneData(prev.revenueRows || [])
       if (!revenueRows[rowIndex]) return prev
       if (!Array.isArray(revenueRows[rowIndex].months)) revenueRows[rowIndex].months = Array(12).fill(0)
@@ -5638,8 +5626,7 @@ export function DashboardShell({
   }
 
   function updateManualIndustryRow(rowIndex: number, field: string, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const industryStats = cloneData(prev.industryStats || [])
       if (!industryStats[rowIndex]) return prev
       industryStats[rowIndex][field] = value
@@ -5648,8 +5635,7 @@ export function DashboardShell({
   }
 
   function updateManualPaidOptionColumn(columnIndex: number, field: string, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const paidOptionInfoColumns = cloneData(prev.paidOptionInfoColumns || [])
       if (!paidOptionInfoColumns[columnIndex]) return prev
       paidOptionInfoColumns[columnIndex][field] = value
@@ -5658,8 +5644,7 @@ export function DashboardShell({
   }
 
   function updateManualPaidOptionItem(columnIndex: number, itemIndex: number, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const paidOptionInfoColumns = cloneData(prev.paidOptionInfoColumns || [])
       if (!paidOptionInfoColumns[columnIndex]) return prev
       if (!Array.isArray(paidOptionInfoColumns[columnIndex].rows)) paidOptionInfoColumns[columnIndex].rows = []
@@ -5678,8 +5663,7 @@ export function DashboardShell({
   }
 
   function updateManualPaidOptionRowCell(columnIndex: number, rowIndex: number, cellIndex: number, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const paidOptionInfoColumns = cloneData(prev.paidOptionInfoColumns || [])
       if (!paidOptionInfoColumns[columnIndex]) return prev
       if (!Array.isArray(paidOptionInfoColumns[columnIndex].rows)) paidOptionInfoColumns[columnIndex].rows = []
@@ -5778,8 +5762,7 @@ export function DashboardShell({
   }
 
   function updateManualTerminationOverviewCell(rowIndex: number, valueIndex: number, value: string) {
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const terminationOverviewRows = cloneData(prev.terminationOverviewRows || [])
       if (!terminationOverviewRows[rowIndex]) return prev
       if (!Array.isArray(terminationOverviewRows[rowIndex].values)) terminationOverviewRows[rowIndex].values = []
@@ -5790,8 +5773,7 @@ export function DashboardShell({
 
   function updateManualWeeklyIndustryOverviewCell(rowIndex: number, valueIndex: number, value: string) {
     if (valueIndex >= reportIndustryColumnsStatic.length - 1) return
-    markManualInputDirty()
-    updateManualDraft((prev: any) => {
+    updateManualLiveDraft((prev: any) => {
       const weeklyIndustryOverviewRows = cloneData(prev.weeklyIndustryOverviewRows || [])
       if (!weeklyIndustryOverviewRows[rowIndex]) return prev
       weeklyIndustryOverviewRows[rowIndex].values = normalizeIndustryRowValues(weeklyIndustryOverviewRows[rowIndex].values)
@@ -5936,6 +5918,7 @@ export function DashboardShell({
   }
 
   function handleContractCreate() {
+    if (contractCreateStatus === "saving") return
     if (!canCreateContracts) {
       window.alert("신규계약 등록 권한이 없습니다.")
       return
@@ -5944,15 +5927,10 @@ export function DashboardShell({
       window.alert("회사명과 아이디는 필수입니다.")
       return
     }
-    if (hasDuplicateContractId(contractDraft.idCode)) {
-      window.alert("중복된 ID가 존재합니다.")
-      return
-    }
     setContractCreateStatus("saving")
     startTransition(async () => {
       try {
-        const nextContract = {
-          id: `c${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        const fields = {
           registrationDate: normalizeDate(contractDraft.registrationDate || getSeoulTodayKey()),
           companyName: contractDraft.companyName.trim(),
           departmentName: contractDraft.departmentName.trim(),
@@ -5965,41 +5943,15 @@ export function DashboardShell({
           recommender: contractDraft.recommender.trim(),
           note: contractDraft.note.trim(),
         }
-        let payload: any = null
-        let lastError: any = null
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          try {
-            const response = await fetch("/api/dashboard", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "addContract", contract: nextContract }),
-            })
-            if (response.status === 401) {
-              logoutExpiredSession()
-              return
-            }
-            payload = await response.json().catch(() => null)
-            if (response.ok && payload?.ok && payload?.data) break
-            lastError = new Error(payload?.error || `계약 등록 실패 (${response.status})`)
-            if (response.status >= 400 && response.status < 500 && response.status !== 429) break
-          } catch (error) {
-            lastError = error
-          }
-          if (attempt === 0) {
-            await new Promise((resolve) => window.setTimeout(resolve, 350))
-          }
-        }
-        if (!payload?.ok || !payload?.data) {
-          throw lastError instanceof Error ? lastError : new Error("계약 등록 저장에 실패했습니다.")
-        }
-        const createdId = String(payload?.contract?.id || nextContract.id)
-        const mergedData = {
-          ...(pendingDataRef.current || data),
-          ...payload.data,
-        }
+        const createdId = registrationRequestId("contract", fields)
+        const saved = await sendRegistration({ action: "addContract", compact: true, contract: { ...fields, id: createdId } }, createdId, "contract")
+        if (!saved) return
+        clearRegistrationRequest("contract")
+        const latest = pendingDataRef.current || data
+        const mergedData = { ...latest, contracts: (latest.contracts || []).some((row: any) => row.id === createdId)
+          ? latest.contracts : [saved, ...(latest.contracts || [])] }
         setData(mergedData)
         pendingDataRef.current = mergedData
-        clearDirtyViews(["contracts"])
         scheduleLocalDashboardCache(mergedData)
         if (currentUser?.id) {
           try { window.sessionStorage.removeItem(`infobiz:contract-draft:${currentUser.id}`) } catch {}
@@ -7284,8 +7236,13 @@ export function DashboardShell({
   }
 
   function updateTerminationDraft(field: string, value: string) {
+    if (terminationCreateStatus === "saving") return
     if (terminationCreateStatus !== "idle") setTerminationCreateStatus("idle")
-    setTerminationDraft((prev: any) => ({ ...prev, [field]: field === "customerId" ? String(value || "").trim().toUpperCase() : value }))
+    const next = { ...terminationDraft, [field]: field === "customerId" ? String(value || "").trim().toUpperCase() : value }
+    setTerminationDraft(next)
+    if (currentUser?.id) {
+      try { window.sessionStorage.setItem(`infobiz:termination-draft:${currentUser.id}`, JSON.stringify(next)) } catch {}
+    }
   }
 
   function updateHoldDraft(field: string, value: string) {
@@ -7323,7 +7280,7 @@ export function DashboardShell({
   }
 
   async function handleTerminationCreate() {
-    if (!selectedSheet) return
+    if (!selectedSheet || terminationCreateStatus === "saving") return
     if (!terminationDraft.terminationDate?.trim()) {
       window.alert("해지일은 필수입니다. 해지일을 입력해주세요.")
       return
@@ -7332,15 +7289,10 @@ export function DashboardShell({
       window.alert("고객번호와 고객사는 필수입니다.")
       return
     }
-    const { latestData, latestTermination, latestSheet } = getLatestTerminationContext()
+    const { latestSheet } = getLatestTerminationContext()
     if (!latestSheet) return
-    if (hasDuplicateTerminationCustomerId(terminationDraft.customerId, latestTermination, false)) {
-      window.alert("중복된 ID가 존재합니다.")
-      return
-    }
     setTerminationCreateStatus("saving")
-    const nextItem = {
-      id: `term-${Date.now()}`,
+    const fields = {
       no: "0",
       selected: false,
       receivedDate: normalizeDate(terminationDraft.receivedDate),
@@ -7354,29 +7306,33 @@ export function DashboardShell({
       terminationDate: normalizeDate(terminationDraft.terminationDate),
       penalty: toNumber(terminationDraft.penalty),
     }
-    const nextSheets = (latestTermination.sheets || []).map((sheet: any) =>
-      sheet.id === latestSheet.id
-        ? {
-            ...sheet,
-            items: [nextItem, ...(sheet.items || [])],
-            weeklyTerminationCount: (sheet.weeklyTerminationCount || 0) + 1,
-          }
-        : sheet,
-    )
     try {
-      await persistTerminationData(
-        { ...latestData, termination: { ...latestTermination, currentSheetId: latestSheet.id, sheets: nextSheets } },
-        { throwOnError: true, registrationId: nextItem.id },
-      )
+      const sheetId = String(latestSheet.id)
+      const id = registrationRequestId("termination", { ...fields, sheetId })
+      const saved = await sendRegistration({ action: "addTermination", sheetId, termination: { ...fields, id } }, id, "item")
+      if (!saved) return
+      clearRegistrationRequest("termination")
+      const latest = pendingDataRef.current || data
+      const state = latest.termination || termination
+      const next = { ...latest, termination: { ...state, sheets: (state.sheets || []).map((sheet: any) =>
+        String(sheet.id) !== sheetId || (sheet.items || []).some((item: any) => item.id === id) ? sheet : {
+          ...sheet, items: [saved, ...(sheet.items || [])], weeklyTerminationCount: (Number(sheet.weeklyTerminationCount) || 0) + 1,
+        }) } }
+      setData(next)
+      pendingDataRef.current = next
+      if (currentUser?.id) {
+        try { window.sessionStorage.removeItem(`infobiz:termination-draft:${currentUser.id}`) } catch {}
+      }
       resetTerminationDraft()
       setTerminationQuery("")
       setTerminationReasonFilter("all")
       setTerminationDateFilter("all")
       setTerminationSort({ key: "receivedDate", dir: "desc" })
-      flashRecentRow(setRecentTerminationId, nextItem.id)
+      flashRecentRow(setRecentTerminationId, id)
       setTerminationCreateStatus("success")
-    } catch {
+    } catch (error) {
       setTerminationCreateStatus("idle")
+      window.alert(error instanceof Error ? error.message : "해지 등록 결과를 확인하지 못했습니다.")
     }
   }
 
@@ -8020,9 +7976,13 @@ export function DashboardShell({
     runManualUpdate()
   }
 
-  function runManualUpdate() {
-    const saveRequestId = manualSaveRequestIdRef.current + 1
-    manualSaveRequestIdRef.current = saveRequestId
+  function runManualUpdate(queued?: { id: number; draft: any }) {
+    const draftRaw = queued?.draft || manualPreviewDraftRef.current || manualDraftRef.current || manualDraft
+    if (manualSaveInFlightRef.current) {
+      manualQueuedSaveRef.current = { id: manualSaveRequestIdRef.current, draft: draftRaw }
+      return
+    }
+    const saveRequestId = queued?.id ?? ++manualSaveRequestIdRef.current
     manualSaveInFlightRef.current = true
     setManualSaveStatus({
       phase: "saving",
@@ -8030,13 +7990,13 @@ export function DashboardShell({
     })
     startTransition(async () => {
       try {
-        const latestData = pendingDataRef.current || data
-        const draftRaw = manualPreviewDraftRef.current || manualDraftRef.current || manualDraft
         const latestSliceResponse = await fetchNoStoreWithTimeout("/api/dashboard?slice=weeklyReport").catch(() => null)
+        if (latestSliceResponse?.status === 401) logoutExpiredSession()
         if (!latestSliceResponse?.ok) {
           throw new Error("최신 서버 저장본을 확인하지 못했습니다. 새로고침 후 다시 저장해주세요.")
         }
         const latestSlice = await latestSliceResponse.json().catch(() => null)
+        const latestData = pendingDataRef.current || latestDataRef.current
         if (!latestSlice?.weeklyReport) {
           throw new Error("최신 수동입력 저장본을 불러오지 못했습니다. 새로고침 후 다시 저장해주세요.")
         }
@@ -8046,7 +8006,7 @@ export function DashboardShell({
           latestData?.paidOptionSourceColumns ||
           paidOptionSourceColumns ||
           []
-        const serverDraft = buildManualDraftFromWeekly(latestWeeklyReport, contracts, latestPaidOptionSourceColumns)
+        const serverDraft = buildManualDraftFromWeekly(latestWeeklyReport, latestData.contracts || [], latestPaidOptionSourceColumns)
         const baseDraft = manualBaseDraftRef.current || serverDraft
         const draft = mergeManualDraftForSave(serverDraft, baseDraft, draftRaw)
         const normalizedRevenueRows = buildRevenueRowsWithComputedTotal(draft.revenueRows || [])
@@ -8092,7 +8052,7 @@ export function DashboardShell({
           additionalContractCount: toNumber(draft.additionalContractCount),
           manualLastSavedAt: manualSavedAt,
           manualLastSavedBy: currentUser?.name || "",
-          manualSaveVersion: `${manualSavedAt}-${saveRequestId}`,
+          manualSaveVersion: `${manualSavedAt}-${crypto.randomUUID()}`,
           subtitleOne: draftRevenueDisplay.subtitleOne,
           subtitleTwo: draftRevenueDisplay.subtitleTwo,
           revenueNoteText: draft.revenueNoteText,
@@ -8117,34 +8077,11 @@ export function DashboardShell({
           ? cloneData(compactPaidOptionSourceColumns)
           : cloneData(latestPaidOptionSourceColumns || latestData?.paidOptionSourceColumns || [])
         const manualWeeklySavePatch = buildManualWeeklySavePatch(nextWeekly, paidOptionSourceChanged)
-        const nextLocalData = {
-          ...latestData,
-          paidOptionSourceColumns: nextPaidOptionSourceColumns,
-          weeklyReport: nextWeekly,
-          ui: {
-            ...(latestData?.ui || {}),
-            menuUpdatedAt: {
-              ...(latestData?.ui?.menuUpdatedAt || {}),
-              "manual-input": manualSavedAt,
-              "weekly-report": manualSavedAt,
-            },
-          },
-        }
-        manualDraftRef.current = nextManualDraft
-        setManualDraft(nextManualDraft)
-        manualPreviewDraftRef.current = nextManualDraft
-        setManualPreviewDraft(nextManualDraft)
-        setData(nextLocalData)
-        pendingDataRef.current = nextLocalData
-        markViewsDirty(["manual-input", "weekly-report"])
-        scheduleLocalDashboardCache(nextLocalData)
         const savePayload = await queueManualInputUpdate(JSON.stringify({
+          baseVersion: String(latestWeeklyReport.manualSaveVersion || latestWeeklyReport.manualLastSavedAt || ""),
           weeklyReport: manualWeeklySavePatch,
           ...(paidOptionSourceChanged ? { paidOptionSourceColumns: compactPaidOptionSourceColumns } : {}),
         }))
-        if (pendingDataRef.current === nextLocalData) {
-          clearDirtyViews(["manual-input", "weekly-report"])
-        }
         let verifyPayload = savePayload?.data || null
         if (!verifyPayload?.weeklyReport) {
           const verifyResponse = await fetchNoStoreWithTimeout(`/api/dashboard?slice=weeklyReport&verify=${Date.now()}`).catch(() => null)
@@ -8156,16 +8093,37 @@ export function DashboardShell({
         if (!manualPersistMatches(nextWeekly, verifyPayload?.weeklyReport)) {
           throw new Error("저장 확인값이 일치하지 않습니다. 다시 저장해주세요.")
         }
-        manualBaseDraftRef.current = cloneData(nextManualDraft)
-        manualPreviewDraftRef.current = nextManualDraft
-        scheduleManualPreviewClear(saveRequestId, nextManualDraft)
+        const current = pendingDataRef.current || latestDataRef.current
+        const nextLocalData = {
+          ...current,
+          paidOptionSourceColumns: nextPaidOptionSourceColumns,
+          weeklyReport: nextWeekly,
+          ui: {
+            ...current.ui,
+            menuUpdatedAt: { ...current.ui?.menuUpdatedAt, "manual-input": manualSavedAt, "weekly-report": manualSavedAt },
+          },
+        }
+        pendingDataRef.current = nextLocalData
+        setData(nextLocalData)
+        // A newer local draft is based on the submitted form, not the server's
+        // merged values. Keep those unrelated server edits out of the next diff.
+        manualBaseDraftRef.current = cloneData(manualSaveRequestIdRef.current === saveRequestId ? nextManualDraft : draftRaw)
         if (manualSaveRequestIdRef.current === saveRequestId) {
+          manualDraftRef.current = nextManualDraft
+          setManualDraft(nextManualDraft)
+          manualPreviewDraftRef.current = nextManualDraft
+          setManualPreviewDraft(nextManualDraft)
+          clearDirtyViews(["manual-input", "weekly-report"])
+          scheduleManualPreviewClear(saveRequestId, nextManualDraft)
           setManualSaveStatus({
             phase: "success",
             message: `${formatManualSaveTime()} 저장 완료`,
           })
+        } else {
+          setManualSaveStatus({ phase: "dirty", message: "저장 후 추가 입력이 있습니다. 다시 저장해주세요." })
         }
       } catch (error) {
+        manualQueuedSaveRef.current = null
         if (manualSaveRequestIdRef.current === saveRequestId) {
           markViewsDirty(["manual-input"])
           const message = error instanceof Error && error.message
@@ -8175,10 +8133,15 @@ export function DashboardShell({
             phase: "error",
             message,
           })
+        } else {
+          setManualSaveStatus({ phase: "error", message: "이전 저장을 확인하지 못했습니다. 새 입력을 유지했습니다. 다시 저장해주세요." })
         }
       } finally {
         manualSaveInFlightRef.current = false
-        restoreManualScrollPosition()
+        const resave = manualQueuedSaveRef.current
+        manualQueuedSaveRef.current = null
+        if (manualSaveRequestIdRef.current === saveRequestId) restoreManualScrollPosition()
+        else if (resave && resave.id !== saveRequestId) runManualUpdate(resave)
       }
     })
   }
@@ -8717,7 +8680,9 @@ export function DashboardShell({
         markViewsDirty(["type-analysis"])
       }
       await commitDashboardData(sourceData, ["type-analysis"], { compactUi: true })
-      setTypeAnalysisSaveMessage(`${formatManualSaveTime()} 저장 완료`)
+      setTypeAnalysisSaveMessage(dirtyViewsRef.current["type-analysis"]
+        ? "저장 후 추가 변경사항이 있습니다. 다시 저장해주세요."
+        : `${formatManualSaveTime()} 저장 완료`)
     } catch (error) {
       const message = error instanceof Error && error.name === "AbortError"
         ? "저장 응답 시간이 초과되었습니다. 저장 여부를 확인하지 못했습니다. 잠시 후 다시 저장해주세요."
@@ -8804,7 +8769,7 @@ export function DashboardShell({
     () => buildRevenueRowsWithComputedTotal(manualDisplayDraft.revenueRows || []),
     [manualDisplayDraft.revenueRows],
   )
-  const reportRevenueDisplay = buildRevenueDisplaySet({
+  const reportRevenueDisplay = useMemo(() => buildRevenueDisplaySet({
     reportingYear: Number(currentYear),
     revenueHeaderText: weeklyReport.revenueHeaderText,
     subtitleOne: weeklyReport.subtitleOne,
@@ -8815,7 +8780,7 @@ export function DashboardShell({
     manualSummary: autoWeeklyReportSummary,
     revenueRows: weeklyReport.revenueRows || [],
     fallbackSelectedCount: weeklyNetAutoCount,
-  })
+  }), [currentYear, weeklyReport, autoWeeklyReportSummary, weeklyNetAutoCount])
   // Weekly report should reference the persisted manual-input values, just like
   // an Excel cell reference to saved cells.
   const reportRevenueRows = useMemo(
@@ -8833,7 +8798,7 @@ export function DashboardShell({
   const revenueNoteParts = splitRevenueNoteText(revenueNoteText)
   const manualSummary = autoManualSummary
   const monthLabels = useMemo(() => Array.from({ length: 12 }, (_, index) => `${index + 1}월`), [])
-  const paidOptionColumns = buildPaidOptionInfoColumns(weeklyReport.paidOptionInfoColumns || [])
+  const paidOptionColumns = useMemo(() => buildPaidOptionInfoColumns(weeklyReport.paidOptionInfoColumns || []), [weeklyReport.paidOptionInfoColumns])
   const paidOptionImportStatusTotals = useMemo(
     () => parsePaidOptionImportStatusTotals(paidOptionImportStatus),
     [paidOptionImportStatus],
@@ -10592,7 +10557,7 @@ export function DashboardShell({
                     현재 계정은 신규계약 등록 권한이 없습니다.
                   </div>
                 ) : (
-                <div className="space-y-3">
+                <fieldset disabled={contractCreateStatus === "saving"} aria-busy={contractCreateStatus === "saving"} className="min-w-0 space-y-3 disabled:opacity-70">
                   <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                     <div className="relative">
                       <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-[12px] font-semibold text-slate-500">
@@ -10646,9 +10611,10 @@ export function DashboardShell({
                       >
                         {getCreateButtonLabel(contractCreateStatus, "등록&저장")}
                       </button>
+                      {contractCreateStatus === "success" && <span role="status" className="text-xs font-medium text-slate-600">등록 완료 · 주간 반영은 별도 선택</span>}
                     </div>
                   </div>
-                </div>
+                </fieldset>
                 )}
               </div>
               <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -11805,7 +11771,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   {terminationEntryMode === "termination" ? (
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <fieldset disabled={terminationCreateStatus === "saving"} aria-busy={terminationCreateStatus === "saving"} className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 disabled:opacity-70">
                       <label className="space-y-1">
                         <div className="text-[12px] font-medium text-slate-600">접수일</div>
                         <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={terminationDraft.receivedDate} onChange={(e)=>updateTerminationDraft("receivedDate", e.target.value)} {...receivedDatePickerOnlyProps} />
@@ -11860,8 +11826,9 @@ export function DashboardShell({
                         >
                           {getCreateButtonLabel(terminationCreateStatus, "등록&저장")}
                         </button>
+                        {terminationCreateStatus === "success" && <span role="status" className="text-xs font-medium text-slate-600">접수 완료 · 해지확정은 별도 처리</span>}
                       </div>
-                    </div>
+                    </fieldset>
                   ) : (
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                       <label className="space-y-1">

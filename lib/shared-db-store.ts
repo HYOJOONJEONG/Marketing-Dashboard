@@ -504,7 +504,7 @@ async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta,
   await writeQueue
 }
 
-async function writeRawValues(entries: Array<readonly [SharedKey, string]>, meta?: WriteAuditMeta, deletedContractIds: string[] = []) {
+async function writeRawValues(entries: Array<readonly [SharedKey, string]>, meta?: WriteAuditMeta, deletedContractIds: string[] = [], appendContractOnly = false) {
   const uniqueEntries = Array.from(
     entries.reduce((map, [key, raw]) => map.set(key, raw), new Map<SharedKey, string>()).entries(),
   )
@@ -527,7 +527,18 @@ async function writeRawValues(entries: Array<readonly [SharedKey, string]>, meta
       const current = snapshot.get(STORE_KEYS.dashboardContracts) ?? null
       const deletedRaw = snapshot.get(STORE_KEYS.dashboardContractDeletions) ?? null
       const deleted = Array.from(new Set<string>([...JSON.parse(deletedRaw || "[]"), ...deletedContractIds]))
-      const merged = mergeContractSelectionJson(current, contractsEntry[1], deleted)
+      let incoming = contractsEntry[1]
+      if (appendContractOnly && current) {
+        const [row] = JSON.parse(incoming)
+        const existing: Array<{ id: string; idCode: string }> = JSON.parse(current)
+        if (existing.some(previous => previous.id === row.id)) return
+        const normalizeCode = (code: unknown) => String(code ?? "").replace(/\s+/g, "").toUpperCase()
+        if (existing.some(previous => normalizeCode(previous.idCode) === normalizeCode(row.idCode))) {
+          throw new Error("중복된 ID가 존재합니다.")
+        }
+        incoming = JSON.stringify([row])
+      }
+      const merged = mergeContractSelectionJson(current, incoming, deleted)
       const guardedEntries = [
         [STORE_KEYS.dashboardContracts, merged] as const,
         [STORE_KEYS.dashboardContractDeletions, JSON.stringify(deleted)] as const,
@@ -645,7 +656,8 @@ export async function readDashboardStateSlices<T>(
   const uniqueKeys = keys.filter((key, index, array) => DASHBOARD_SLICE_KEYS[key] && array.indexOf(key) === index)
   if (!uniqueKeys.length) return null
 
-  const rawValues = await readRawValues(uniqueKeys.map((key) => DASHBOARD_SLICE_KEYS[key]))
+  const rawValues = await readRawValues([...uniqueKeys.map((key) => DASHBOARD_SLICE_KEYS[key]), STORE_KEYS.annualReports])
+  const annualRaw = rawValues.get(STORE_KEYS.annualReports)
   const entries = uniqueKeys.map((key) => {
     const parsed = parseJsonValue<unknown>(rawValues.get(DASHBOARD_SLICE_KEYS[key]) ?? null)
     return parsed === null ? null : [key, parsed] as const
@@ -656,10 +668,10 @@ export async function readDashboardStateSlices<T>(
     if (base) {
       const merged = Object.fromEntries(filtered)
       for (const key of uniqueKeys) if (!Object.hasOwn(merged, key)) merged[key] = base[key] ?? null
-      return overlayAnnualReports(merged, uniqueKeys) as Promise<T>
+      return overlayAnnualReports(merged, annualRaw, uniqueKeys) as T
     }
   }
-  if (filtered.length) return overlayAnnualReports(Object.fromEntries(filtered), uniqueKeys) as Promise<T>
+  if (filtered.length) return overlayAnnualReports(Object.fromEntries(filtered), annualRaw, uniqueKeys) as T
 
   const fallback = fallbackFilePath ? await readDashboardState<Record<string, unknown>>(fallbackFilePath) : null
   if (!fallback) return null
@@ -667,15 +679,16 @@ export async function readDashboardStateSlices<T>(
 }
 
 export async function readDashboardState<T>(fallbackFilePath?: string): Promise<T | null> {
-  const rawValues = await readRawValues([STORE_KEYS.dashboard, ...Object.values(DASHBOARD_SLICE_KEYS)])
+  const rawValues = await readRawValues([STORE_KEYS.dashboard, ...Object.values(DASHBOARD_SLICE_KEYS), STORE_KEYS.annualReports])
+  const annualRaw = rawValues.get(STORE_KEYS.annualReports)
   const raw = rawValues.get(STORE_KEYS.dashboard) ?? null
   const base = parseJsonObject<Record<string, unknown>>(raw)
   const sliced = parseDashboardSlices<T>(rawValues)
   if (base && sliced && typeof sliced === "object" && !Array.isArray(sliced)) {
-    return overlayAnnualReports({ ...base, ...(sliced as Record<string, unknown>) }) as Promise<T>
+    return overlayAnnualReports({ ...base, ...(sliced as Record<string, unknown>) }, annualRaw) as T
   }
-  if (base) return overlayAnnualReports(base) as Promise<T>
-  if (sliced) return overlayAnnualReports(sliced) as Promise<T>
+  if (base) return overlayAnnualReports(base, annualRaw) as T
+  if (sliced) return overlayAnnualReports(sliced, annualRaw) as T
   const seeded = fallbackFilePath
     ? await seedFromFileIfMissing<Record<string, unknown>>(STORE_KEYS.dashboard, fallbackFilePath)
     : null
@@ -683,7 +696,7 @@ export async function readDashboardState<T>(fallbackFilePath?: string): Promise<
   return null
 }
 
-export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta, changedKeys?: DashboardTopLevelKey[], deletedContractIds: string[] = []) {
+export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta & { expectedManualVersion?: string }, changedKeys?: DashboardTopLevelKey[], deletedContractIds: string[] = [], appendContractOnly = false) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Dashboard state must be a JSON object.")
   }
@@ -695,7 +708,15 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta,
   const reportKeys = targetKeys.filter((key) => key === "weeklyReport" || key === "typeAnalysis")
   let storedAnnually = false
   if (reportKeys.length) {
-    const snapshot = await readAnnualReportsSnapshot()
+    const expectedVersion = meta?.expectedManualVersion
+    const snapshot = await readAnnualReportsSnapshot(expectedVersion !== undefined)
+    if (expectedVersion !== undefined) {
+      const book = snapshot.book
+      const current = book ? book.years[String(book.activeYear)]?.data.weeklyReport : JSON.parse(snapshot.guards[0][1] || "null")
+      if (current && String(current.manualSaveVersion || current.manualLastSavedAt || "") !== expectedVersion) {
+        throw new Error("다른 사용자가 먼저 저장했습니다. 변경 내용을 확인한 뒤 다시 저장해주세요.")
+      }
+    }
     if (snapshot.book) {
       const book = snapshot.book
       const year = book.activeYear
@@ -713,8 +734,10 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta,
       ensureWritableStoreConfigured()
       if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
       const entries = targetKeys.map((key) => [kvValueKey(DASHBOARD_SLICE_KEYS[key]), JSON.stringify(source[key] ?? null)])
-      const script = "if redis.call('EXISTS',KEYS[1])==1 then return 0 end; for i=2,#KEYS do redis.call('SET',KEYS[i],ARGV[i-1]) end; return 1"
+      const guardWeekly = expectedVersion !== undefined && targetKeys.includes("weeklyReport")
+      const script = "if redis.call('EXISTS',KEYS[1])==1 then return 0 end; if ARGV[#KEYS] and (redis.call('GET',KEYS[tonumber(ARGV[#KEYS])]) or '')~=ARGV[#KEYS+1] then return 0 end; for i=2,#KEYS do redis.call('SET',KEYS[i],ARGV[i-1]) end; return 1"
       const command = ["EVAL", script, entries.length + 1, kvValueKey(STORE_KEYS.annualReports), ...entries.map(([key]) => key), ...entries.map(([, raw]) => raw)]
+      if (guardWeekly) command.push(targetKeys.indexOf("weeklyReport") + 2, snapshot.guards[0][1])
       const saved = kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)
       if (saved !== 1) throw new Error("연간 마감 상태가 변경됐습니다. 새로고침 후 저장해주세요.")
       return
@@ -726,6 +749,7 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta,
     remainingKeys.map((key) => [DASHBOARD_SLICE_KEYS[key], JSON.stringify(source[key] ?? null)] as const),
     meta,
     deletedContractIds,
+    appendContractOnly,
   )
 }
 
@@ -853,8 +877,8 @@ export async function compareAndSetAnnualReports(expected: string | null, book: 
   await pending
 }
 
-async function overlayAnnualReports(data: any, keys?: readonly string[]) {
-  const { book } = await readAnnualReportsSnapshot()
+function overlayAnnualReports(data: any, annualRaw: string | null | undefined, keys?: readonly string[]) {
+  const book = annualRaw ? JSON.parse(annualRaw) as import("@/lib/annual-report").AnnualBook : null
   if (!book) return data
   const entry = book.years[String(book.activeYear)]
   if (!entry) throw new Error("활성 보고서 연도 자료를 찾을 수 없습니다.")

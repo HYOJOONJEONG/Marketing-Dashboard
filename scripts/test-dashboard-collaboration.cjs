@@ -81,13 +81,31 @@ test('registration audit records the verified actor, contract and outcome for bo
   const events = []
   const session = { user: { id: 'one', name: 'Operator' }, sessionId: 'test', state: {} }
   let stored = { contracts: [], ui: {} }
+  let termination = { sheets: [{ id: 'sheet', items: [], releasedHoldItems: [{ id: 'past', customerId: 'E3' }] }] }
+  let terminationWrites = 0
+  let allowTerminationEdits = false
+  let rejectTerminationWrite = false
   const mocks = {
     'next/server': { NextResponse: Response },
     '@/lib/auth/session': { resolveRequestSession: async () => session },
     '@/lib/auth/server': { requireApiPermission: async () => ({ ok: true, context: session }), getRequestIp: () => 'test' },
-    '@/lib/auth/permissions': { buildPermissionIndex: () => ({}), hasPermission: (_, menu) => menu !== 'terminationManagement' },
+    '@/lib/auth/permissions': { buildPermissionIndex: () => ({}), hasPermission: (_, menu) => allowTerminationEdits || menu !== 'terminationManagement' },
     '@/lib/auth/store': { updateAuthState: async fn => fn({}), appendActivityLog: (_, event) => events.push(event) },
-    '@/lib/shared-db-store': { readDashboardStateSlices: async () => stored, writeDashboardState: async next => { stored = next } },
+    '@/lib/shared-db-store': {
+      readDashboardState: async () => ({ ...stored, termination }),
+      readDashboardStateSlices: async () => stored, writeDashboardState: async next => { stored = next },
+      readTerminationWriteSnapshot: async () => ({ raw: JSON.stringify(termination), data: termination }),
+      writeTerminationDashboardState: async (expected, next) => {
+        assert.equal(expected, JSON.stringify(termination))
+        if (rejectTerminationWrite) return false
+        if (++terminationWrites === 1) {
+          termination.sheets[0].items.push({ id: 'another', customerId: 'E4' })
+          return false
+        }
+        termination = next.termination
+        return true
+      },
+    },
   }
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'app/api/dashboard/route.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
@@ -106,4 +124,34 @@ test('registration audit records the verified actor, contract and outcome for bo
     ['Operator', 'contract_create', false, 'E1'],
     ['Operator', 'termination_create', false, 'E2'],
   ])
+  const request = { action: 'addTermination', sheetId: 'sheet', termination: { id: 'new-term', customerId: 'E3', companyName: 'Example', terminationDate: '2026-12-01' } }
+  const first = await send('POST', request)
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).item.id, 'new-term')
+  assert.equal((await send('POST', request)).status, 200)
+  assert.equal((await send('POST', { ...request, termination: { ...request.termination, id: 'duplicate' } })).status, 409)
+  assert.equal(terminationWrites, 2)
+  assert.deepEqual(Array.from(termination.sheets[0].items, row => row.id), ['new-term', 'another'])
+  assert.equal(termination.sheets[0].releasedHoldItems[0].id, 'past')
+  allowTerminationEdits = true
+  const deletion = { partial: true, changedKeys: ['termination'], data: {
+    termination: {
+      ...termination,
+      deletedItemIds: { 'new-term': '2026-12-02T00:00:00Z' },
+      sheets: termination.sheets.map(sheet => ({ ...sheet, items: sheet.items.filter(row => row.id !== 'new-term') })),
+    },
+  } }
+  rejectTerminationWrite = true
+  const rejected = await send('PUT', deletion)
+  assert.equal(rejected.status, 409, JSON.stringify(await rejected.json()))
+  rejectTerminationWrite = false
+  const removed = await send('PUT', deletion)
+  assert.equal(removed.status, 200, JSON.stringify(await removed.json()))
+  assert.equal((await send('PUT', deletion)).status, 200)
+  assert.deepEqual(Array.from(termination.sheets[0].items, row => row.id), ['another'])
+  const deleteEvents = events.filter(event => event.actionType === 'termination_delete')
+  assert.deepEqual(deleteEvents.map(event => [event.actorName, event.success, JSON.parse(event.afterValue).idCode]), [
+    ['Operator', false, 'E3'], ['Operator', true, 'E3'],
+  ])
+  assert.match(JSON.parse(deleteEvents[0].afterValue).reason, /다른 사용자/)
 })

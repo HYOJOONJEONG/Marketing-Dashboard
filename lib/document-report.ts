@@ -191,7 +191,7 @@ export function richReportHtml(node: RichReportNode): string {
   if (node.type === "reportImage") {
     const src = typeof node.attrs?.src === "string" && node.attrs.src.length <= 1250000 && /^data:image\/(?:jpeg|png|webp);base64,[a-z\d+/]+=*$/i.test(node.attrs.src) ? node.attrs.src : ""
     const width = bounded(node.attrs?.width, 80, 1200, 640)
-    const align = ["left", "center", "right"].includes(node.attrs?.align) ? node.attrs.align : "center"
+    const align = ["left", "center", "right"].includes(node.attrs?.align) ? node.attrs?.align : "center"
     const margin = align === "left" ? "0 auto 0 0" : align === "right" ? "0 0 0 auto" : "0 auto"
     return `<img data-report-image="true" src="${escapeHtml(src)}" alt="${escapeHtml(String(node.attrs?.alt || "보고서 이미지").slice(0, 200))}" style="display:block;max-width:100%;height:auto;width:${width}px;margin:${margin}">`
   }

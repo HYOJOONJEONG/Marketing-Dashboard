@@ -14,6 +14,10 @@ function loadRoute({ legacy = false, writeError = null } = {}) {
   const calls = { fullReads: 0, writes: [] }
   const ui = { theme: 'light', menuUpdatedAt: { contracts: 'previous' }, manualWeeklyRestore: { id: 'keep' } }
   const mocks = {
+    crypto: require('node:crypto'),
+    '@/lib/type-analysis-persistence': { mergeTypeAnalysisState: (_, incoming) => incoming },
+    '@/lib/type-analysis-year': {},
+    '@/lib/contract-weekly-selection': {},
     'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
     '@/lib/auth/permissions': { buildPermissionIndex: () => ({}), hasPermission: () => true },
     '@/lib/auth/server': { getRequestIp: () => '127.0.0.1' },
@@ -21,8 +25,9 @@ function loadRoute({ legacy = false, writeError = null } = {}) {
     '@/lib/auth/session': { resolveRequestSession: async () => ({ state: {}, user: { id: 'test', name: 'Test' } }) },
     '@/lib/manual-weekly-restore': {},
     '@/lib/shared-db-store': {
+      readAnnualReportsSnapshot: async () => ({ book: null }),
       readDashboardStateSlices: async (keys) => {
-        assert.deepEqual(Array.from(keys), ['ui'])
+        assert.deepEqual(Array.from(keys), ['typeAnalysis', 'ui'])
         return legacy ? null : { ui }
       },
       readDashboardState: async () => { calls.fullReads++; return { ui, contracts: [{ id: 'untouched' }] } },
@@ -73,4 +78,15 @@ test('failed writes do not return a successful save receipt', async () => {
   const response = await PUT(request())
   assert.equal(response.status, 500)
   assert.deepEqual(await response.json(), { ok: false, error: 'storage unavailable' })
+})
+
+test('missing slices cannot erase a list or fall back to writing the full dashboard', async () => {
+  for (const changedKeys of [[], ['termination'], ['contracts'], ['weeklyReport']]) {
+    const { PUT, calls } = loadRoute()
+    const response = await PUT(new Request('http://localhost/api/dashboard', {
+      method: 'PUT', body: JSON.stringify({ partial: true, changedKeys, data: {} }),
+    }))
+    assert.equal(response.status, 400)
+    assert.equal(calls.writes.length, 0)
+  }
 })

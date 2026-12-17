@@ -4,7 +4,7 @@ let database: Promise<IDBDatabase> | null = null
 
 function openDatabase() {
   if (database) return database
-  database = new Promise((resolve, reject) => {
+  database = new Promise<IDBDatabase>((resolve, reject) => {
     if (!globalThis.indexedDB) { reject(new Error("브라우저 문서 저장소를 사용할 수 없습니다.")); return }
     const request = indexedDB.open(DATABASE, 1)
     request.onupgradeneeded = () => {

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { ensureManualWeeklyRestore } from "@/lib/manual-weekly-restore"
-import { readAnnualReportsSnapshot, readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
+import { readDashboardState, readDashboardStateSlices, writeDashboardState } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -122,6 +122,10 @@ export async function POST(request: Request) {
         EMPTY_DASHBOARD
     }
     existingData = await ensureManualWeeklyRestore(existingData)
+    const baseVersion = String(existingData.weeklyReport?.manualSaveVersion || existingData.weeklyReport?.manualLastSavedAt || "")
+    if (body?.baseVersion !== undefined && body.baseVersion !== baseVersion) {
+      return NextResponse.json({ ok: false, error: "다른 사용자가 먼저 저장했습니다. 변경 내용을 확인한 뒤 다시 저장해주세요." }, { status: 409 })
+    }
 
     const now = new Date().toISOString()
     const changedKeys: Array<"weeklyReport" | "paidOptionSourceColumns" | "ui"> = ["weeklyReport", "ui"]
@@ -143,12 +147,12 @@ export async function POST(request: Request) {
       changedKeys.push("paidOptionSourceColumns")
     }
 
-    const { book } = await readAnnualReportsSnapshot()
-    if (book && Number(body.reportYear) !== book.activeYear) return NextResponse.json({ ok: false, error: "보고서 연도가 마감되었거나 변경됐습니다. 새로고침 후 저장해주세요." }, { status: 409 })
+    const activeYear = existingData.annual?.activeYear
+    if (activeYear && Number(body.reportYear) !== activeYear) return NextResponse.json({ ok: false, error: "보고서 연도가 마감되었거나 변경됐습니다. 새로고침 후 저장해주세요." }, { status: 409 })
     nextData.weeklyReport.reportingYear = Number(body.reportYear || 2026)
     await writeDashboardState(
       nextData,
-      { menuLabel: "Manual Input", changeLabel: "수동입력 전용 저장" },
+      { menuLabel: "Manual Input", changeLabel: "수동입력 전용 저장", expectedManualVersion: baseVersion },
       changedKeys,
     )
     await updateAuthState((state) => {
@@ -176,6 +180,6 @@ export async function POST(request: Request) {
       : error instanceof Error
         ? error.message
         : "수동입력 저장에 실패했습니다."
-    return NextResponse.json({ ok: false, error: message }, { status: 500 })
+    return NextResponse.json({ ok: false, error: message }, { status: /다른 사용자|마감 상태/.test(message) ? 409 : 500 })
   }
 }
