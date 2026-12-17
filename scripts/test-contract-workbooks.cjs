@@ -22,6 +22,7 @@ function load(name) {
 }
 const { parseContractWorkbook } = load('contract-workbook')
 const { planPendingLists } = load('contract-snapshot-plan')
+const { missingWorkbookRows } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
@@ -29,6 +30,34 @@ const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', fi
 const user = { id: 'actor', teamId: 'team' }
 const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
+})
+
+test('only an explicit cancellation removes an active row and preserves history', () => {
+  const items = ['E1','E2','E3'].map(code => ({ id: code, customerId: code, companyName: '테스트금융', departmentName: '기획', terminationDate: '2027.01.31' }))
+  const first = { items, holdItems: [{id:'held'}], confirmedItems: [{id:'done'}], weeklyTerminationCount: 3 }
+  const state = { contracts: items, termination: { sheets: [first, {items:[{id:'past'}]}] } }
+  const upload = { termination: [row('E1')], contracts: [row('E2')] }
+  assert.deepEqual(Array.from(missingWorkbookRows(state, upload, false), r => r.code), ['E1','E3'])
+  assert.deepEqual(Array.from(missingWorkbookRows(state, upload, true), r => r.code), ['E2','E3'])
+  assert.equal(missingWorkbookRows(state, {hold:[row('H')]}, true).length, 0)
+  assert.equal(planPendingLists(state.termination, upload, 'test').counts.termination.total, 3)
+  const result = planPendingLists(state.termination, upload, 'test', new Set(['E2']))
+  const sheet = result.termination.sheets[0]
+  assert.deepEqual(Array.from(sheet.items, r => r.id), ['E1','E3'])
+  assert.ok(result.termination.deletedItemIds.E2)
+  assert.equal(sheet.weeklyTerminationCount, 2)
+  assert.equal(sheet.holdItems, first.holdItems)
+  assert.equal(sheet.confirmedItems, first.confirmedItems)
+  assert.equal(result.termination.sheets[1], state.termination.sheets[1])
+})
+
+test('multi-sheet download keeps red notices outside the current import range', () => {
+  const sheet = {name:'해지', values:[['고객번호','회사명'], ['E001','테스트']], widths:[15,25]}
+  const data = buildWorksheetsXlsx([sheet, {...sheet,name:'해지 2026-12-18',changes:['변경사항 (해지취소건)','E002 · 회사 · 부서']}])
+  const files = require('fflate').unzipSync(data)
+  assert.match(Buffer.from(files['xl/styles.xml']).toString(), /FFCB1534/)
+  assert.match(Buffer.from(files['xl/worksheets/sheet2.xml']).toString(), /D1" s="1".*해지취소건.*E002/)
+  assert.equal(parseContractWorkbook(data).termination.length, 1)
 })
 
 test('snapshot weeks use Korean Monday boundaries and the correct week-year', () => {

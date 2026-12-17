@@ -16,6 +16,8 @@ const extraFields = { contracts: [], termination: ["접수일", "위약금"], ho
 const button = "inline-flex min-h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
 type Preview = {
   revision: string
+  candidates?: ContractSnapshot["cancellations"]
+  canRemove?: boolean
   termination?: Record<string, unknown>
   summary: { added: number; updated: number; unchanged: number; alreadyIntegrated: number; conflicts: string[]
     skipped?: string[]; counts?: Record<"termination" | "hold", { added: number; updated: number; unchanged: number; total: number }> }
@@ -25,6 +27,11 @@ type Preview = {
   carried?: number
 }
 
+function changesFor(kind: ArchiveKind, rows: ContractSnapshot["cancellations"]) {
+  const matches = rows?.filter(r => r.kind === kind) ?? []
+  return matches.length ? [`변경사항 (${kind === "contracts" ? "신규취소건" : "해지취소건"}) · ${matches.length}건`,
+    ...matches.map(r => [r.code, r.company, r.department].filter(Boolean).join(" · "))] : []
+}
 async function responseData<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => null)
   if (!response.ok || !body) throw new Error(body?.error || "엑셀 요청을 처리하지 못했습니다.")
@@ -49,7 +56,7 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
   }
 }
 
-type HistorySheet = { id: string; at: string; updatedAt?: string; count: number; rows?: ArchiveRow[] }
+type HistorySheet = { id: string; at: string; updatedAt?: string; count: number; rows?: ArchiveRow[]; cancellations?: ContractSnapshot["cancellations"] }
 const sheetColumns: Record<ArchiveKind, [keyof ArchiveRow, string][]> = {
   contracts: [["company","회사명"],["department","부서"],["code","ID"],["industry","업종"],["month","계약월"],["status","계약서 회수"],["owner","권유자"],["replacement","대체여부"],["note","비고"]],
   termination: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","해지일"],["penalty","위약금"],["note","해지 사유 · 비고"]],
@@ -115,6 +122,7 @@ function HistoryGrid({ kind, current }: { kind: ArchiveKind; current: Record<str
       const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "medium" })
         .format(id && active ? new Date(active.at) : new Date()).replace(/:/g, "-").replace(" ", "_")
       const data = buildWorksheetsXlsx([{
+        changes: id && active?.id === id ? changesFor(kind, active.cancellations) : [],
         name: title,
         values: [["No.", ...columns.map(([,label]) => label)], ...visible.map(({no,row}) =>
           [String(no), ...columns.map(([key]) => asText(row[key]))])],
@@ -127,6 +135,7 @@ function HistoryGrid({ kind, current }: { kind: ArchiveKind; current: Record<str
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
       <strong>{!id ? "현재 목록" : active?.id === id && snapshotWeek(active.at)?.label}</strong>
+      {id && active?.id === id && <span className="ml-auto text-xs font-semibold text-rose-700">{changesFor(kind, active.cancellations).join(" / ")}</span>}
       <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "전체 · ")}{visible.length} / {rows.length}건</span>
       {id && active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
       <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
@@ -203,8 +212,10 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [historyLoading, setHistoryLoading] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  const [cancelIds, setCancelIds] = useState<string[]>([])
   const [carrySelection, setCarrySelection] = useState<string[]>([])
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
+  const [dragging, setDragging] = useState(false)
   const [corrections, setCorrections] = useState<Preview["carryovers"]>([])
   const [correctionCodes, setCorrectionCodes] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -241,18 +252,62 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     finally { setBusy(false) }
   }
 
+  const target = open && mode === "upload" ? replacement : null
+  function selectWorkbook(files: File[]) {
+    if (!canUpload || busy) return
+    setOpen(true)
+    setMode("upload")
+    setReplacement(target)
+    setNotice("")
+    setPreview(null)
+    setFile(null)
+    setCarrySelection([])
+    if (files.length !== 1) return setError("엑셀 파일을 한 번에 하나만 선택해주세요.")
+    const source = files[0]
+    if (!/\.xls[mx]$/i.test(source.name)) return setError(".xlsx 또는 .xlsm 파일만 올릴 수 있습니다.")
+    if (!source.size || source.size > 3 * 1024 * 1024) return setError("빈 파일이 아닌 3MB 이하의 엑셀 파일을 선택해주세요.")
+    void upload("preview", source)
+  }
+
+  const dropEvents = {
+    onDragOver(event: React.DragEvent<HTMLElement>) {
+      if (!event.dataTransfer.types.includes("Files")) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = canUpload && !busy ? "copy" : "none"
+      setDragging(canUpload && !busy)
+    },
+    onDragLeave(event: React.DragEvent<HTMLElement>) {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false)
+    },
+    onDrop(event: React.DragEvent<HTMLElement>) {
+      if (!event.dataTransfer.types.includes("Files")) return
+      event.preventDefault()
+      event.stopPropagation()
+      setDragging(false)
+      selectWorkbook(Array.from(event.dataTransfer.files))
+    },
+  }
+
   async function upload(mode: "preview" | "commit", source: File) {
+    if (mode === "preview") { setCancelIds([]); setPreview(null) }
+    if (mode === "commit" && preview?.candidates?.length) {
+      const removing = preview.candidates.filter(row => cancelIds.includes(row.id))
+      const names = removing.map(row => [row.code, row.company, row.department].join(" · "))
+      if (!window.confirm([`엑셀에서 빠진 ${preview.candidates.length}건 중 ${removing.length}건 제거 · ${preview.candidates.length - removing.length}건 유지`, ...names, "반영하고 스냅샷을 저장할까요?"].join("\n"))) return
+    }
     setBusy(true)
     setError("")
     setNotice("")
-    if (mode === "preview") { setOpen(true); setFile(source); setPreview(null); setCarrySelection([]) }
+    if (mode === "preview") setFile(source)
     const form = new FormData()
     form.set("file", source)
     form.set("scope", initialKind)
-    form.set("mode", replacement ? `replace-${mode}` : mode)
-    if (replacement) form.set("snapshotId", replacement.id)
+    form.set("mode", target ? `replace-${mode}` : mode)
+    if (target) form.set("snapshotId", target.id)
     if (mode === "commit" && preview) {
       form.set("revision", preview.revision)
+      for (const id of cancelIds) form.append("cancelId", id)
       for (const code of carrySelection) form.append("carryover", code)
     }
     try {
@@ -300,32 +355,51 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     finally { setLoadingId("") }
   }
 
-  async function download(rows: ArchiveRow[], list: ArchiveKind, snapshotAt?: string) {
+  async function download(list: ArchiveKind) {
+    setBusy(true)
+    setError("")
     try {
       const { buildWorksheetsXlsx } = await import("@/lib/contract-activity-xlsx")
-      const title = tabs.find(([key]) => key === list)?.[1] ?? "계약"
-      const data = buildWorksheetsXlsx([{
-        name: title,
-        values: [[...fields, ...extraFields[list]], ...rows.map(row => values(row, list))],
+      const title = tabs.find(([key]) => key === list)![1]
+      const makeSheet = (name: string, rows: ArchiveRow[], changes: string[] = []) => ({
+        name, changes, values: [[...fields, ...extraFields[list]], ...rows.map(row => values(row, list))],
         widths: [16, 27, 28, 16, 18, 15, 15, 14, 40, ...extraFields[list].map(() => 17)],
-      }])
-      const stamp = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul" }).format(snapshotAt ? new Date(snapshotAt) : new Date()).replace(/:/g, "-").replace(" ", "_")
-      saveWorkbook(data, `${title}_${snapshotAt ? "스냅샷" : "현재목록"}_${stamp}.xlsx`)
-    } catch { setError("엑셀을 만들지 못했습니다.") }
+      })
+      const sheets = [makeSheet(title, (currentRows[list] ?? []).map(row => liveExportRow(row, list)))]
+      const get = async (id = "") => responseData<{ sheets: HistorySheet[] }>(await fetch(
+        endpoint + "?sheet=" + list + (id ? "&id=" + encodeURIComponent(id) : "&bundle=1"), { cache: "no-store" }))
+      const history = (await get()).sheets
+      const chosen = history.filter(item => selected[item.id]?.sources[list] === "excel")
+      if (chosen.length !== Object.values(selected).filter(item => item.sources[list] === "excel").length)
+        throw new Error("선택한 시트가 변경됐습니다. 창을 다시 열어주세요.")
+      const stamp = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul" })
+      for (const item of chosen.length ? chosen : history) {
+        const sheet = item.rows ? item : (await get(item.id)).sheets[0]
+        if (!sheet?.rows) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
+        const name = stamp.format(new Date(sheet.at)).replace(/:/g, "-")
+        sheets.push(makeSheet(title + " " + name + " " + sheets.length, sheet.rows, changesFor(list, sheet.cancellations)))
+      }
+      saveWorkbook(buildWorksheetsXlsx(sheets), title + "_통합.xlsx")
+    } catch (err) { setError(err instanceof Error ? err.message : "엑셀을 만들지 못했습니다.") }
+    finally { setBusy(false) }
   }
 
   return <Dialog open={open} onOpenChange={next => {
+    setDragging(false)
     if (next && !busy) setMode("history")
     setOpen(next)
   }}>
     <div className="mb-3 flex justify-end gap-2">
       <DialogTrigger asChild>
-        <button type="button" className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50"}>
+        <button type="button" {...dropEvents} className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50" + (dragging && !open ? " ring-2 ring-emerald-600" : "")}>
           <FileSpreadsheet size={16} aria-hidden="true" /> 엑셀
         </button>
       </DialogTrigger>
     </div>
-    <DialogContent className="flex h-[92dvh] w-[96vw] max-w-[96vw] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[96vw]">
+    <DialogContent {...dropEvents} className="flex h-[92dvh] w-[96vw] max-w-[96vw] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[96vw]">
+      {dragging && <div className="pointer-events-none absolute inset-2 z-50 flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-emerald-600 bg-emerald-50/95 font-semibold text-emerald-900">
+        <Upload size={30}/>{target ? "스냅샷 교체 미리보기" : "엑셀 파일을 놓아 미리보기"}
+      </div>}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 sm:pr-14">
         <DialogTitle className="flex items-center gap-2 pr-9"><FileSpreadsheet size={20} className="text-emerald-700"/>{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} 엑셀</DialogTitle>
         <DialogDescription className="sr-only">현재 목록 다운로드, 엑셀 등록 및 과거 시트 조회</DialogDescription>
@@ -359,16 +433,33 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           {replacement && <p className="break-all text-sm font-medium">스냅샷 교체: {replacement.filename}</p>}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <input ref={input} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={event => {
-              const source = event.target.files?.[0]
+              const files = Array.from(event.target.files ?? [])
               event.target.value = ""
-              if (source) void upload("preview", source)
+              if (files.length) selectWorkbook(files)
             }} />
-            <button type="button" className={button} disabled={busy} onClick={() => input.current?.click()}><FileSpreadsheet size={15} aria-hidden="true" /> 파일 선택</button>
-            <span className="break-all text-slate-600">{file?.name ?? ".xlsx, .xlsm · 최대 3MB"}</span>
+            <button type="button" aria-label="파일 선택" className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/40 px-4 py-6 text-emerald-900 hover:bg-emerald-50 disabled:opacity-50" disabled={busy} onClick={() => input.current?.click()}>
+              <Upload size={22} aria-hidden="true"/>
+              <strong>엑셀 파일을 끌어 놓거나 클릭하여 선택</strong>
+              <span className="break-all text-slate-600">{file?.name ?? ".xlsx, .xlsm · 최대 3MB · 1개"}</span>
+            </button>
           </div>
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview && file && <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
+            {!!preview.candidates?.length && <fieldset className="rounded-md border border-rose-200 bg-rose-50 p-3" disabled={busy || !preview.canRemove}>
+              <legend className="font-bold text-rose-800">엑셀에서 빠진 {preview.candidates.length}건 · 대시보드에서도 제거할까요?</legend>
+              <p>{preview.canRemove ? "선택한 건만 제거합니다. 수동으로 등록한 건도 포함될 수 있습니다." : "삭제 권한이 없어 모두 유지됩니다."}</p>
+              <div className="mt-2 max-h-52 overflow-y-auto">
+                {preview.candidates.map(row => <label key={row.id} className="flex min-h-9 items-center gap-2 border-t border-rose-100">
+                  <input type="checkbox" checked={cancelIds.includes(row.id)} onChange={event => {
+                    const checked = event.target.checked
+                    setCancelIds(prev => checked ? [...prev, row.id] : prev.filter(id => id !== row.id))
+                  }}/>
+                  <b>{row.code}</b> {row.company} · {row.department || "부서 미기재"} · {row.owner}
+                </label>)}
+              </div>
+              <strong className="text-rose-700">제거 {cancelIds.length}건 · 유지 {preview.candidates.length - cancelIds.length}건</strong>
+            </fieldset>}
             {!replacement && !preview.summary.counts && <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>}
             <p>{contextTabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
             {replacement && <p>스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>}
@@ -394,17 +485,18 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             </fieldset>}
             {!!preview.summary?.conflicts.length && <p className="break-all text-rose-700">반영 전 확인 필요: {preview.summary.conflicts.join(", ")}</p>}
             <div className="flex flex-wrap gap-2">
-              <button className={button} type="button" disabled={busy || !!preview.summary?.conflicts.length || (!!preview.summary?.counts && saving)} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : "반영 및 스냅샷 저장"}</button>
+              <button className={button} type="button" disabled={busy || !!preview.summary?.conflicts.length || (!replacement && saving)} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : cancelIds.length ? `${cancelIds.length}건 제거 및 스냅샷 저장` : "반영 및 스냅샷 저장"}</button>
               <button className={button} type="button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError("") }}>선택 취소</button>
             </div>
           </div>}
         </div> : <div className="space-y-3">
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           <div className="space-y-2 border-b border-slate-200 pb-3">
-            <h3 className="text-sm font-semibold text-slate-900">현재 대시보드 목록</h3>
+            <h3 className="text-sm font-semibold text-slate-900">현재 목록 + 날짜별 시트 · 목록별 엑셀 한 파일</h3>
+            <p className="text-xs text-slate-600">날짜를 선택하면 해당 기록만, 선택하지 않으면 전체 업로드 기록을 포함합니다.</p>
             <div className="flex flex-wrap gap-2">
-              {contextTabs.map(([key, title]) => <button className={button} type="button" key={key} onClick={() => void download((currentRows[key] ?? []).map(row => liveExportRow(row, key)), key)}>
-                <Download size={15} aria-hidden="true" /> {title} 다운로드 ({currentRows[key]?.length ?? 0}건)
+              {contextTabs.map(([key, title]) => <button className={button} disabled={busy || !!loadingId} type="button" key={key} onClick={() => void download(key)}>
+                <Download size={15} aria-hidden="true" /> {title} 통합 다운로드
               </button>)}
             </div>
           </div>
@@ -425,7 +517,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           </div>}
           {historyLoading && <p role="status" className="text-sm">주차별 목록 불러오는 중…</p>}
           {!historyLoading && snapshots.length === 0 && !error && <p className="py-2 text-sm text-slate-500">저장된 스냅샷이 없습니다.</p>}
-          {groupSnapshotsByWeek(snapshots).map(week => <section key={week.key} className="border-t border-slate-200 pt-3" aria-label={week.label}>
+          {groupSnapshotsByWeek(snapshots.filter(s => s.sources[kind] === "excel")).map(week => <section key={week.key} className="border-t border-slate-200 pt-3" aria-label={week.label}>
             <h3 className="mb-1 text-sm font-bold text-slate-800">{week.label}</h3>
             <ul className="divide-y divide-slate-100">
               {week.snapshots.map(item => {
@@ -435,6 +527,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
                     <input type="checkbox" checked={Boolean(snapshot)} disabled={!!loadingId} onChange={() => void toggle(item.id)} />
                     <time dateTime={item.at} className="font-medium">{date.format(new Date(item.at))}</time>
                     <span className="min-w-0 break-all text-slate-600">{item.filename}</span>
+                    <span className="text-rose-700">{changesFor(kind, item.cancellations).join(" / ")}</span>
                     <span className="text-slate-600">{item.actor} · {item.counts[kind]}건</span>
                   </label>{canUpload && <div className="flex gap-2">
                     <button type="button" className={button} disabled={busy} onClick={() => { setError(""); setNotice(""); setPreview(null); setFile(null); setReplacement(item); setMode("upload") }}>교체</button>
@@ -444,7 +537,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <span className="text-slate-600">{snapshot.sources[kind] === "excel" ? "업로드한 엑셀" : "저장 당시 목록"}</span>
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className={button} onClick={() => void download(snapshot.sheets[kind], kind, snapshot.at)}><Download size={15} aria-hidden="true" /> 스냅샷 다운로드</button>
+                        <span className="text-xs text-slate-600">통합 다운로드에 포함</span>
                       </div>
                     </div>
                     {snapshot.sheets[kind].length ? <div className="max-h-56 overflow-auto rounded-md border border-slate-200">

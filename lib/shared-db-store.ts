@@ -805,6 +805,11 @@ export async function commitContractUpload(
   if (annual) writes.push([STORE_KEYS.annualReports, JSON.stringify(annual)])
   if (contracts) {
     const next = JSON.stringify(contracts)
+    const removed = snapshot?.cancellations?.filter(row => row.kind === "contracts").map(row => row.id)
+    if (removed?.length) {
+      const prior = JSON.parse(expected.raw.dashboard_contract_deletions || "[]")
+      writes.push([STORE_KEYS.dashboardContractDeletions, JSON.stringify([...new Set([...prior, ...removed])])])
+    }
     writes.push([STORE_KEYS.dashboardContracts, next], [
       STORE_KEYS.dashboardContractHistory,
       appendContractHistory(expected.raw.dashboard_contract_history, expected.raw.dashboard_contracts ?? JSON.stringify(expected.state.contracts ?? []), next, "신규계약 엑셀 반영"),

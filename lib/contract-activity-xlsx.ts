@@ -29,24 +29,27 @@ export function buildContractActivityWorkbook(rows: ActivityLogRecord[]) {
   return buildWorksheetsXlsx([{ name: "계약 활동로그", values, widths: [23, 18, 18, 30, 14, 22, 55] }])
 }
 
-export function buildWorksheetsXlsx(sheets: { name: string; values: string[][]; widths: number[] }[]) {
-  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths }, index) => {
-  // Inline strings preserve leading zeroes and keep user-entered text from becoming Excel formulas.
-  const sheetRows = values.map((cells, index) => {
-    const n = index + 1
-    return `<row r="${n}">${cells.map((value, column) =>
-      `<c r="${String.fromCharCode(65 + column)}${n}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value || "")}</t></is></c>`,
-    ).join("")}</row>`
-  }).join("")
-    const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/></worksheet>`
+export function buildWorksheetsXlsx(sheets: { name: string; values: string[][]; widths: number[]; changes?: string[] }[]) {
+  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [] }, index) => {
+    const alertColumn = String.fromCharCode(66 + widths.length)
+    const sheetRows = Array.from({ length: Math.max(values.length, changes.length) }, (_, i) => {
+      const n = i + 1
+      const cell = (col: string, value: string, style: number) =>
+        `<c r="${col}${n}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value || "")}</t></is></c>`
+      const normal = (values[i] || []).map((value, j) => cell(String.fromCharCode(65 + j), value, 0)).join("")
+      return `<row r="${n}">${normal}${changes[i] ? cell(alertColumn, changes[i], 1) : ""}</row>`
+    }).join("")
+    const layout = changes.length ? [...widths, 3, 68] : widths
+    const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/></worksheet>`
     return [`xl/worksheets/sheet${index + 1}.xml`, xml]
   }))
   const parts = Object.keys(worksheetParts)
   const files = {
-    "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${parts.map(part => `<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`,
+    "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${parts.map(part => `<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
     "_rels/.rels": `<Relationships xmlns="${packageRels}"><Relationship Id="rId1" Type="${officeRels}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${officeRels}"><sheets>${sheets.map(({ name }, i) => `<sheet name="${escapeXml(name).replace(/"/g, "&quot;")}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
-    "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${packageRels}">${parts.map((part, i) => `<Relationship Id="rId${i + 1}" Type="${officeRels}/worksheet" Target="${part.slice(3)}"/>`).join("")}</Relationships>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${packageRels}">${parts.map((part, i) => `<Relationship Id="rId${i + 1}" Type="${officeRels}/worksheet" Target="${part.slice(3)}"/>`).join("")}<Relationship Id="styles" Type="${officeRels}/styles" Target="styles.xml"/></Relationships>`,
+    "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><color rgb="FFCB1534"/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
     ...worksheetParts,
   }
   return zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)])))

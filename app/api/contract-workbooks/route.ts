@@ -4,7 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
-import { planPendingLists } from "@/lib/contract-snapshot-plan"
+import { missingWorkbookRows, planPendingLists } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -49,9 +49,16 @@ export async function GET(request: Request) {
       const history = (await readContractUploadSnapshots()).filter(item =>
         !item.deletedAt && item.sources[kind] === "excel" && (!id || item.id === id))
       history.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
+      // Keep bundled responses below the platform payload limit. Larger sheets
+      // remain available through the same permission-filtered single-ID route.
+      let budget = params.get("bundle") === "1" ? 3 * 1024 * 1024 : 0
       const sheets = history.map((item, index) => {
         const rows = scope === "all" ? item.sheets[kind] : item.sheets[kind].filter(row => allowed.has(row.owner.trim()))
-        return { id: item.id, at: item.at, updatedAt: item.updatedAt, count: rows.length, rows: index === 0 ? rows : undefined }
+        const cancellations = item.cancellations?.filter(row => row.kind === kind && (scope === "all" || allowed.has(row.owner.trim())))
+        const bytes = budget > 0 ? Buffer.byteLength(JSON.stringify(rows)) : Infinity
+        const include = index === 0 || bytes <= budget
+        if (include) budget -= bytes
+        return { id: item.id, at: item.at, updatedAt: item.updatedAt, cancellations, count: rows.length, rows: include ? rows : undefined }
       })
       return json({ sheets, scope })
     } catch {
@@ -161,17 +168,24 @@ export async function POST(request: Request) {
     const plan = buildContractSnapshotPlan(current.state, upload, {
       id, at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160),
     }, user, state.users.filter(owner => !owner.deletedAt))
+    const candidates = missingWorkbookRows(current.state, upload, pending)
+    const canRemove = hasPermission(auth.context.permissionIndex, pending ? "terminationManagement" : "newContractsList", "delete")
+    const cancelled = new Set(form?.getAll("cancelId").map(String))
+    const removals = candidates.filter(row => cancelled.has(row.id))
+    if (cancelled.size && !canRemove) return json({ error: "삭제 권한이 필요합니다." }, 403)
+    if (cancelled.size !== removals.length) return json({ error: "삭제 후보가 변경됐습니다. 다시 확인해주세요." }, 409)
+    if (removals.length) plan.snapshot.cancellations = removals
     if (pending) {
-      const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id)
+      const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled)
       const { counts, skipped, conflicts, addedRows, termination } = changes
       const summary = { ...plan.summary, counts, skipped, conflicts }
       const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [] }
-      if (mode === "preview") return json(result)
+      if (mode === "preview") return json({ ...result, candidates, canRemove })
       if (conflicts.length) return json({ error: "충돌 항목을 먼저 확인해주세요." }, 409)
       if (form?.get("revision") !== revision || !await commitContractUpload(current, plan.snapshot, undefined, undefined, false, termination)) {
         return json({ error: "목록이 변경됐습니다. 파일을 다시 선택해주세요." }, 409)
       }
-      if (addedRows.length) {
+      if (addedRows.length || removals.length) {
         const ipAddress = getRequestIp(request)
         after(async () => {
           await updateAuthState(authState => {
@@ -181,6 +195,12 @@ export async function POST(request: Request) {
               afterValue: JSON.stringify({ idCode: row.customerId, companyName: row.companyName, outcome: "등록 확인", source: "excel", snapshotId: id }),
               ipAddress, sessionId, success: true,
             })
+            for (const row of removals) appendActivityLog(authState, {
+              actorUserId: user.id, actorName: user.name, actionType: "termination_delete", targetType: "termination",
+              targetId: row.id, pageKey: "terminationManagement", beforeValue: "",
+              afterValue: JSON.stringify({ idCode: row.code, companyName: row.company, outcome: "해지취소", source: "excel", snapshotId: id }),
+              ipAddress, sessionId, success: true,
+            })
           }).catch(() => console.error("termination_workbook_audit_failed", { id }))
         })
       }
@@ -188,10 +208,11 @@ export async function POST(request: Request) {
     }
     const canCarry = hasPermission(auth.context.permissionIndex, "typeAnalysis", "edit")
     const carryovers = canCarry ? getCarryoverCandidates(current.annual, current.state, upload) : []
-    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carryovers, carryoverYear: current.annual?.activeYear })
+    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return json({ error: "미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요." }, 409)
     if (plan.summary.conflicts.length) return json({ error: "서로 다른 회사의 같은 고객번호를 먼저 확인해주세요." }, 409)
-    const changed = plan.summary.added + plan.summary.updated > 0
+    const changed = plan.summary.added + plan.summary.updated + removals.length > 0
+    if (removals.length) plan.contracts = plan.contracts.filter(row => !cancelled.has(String(row.id).trim()))
     const selected = new Set(form?.getAll("carryover").map(String))
     const carryRows = carryovers.filter(row => selected.has(row.code))
     if (carryRows.length !== selected.size) return json({ error: "이월 후보가 변경되었거나 권한이 없습니다. 다시 확인해주세요." }, 409)

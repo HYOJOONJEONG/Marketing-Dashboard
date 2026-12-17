@@ -92,7 +92,31 @@ function dashboardDate(value = "", monthOnly = false) {
   return iso.slice(0, monthOnly ? 7 : 10).replace(/-/g, ".")
 }
 
-export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string) {
+// Missing rows are suggestions only. Never infer cancellations from a missing or empty sheet.
+export function missingWorkbookRows(state: Record<string, any>, upload: ImportSheets, pending: boolean) {
+  const kind = pending ? "termination" as const : "contracts" as const
+  const incoming = upload[kind]
+  if (!incoming?.length) return []
+  const rows = list(pending ? state.termination?.sheets?.[0]?.items : state.contracts)
+  const present = new Set(incoming.map(r => contractCode(r.code)))
+  const codeOf = (row: any) => contractCode(pending ? row.customerId || row.idCode : row.idCode || row.customerId)
+  const seen = new Set<string>()
+  const ambiguous = new Set<string>()
+  for (const row of rows) {
+    for (const key of ["id:" + str(row.id), "code:" + codeOf(row)]) {
+      if (seen.has(key)) ambiguous.add(key)
+      seen.add(key)
+    }
+  }
+  return rows.flatMap(row => {
+    const id = str(row.id), code = codeOf(row)
+    if (!id || !code || present.has(code) || ambiguous.has("id:" + id) || ambiguous.has("code:" + code)) return []
+    return [{ kind, id, code, company: str(row.companyName), department: str(row.departmentName),
+      owner: str(pending ? row.manager : row.recommender) }]
+  })
+}
+
+export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string, cancelled = new Set<string>()) {
   const sheets = list(state?.sheets)
   const first = sheets[0]
   if (!first || !Array.isArray(first.items) || (first.holdItems != null && !Array.isArray(first.holdItems))) {
@@ -156,7 +180,16 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     if (count.added || count.updated) next[key] = [...additions, ...current.map(item => updates.get(item) ?? item)]
     if (count.added) next[counter] = (Number(first[counter]) || 0) + count.added
   }
-  return { termination: { ...state, sheets: [next, ...sheets.slice(1)] }, counts, skipped, conflicts, addedRows }
+  const termination: Record<string, any> = { ...state, sheets: [next, ...sheets.slice(1)] }
+  if (cancelled.size) {
+    const removed = list(first.items).filter(row => cancelled.has(str(row.id)))
+    if (removed.length !== cancelled.size) throw new Error("해지 목록이 변경됐습니다.")
+    next.items = next.items.filter((row: any) => !cancelled.has(str(row.id)))
+    counts.termination.total = next.items.length
+    next.weeklyTerminationCount = Math.max(0, Number(next.weeklyTerminationCount ?? counts.termination.total + removed.length) - removed.length)
+    termination.deletedItemIds = { ...state.deletedItemIds, ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
+  }
+  return { termination, counts, skipped, conflicts, addedRows }
 }
 
 export function importRevision(raw: Record<string, string | null>) {
