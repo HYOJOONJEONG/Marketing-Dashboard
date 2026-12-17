@@ -20,9 +20,10 @@ export default async function Page({
   searchParams?: Promise<{ view?: string; tab?: string; reportYear?: string }>
 }) {
   const params = (await searchParams) || {}
-  let data: any
   const auth = await requirePageAuth()
+  if (!auth) return <LoginPage />
 
+  let data: any
   try {
     data = await readDashboardState<any>(DATA_PATH)
     if (!data) {
@@ -31,8 +32,6 @@ export default async function Page({
   } catch (error) {
     console.error("Failed to read dashboard state.", error)
   }
-
-  if (!auth) return <LoginPage />
 
   data = await ensureManualWeeklyRestore(data)
   data = await selectAnnualReport(data, ["weekly-report", "manual-input", "type-analysis"].includes(params.view || "") ? params.reportYear : undefined)
