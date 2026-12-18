@@ -27,10 +27,14 @@ type Preview = {
   carried?: number
 }
 
-function changesFor(kind: ArchiveKind, rows: ContractSnapshot["cancellations"]) {
-  const matches = rows?.filter(r => r.kind === kind) ?? []
-  return matches.length ? [`변경사항 (${kind === "contracts" ? "신규취소건" : "해지취소건"}) · ${matches.length}건`,
-    ...matches.map(r => [r.code, r.company, r.department].filter(Boolean).join(" · "))] : []
+function changesFor(kind: ArchiveKind, sheet: Pick<SnapshotSummary, "cancellations" | "differences">) {
+  const label = kind === "contracts" ? "신규취소" : kind === "termination" ? "해지취소" : "청구보류 해제"
+  const section = (title: string, rows: SnapshotSummary["differences"]) => {
+    const matches = rows?.filter(row => row.kind === kind) ?? []
+    return matches.length ? [`변경사항 (${title}) · ${matches.length}건`,
+      ...matches.map(r => [r.code, r.company, r.department].filter(Boolean).join(" · "))] : []
+  }
+  return [...section(label + "건", sheet.cancellations), ...section(label + " 후보", sheet.differences)]
 }
 async function responseData<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => null)
@@ -56,7 +60,7 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
   }
 }
 
-type HistorySheet = { id: string; at: string; updatedAt?: string; count: number; rows?: ArchiveRow[]; cancellations?: ContractSnapshot["cancellations"] }
+type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { count: number; rows?: ArchiveRow[] }
 const sheetColumns: Record<ArchiveKind, [keyof ArchiveRow, string][]> = {
   contracts: [["company","회사명"],["department","부서"],["code","ID"],["industry","업종"],["month","계약월"],["status","계약서 회수"],["owner","권유자"],["replacement","대체여부"],["note","비고"]],
   termination: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","해지일"],["penalty","위약금"],["note","해지 사유 · 비고"]],
@@ -125,7 +129,7 @@ function HistoryGrid({ kind, current, onDelete, busy }: {
       const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "medium" })
         .format(id && active ? new Date(active.at) : new Date()).replace(/:/g, "-").replace(" ", "_")
       const data = buildWorksheetsXlsx([{
-        changes: id && active?.id === id ? changesFor(kind, active.cancellations) : [],
+        changes: id && active?.id === id ? changesFor(kind, active) : [],
         name: title,
         values: [["No.", ...columns.map(([,label]) => label)], ...visible.map(({no,row}) =>
           [String(no), ...columns.map(([key]) => asText(row[key]))])],
@@ -138,7 +142,10 @@ function HistoryGrid({ kind, current, onDelete, busy }: {
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
       <strong>{!id ? "현재 목록" : active?.id === id && snapshotWeek(active.at)?.label}</strong>
-      {id && active?.id === id && <span className="ml-auto text-xs font-semibold text-rose-700">{changesFor(kind, active.cancellations).join(" / ")}</span>}
+      {id && active?.id === id && changesFor(kind, active).length > 0 &&
+        <div className="order-first max-h-24 w-full overflow-auto text-right text-sm font-semibold text-red-700">
+          {changesFor(kind, active).map((line, i) => <div key={i}>{line}</div>)}
+        </div>}
       <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "전체 · ")}{visible.length} / {rows.length}건</span>
       {id && active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
       <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
@@ -395,7 +402,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         const sheet = item.rows ? item : (await get(item.id)).sheets[0]
         if (!sheet?.rows) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
         const name = stamp.format(new Date(sheet.at)).replace(/:/g, "-")
-        sheets.push(makeSheet(title + " " + name + " " + sheets.length, sheet.rows, changesFor(list, sheet.cancellations)))
+        sheets.push(makeSheet(title + " " + name + " " + sheets.length, sheet.rows, changesFor(list, sheet)))
       }
       saveWorkbook(buildWorksheetsXlsx(sheets), title + "_통합.xlsx")
     } catch (err) { setError(err instanceof Error ? err.message : "엑셀을 만들지 못했습니다.") }
@@ -548,7 +555,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
                     <input type="checkbox" checked={Boolean(snapshot)} disabled={!!loadingId} onChange={() => void toggle(item.id)} />
                     <time dateTime={item.at} className="font-medium">{date.format(new Date(item.at))}</time>
                     <span className="min-w-0 break-all text-slate-600">{item.filename}</span>
-                    <span className="text-rose-700">{changesFor(kind, item.cancellations).join(" / ")}</span>
+                    <span className="text-rose-700">{changesFor(kind, item).join(" / ")}</span>
                     <span className="text-slate-600">{item.actor} · {item.counts[kind]}건</span>
                   </label>{canUpload && <div className="flex gap-2">
                     <button type="button" className={button} disabled={busy} onClick={() => { setError(""); setNotice(""); setPreview(null); setFile(null); setReplacement(item); setMode("upload") }}>교체</button>

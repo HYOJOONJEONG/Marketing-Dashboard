@@ -139,6 +139,20 @@ test('only unreported previous-year integrated contracts are eligible and only a
   assert.equal(getCarryoverCandidates(next, state, upload).length, 0)
 })
 
+test('compare adjacent visible sheets once, excluding approvals and owner transfers', () => {
+  const { archiveDifferences } = load('contract-snapshot-plan')
+  const make = (day, codes) => buildContractSnapshotPlan({}, { termination: codes.map(code => row(code, { owner: day })) },
+    { ...meta, id: day, at: '2026-12-' + day + 'T08:00:00Z' }, user, []).snapshot
+  const prior = make('15', ['E250574','E190651','E2','E3'])
+  const skipped = removeArchiveSheet(make('16', ['E4']), 'termination', meta.at, meta.actor)
+  const next = make('17', ['E2'])
+  next.cancellations = [{kind:'termination', code:'E3'}]
+  const changes = archiveDifferences([next, prior, skipped, make('18', ['E2'])], 'termination')
+  assert.deepEqual([...changes.keys()], ['17'])
+  assert.deepEqual(Array.from(changes.get('17'), r => r.code), ['E250574','E190651'])
+  assert.equal(next.cancellations.length, 1)
+})
+
 test('sheet removal isolates bundled lists, preserves history and survives replacement', () => {
   const original = buildContractSnapshotPlan({}, { termination: [row('E2')], hold: [row('E3')] }, meta, user, []).snapshot
   const next = removeArchiveSheet(original, 'termination', meta.at, meta.actor)

@@ -196,6 +196,28 @@ export function importRevision(raw: Record<string, string | null>) {
   return createHash("sha256").update(JSON.stringify(raw)).digest("hex")
 }
 
+// Compare the full sheets before restricting results by owner. A reassignment isn't a removal.
+export function archiveDifferences(items: ContractSnapshot[], kind: ArchiveKind) {
+  const result = new Map<string, import("./contract-workbook").ArchiveDifference[]>()
+  const history = items.filter(s => !s.deletedAt && s.sources[kind] === "excel")
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  for (const [i, sheet] of history.entries()) {
+    const previous = history[i + 1]
+    if (!previous || !sheet.sheets[kind].length) continue
+    const seen = new Set(sheet.sheets[kind].map(row => contractCode(row.code)))
+    for (const row of sheet.cancellations ?? []) if (row.kind === kind) seen.add(contractCode(row.code))
+    const removed = []
+    for (const row of previous.sheets[kind]) {
+      const code = contractCode(row.code)
+      if (!code || seen.has(code)) continue
+      seen.add(code)
+      removed.push({ kind, code, company: row.company, department: row.department, owner: row.owner })
+    }
+    if (removed.length) result.set(sheet.id, removed)
+  }
+  return result
+}
+
 export function removeArchiveSheet(snapshot: ContractSnapshot, kind: ArchiveKind, at: string, actor: string): ContractSnapshot {
   if (snapshot.deletedAt || snapshot.sources[kind] !== "excel") throw new Error("삭제할 과거 시트가 없습니다.")
   const sources = { ...snapshot.sources, [kind]: "deleted" as const }

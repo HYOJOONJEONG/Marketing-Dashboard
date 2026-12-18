@@ -4,7 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
-import { missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
+import { archiveDifferences, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -46,7 +46,9 @@ export async function GET(request: Request) {
     ).map(person => person.name.trim()))
     try {
       const id = params.get("id")
-      const history = (await readContractUploadSnapshots()).filter(item =>
+      const snapshots = await readContractUploadSnapshots()
+      const changes = archiveDifferences(snapshots, kind)
+      const history = snapshots.filter(item =>
         !item.deletedAt && item.sources[kind] === "excel" && (!id || item.id === id))
       history.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
       // Keep bundled responses below the platform payload limit. Larger sheets
@@ -58,7 +60,8 @@ export async function GET(request: Request) {
         const bytes = budget > 0 ? Buffer.byteLength(JSON.stringify(rows)) : Infinity
         const include = index === 0 || bytes <= budget
         if (include) budget -= bytes
-        return { id: item.id, at: item.at, updatedAt: item.updatedAt, cancellations, count: rows.length, rows: include ? rows : undefined }
+        const differences = changes.get(item.id)?.filter(row => scope === "all" || allowed.has(row.owner.trim()))
+        return { id: item.id, at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
       })
       return json({ sheets, scope })
     } catch {
@@ -76,7 +79,12 @@ export async function GET(request: Request) {
       const current = await readContractUploadState()
       return json({ candidates: getCarryoverCorrections(current.annual, current.state, current.snapshots) })
     }
-    if (!id) return json({ snapshots: snapshots.map(snapshotSummary) })
+    if (!id) {
+      const changes = (["contracts", "termination", "hold"] as const).map(kind => archiveDifferences(snapshots, kind))
+      return json({ snapshots: snapshots.map(item => ({
+        ...snapshotSummary(item), differences: changes.flatMap(map => map.get(item.id) ?? []),
+      })) })
+    }
     const snapshot = snapshots.find(item => item.id === id)
     return snapshot ? json({ snapshot }) : json({ error: "스냅샷을 찾을 수 없습니다." }, 404)
   } catch {

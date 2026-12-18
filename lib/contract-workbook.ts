@@ -16,7 +16,8 @@ export type ContractSnapshot = {
   sheetDeletions?: Partial<Record<ArchiveKind, { at: string; actor: string }>>
   sheets: Record<ArchiveKind, ArchiveRow[]>
 }
-export type SnapshotSummary = Omit<ContractSnapshot, "sheets">
+export type ArchiveDifference = Pick<ArchiveRow, "code" | "company" | "department" | "owner"> & { kind: ArchiveKind }
+export type SnapshotSummary = Omit<ContractSnapshot, "sheets"> & { differences?: ArchiveDifference[] }
 export const snapshotSummary = ({ sheets: _sheets, ...summary }: ContractSnapshot): SnapshotSummary => summary
 
 const text = (value: unknown) => String(value ?? "").trim()
