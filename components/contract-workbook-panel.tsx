@@ -61,7 +61,9 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
   }
 }
 
-type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { label: string; count: number; rows?: ArchiveRow[] }
+const rowKey = (row: { kind: ArchiveKind; id: string }) => row.kind + ":" + row.id
+const listName = (kind: ArchiveKind) => tabs.find(([key]) => key === kind)![1]
+type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { paired: boolean; label: string; count: number; rows?: ArchiveRow[] }
 const sheetColumns: Record<ArchiveKind, [keyof ArchiveRow, string][]> = {
   contracts: [["company","회사명"],["department","부서"],["code","ID"],["industry","업종"],["month","계약월"],["status","계약서 회수"],["owner","권유자"],["replacement","대체여부"],["note","비고"]],
   termination: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","해지일"],["penalty","위약금"],["note","해지 사유 · 비고"]],
@@ -270,6 +272,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [cancelIds, setCancelIds] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<{ snapshot: HistorySheet | SnapshotSummary; title: string; paired: boolean } | null>(null)
+  const [together, setTogether] = useState(false)
   const [carrySelection, setCarrySelection] = useState<string[]>([])
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -349,8 +353,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   async function upload(mode: "preview" | "commit", source: File) {
     if (mode === "preview") { setCancelIds([]); setPreview(null) }
     if (mode === "commit" && preview?.candidates?.length) {
-      const removing = preview.candidates.filter(row => cancelIds.includes(row.id))
-      const names = removing.map(row => [row.code, row.company, row.department].join(" · "))
+      const removing = preview.candidates.filter(row => cancelIds.includes(rowKey(row)))
+      const names = removing.map(row => [listName(row.kind), row.code, row.company, row.department].join(" · "))
       if (!window.confirm([`엑셀에서 빠진 ${preview.candidates.length}건 중 ${removing.length}건 제거 · ${preview.candidates.length - removing.length}건 유지`, ...names, "반영하고 스냅샷을 저장할까요?"].join("\n"))) return
     }
     setBusy(true)
@@ -364,7 +368,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     if (target) form.set("snapshotId", target.id)
     if (mode === "commit" && preview) {
       form.set("revision", preview.revision)
-      for (const id of cancelIds) form.append("cancelId", id)
+      for (const row of preview.candidates ?? []) {
+        if (cancelIds.includes(rowKey(row))) form.append(row.kind === "hold" ? "cancelHoldId" : "cancelId", row.id)
+      }
       for (const code of carrySelection) form.append("carryover", code)
     }
     try {
@@ -392,17 +398,28 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     const label = tabs.find(([key]) => key === kind)?.[1]
     const count = "counts" in snapshot ? snapshot.counts[kind] : snapshot.count
     const title = `${label} · ${"label" in snapshot ? snapshot.label : labels.get(snapshot.id)} · ${count}건`
-    if (busy || !canUpload || !window.confirm(`${title}\n\n이 과거 시트만 삭제할까요?\n현재 목록과 다른 시트, 실적 보고는 변경되지 않습니다.`)) return
+    if (busy || !canUpload) return
+    const paired = kind !== "contracts" && ("paired" in snapshot ? snapshot.paired :
+      snapshot.sources.termination === "excel" && snapshot.sources.hold === "excel")
+    setTogether(false)
+    setDeleting({ snapshot, title, paired })
+  }
+
+  async function confirmDelete() {
+    if (!deleting || busy || !canUpload) return
+    const { snapshot, title, paired } = deleting
+    setDeleting(null)
     setBusy(true)
     setError("")
     setNotice("")
     try {
       const params = new URLSearchParams({ id: snapshot.id, sheet: kind, version: snapshot.updatedAt || snapshot.at })
+      if (paired && together) params.set("together", "1")
       const { remaining } = await responseData<{ remaining: SnapshotSummary | null }>(
         await fetch(`${endpoint}?${params}`, { method: "DELETE" }))
       setSnapshots(prev => prev.flatMap(item => item.id !== snapshot.id ? [item] : remaining ? [remaining] : []))
       setHistoryVersion(v => v + 1)
-      setNotice(title + " 시트를 삭제했습니다.")
+      setNotice(title + (paired && together ? " · 해지와 청구보류 시트를 함께 삭제했습니다." : " 시트를 삭제했습니다."))
       if (replacement?.id === snapshot.id) { setReplacement(null); setFile(null); setPreview(null) }
       setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== snapshot.id)))
     } catch (reason) { setError(reason instanceof Error ? reason.message : "스냅샷을 삭제하지 못했습니다.") }
@@ -520,12 +537,12 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               <legend className="font-bold text-rose-800">엑셀에서 빠진 {preview.candidates.length}건 · 대시보드에서도 제거할까요?</legend>
               <p>{preview.canRemove ? "선택한 건만 제거합니다. 수동으로 등록한 건도 포함될 수 있습니다." : "삭제 권한이 없어 모두 유지됩니다."}</p>
               <div className="mt-2 max-h-52 overflow-y-auto">
-                {preview.candidates.map(row => <label key={row.id} className="flex min-h-9 items-center gap-2 border-t border-rose-100">
-                  <input type="checkbox" checked={cancelIds.includes(row.id)} onChange={event => {
+                {preview.candidates.map(row => <label key={rowKey(row)} className="flex min-h-9 items-center gap-2 border-t border-rose-100">
+                  <input type="checkbox" checked={cancelIds.includes(rowKey(row))} onChange={event => {
                     const checked = event.target.checked
-                    setCancelIds(prev => checked ? [...prev, row.id] : prev.filter(id => id !== row.id))
+                    setCancelIds(prev => checked ? [...prev, rowKey(row)] : prev.filter(id => id !== rowKey(row)))
                   }}/>
-                  <b>{row.code}</b> {row.company} · {row.department || "부서 미기재"} · {row.owner}
+                  <span className="rounded bg-white px-2 py-1 text-xs font-bold">{listName(row.kind)}</span><b>{row.code}</b> {row.company} · {row.department || "부서 미기재"} · {row.owner}
                 </label>)}
               </div>
               <strong className="text-rose-700">제거 {cancelIds.length}건 · 유지 {preview.candidates.length - cancelIds.length}건</strong>
@@ -536,7 +553,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             {preview.summary?.counts && <>
               {(["termination", "hold"] as const).map(key => {
                 const count = preview.summary.counts![key]
-                return <p key={key}>{key === "termination" ? "해지" : "청구보류"} 추가 {count.added} · 갱신 {count.updated} · 동일 {count.unchanged} · 반영 후 총 {count.total}건</p>
+                const removed = preview.candidates?.filter(row => row.kind === key && cancelIds.includes(rowKey(row))).length ?? 0
+                return <p key={key}>{listName(key)} 추가 {count.added} · 갱신 {count.updated} · 동일 {count.unchanged} · 제거 {removed} · 반영 후 총 {count.total - removed}건</p>
               })}
               <p>기존 행은 삭제하지 않습니다. 해지확정은 별도 처리합니다.</p>
               {!!preview.summary.skipped?.length && <p className="text-amber-800">타 목록·확정·보류 해제 이력으로 제외: {preview.summary.skipped.join(", ")}</p>}
@@ -624,6 +642,24 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           </>}
         </div>}
       </div>}
+      <Dialog open={!!deleting} onOpenChange={value => { if (!value) setDeleting(null) }}>
+        <DialogContent className="max-w-md bg-white">
+          <DialogTitle>과거 시트 삭제</DialogTitle>
+          <DialogDescription>{deleting?.title}</DialogDescription>
+          {deleting?.paired && <fieldset className="space-y-2 text-sm">
+            <legend className="mb-2 font-semibold">삭제 범위</legend>
+            <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={!together} onChange={() => setTogether(false)} />{listName(kind)} 시트만 삭제</label>
+            <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={together} onChange={() => setTogether(true)} />같은 업로드의 해지·청구보류 함께 삭제</label>
+          </fieldset>}
+          <p className="text-sm text-slate-600">현재 목록과 해지확정, 실적 보고는 변경되지 않습니다.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className={button} onClick={() => setDeleting(null)}>취소</button>
+            <button type="button" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white" disabled={busy} onClick={() => void confirmDelete()}>
+              {deleting?.paired && together ? "두 시트 삭제" : "선택한 시트 삭제"}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </DialogContent>
   </Dialog>
 }

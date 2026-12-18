@@ -32,6 +32,28 @@ const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
 })
 
+test('billing hold removal requires an explicit choice in the correct list', () => {
+  const first = { items:[{id:'same', customerId:'E1'}], holdItems:[{id:'same',customerId:'E130743'}],
+    weeklyBillingHoldCount:1, confirmedItems:[{id:'done'}], releasedHoldItems:[{id:'released'}] }
+  const state = {sheets:[first]}
+  const upload = {hold:[row('E3',{month:'2026.12',endDate:'2026.12'})]}
+  assert.equal(missingWorkbookRows({termination:state}, {hold:[]}, true).length,0)
+  const missing = missingWorkbookRows({termination:state}, upload, true)
+  assert.equal(missing[0].kind,'hold')
+  assert.equal(missing[0].code,'E130743')
+  assert.ok(planPendingLists(state,upload,'x').termination.sheets[0].holdItems.some(r=>r.id==='same'))
+  const result = planPendingLists(state,upload,'x',new Set(),new Set(['same']))
+  const after = result.termination.sheets[0]
+  assert.ok(result.termination.deletedHoldIds.same)
+  assert.equal(result.termination.deletedItemIds,undefined)
+  assert.equal(after.holdItems.some(r=>r.id==='same'),false)
+  assert.equal(after.items,first.items)
+  assert.equal(after.confirmedItems,first.confirmedItems)
+  assert.equal(after.releasedHoldItems,first.releasedHoldItems)
+  assert.equal(after.weeklyBillingHoldCount,after.holdItems.length)
+  assert.throws(()=>planPendingLists(state,{},'x',new Set(),new Set(['same'])))
+})
+
 test('only an explicit cancellation removes an active row and preserves history', () => {
   const items = ['E1','E2','E3'].map(code => ({ id: code, customerId: code, companyName: '테스트금융', departmentName: '기획', terminationDate: '2027.01.31' }))
   const first = { items, holdItems: [{id:'held'}], confirmedItems: [{id:'done'}], weeklyTerminationCount: 3 }
@@ -176,6 +198,12 @@ test('compare adjacent visible sheets once, excluding approvals and owner transf
 test('sheet removal isolates bundled lists, preserves history and survives replacement', () => {
   const original = buildContractSnapshotPlan({}, { termination: [row('E2')], hold: [row('E3')] }, meta, user, []).snapshot
   const next = removeArchiveSheet(original, 'termination', meta.at, meta.actor)
+  const both = removeArchiveSheet(original, 'hold', meta.at, meta.actor, true)
+  assert.equal(both.deletedAt,meta.at)
+  assert.equal(both.sources.hold,'deleted')
+  assert.equal(both.sources.termination,'deleted')
+  assert.throws(()=>removeArchiveSheet(next, 'hold', meta.at, meta.actor, true))
+  assert.throws(()=>removeArchiveSheet(original, 'contracts', meta.at, meta.actor, true))
   assert.equal(original.sources.termination, 'excel')
   assert.equal(next.sources.hold, 'excel')
   assert.equal(next.sheets.hold, original.sheets.hold)

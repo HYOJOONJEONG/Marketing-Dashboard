@@ -94,10 +94,15 @@ function dashboardDate(value = "", monthOnly = false) {
 
 // Missing rows are suggestions only. Never infer cancellations from a missing or empty sheet.
 export function missingWorkbookRows(state: Record<string, any>, upload: ImportSheets, pending: boolean) {
-  const kind = pending ? "termination" as const : "contracts" as const
+  return (pending ? ["termination", "hold"] as const : ["contracts"] as const).flatMap(kind =>
+    missingSheetRows(state, upload, kind))
+}
+
+function missingSheetRows(state: Record<string, any>, upload: ImportSheets, kind: ArchiveKind) {
+  const pending = kind !== "contracts"
   const incoming = upload[kind]
   if (!incoming?.length) return []
-  const rows = list(pending ? state.termination?.sheets?.[0]?.items : state.contracts)
+  const rows = list(pending ? state.termination?.sheets?.[0]?.[kind === "hold" ? "holdItems" : "items"] : state.contracts)
   const present = new Set(incoming.map(r => contractCode(r.code)))
   const codeOf = (row: any) => contractCode(pending ? row.customerId || row.idCode : row.idCode || row.customerId)
   const seen = new Set<string>()
@@ -116,7 +121,7 @@ export function missingWorkbookRows(state: Record<string, any>, upload: ImportSh
   })
 }
 
-export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string, cancelled = new Set<string>()) {
+export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string, cancelled = new Set<string>(), cancelledHolds = new Set<string>()) {
   const sheets = list(state?.sheets)
   const first = sheets[0]
   if (!first || !Array.isArray(first.items) || (first.holdItems != null && !Array.isArray(first.holdItems))) {
@@ -181,13 +186,17 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     if (count.added) next[counter] = (Number(first[counter]) || 0) + count.added
   }
   const termination: Record<string, any> = { ...state, sheets: [next, ...sheets.slice(1)] }
-  if (cancelled.size) {
-    const removed = list(first.items).filter(row => cancelled.has(str(row.id)))
-    if (removed.length !== cancelled.size) throw new Error("해지 목록이 변경됐습니다.")
-    next.items = next.items.filter((row: any) => !cancelled.has(str(row.id)))
-    counts.termination.total = next.items.length
-    next.weeklyTerminationCount = Math.max(0, Number(next.weeklyTerminationCount ?? counts.termination.total + removed.length) - removed.length)
-    termination.deletedItemIds = { ...state.deletedItemIds, ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
+  for (const [kind, ids, key, counter, deleted] of [
+    ["termination", cancelled, "items", "weeklyTerminationCount", "deletedItemIds"],
+    ["hold", cancelledHolds, "holdItems", "weeklyBillingHoldCount", "deletedHoldIds"],
+  ] as const) {
+    if (!ids.size) continue
+    const removed = missingSheetRows({ termination: state }, upload, kind).filter(row => ids.has(row.id))
+    if (removed.length !== ids.size) throw new Error("삭제 대상이 변경됐습니다.")
+    next[key] = next[key].filter((row: any) => !ids.has(str(row.id)))
+    counts[kind].total = next[key].length
+    next[counter] = Math.max(0, Number(next[counter] ?? counts[kind].total + removed.length) - removed.length)
+    termination[deleted] = { ...state[deleted], ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
   }
   return { termination, counts, skipped, conflicts, addedRows }
 }
@@ -218,7 +227,11 @@ export function archiveDifferences(items: ContractSnapshot[], kind: ArchiveKind)
   return result
 }
 
-export function removeArchiveSheet(snapshot: ContractSnapshot, kind: ArchiveKind, at: string, actor: string): ContractSnapshot {
+export function removeArchiveSheet(snapshot: ContractSnapshot, kind: ArchiveKind, at: string, actor: string, together = false): ContractSnapshot {
+  if (together) {
+    if (kind === "contracts") throw new Error("신규계약은 함께 삭제할 수 없습니다.")
+    return removeArchiveSheet(removeArchiveSheet(snapshot, kind, at, actor), kind === "hold" ? "termination" : "hold", at, actor)
+  }
   if (snapshot.deletedAt || snapshot.sources[kind] !== "excel") throw new Error("삭제할 과거 시트가 없습니다.")
   const sources = { ...snapshot.sources, [kind]: "deleted" as const }
   return {

@@ -23,7 +23,7 @@ export function pendingSheet(name: string, termination?: ArchiveRow[], hold?: Ar
 
 export type ImportSheets = Partial<Record<ArchiveKind, ArchiveRow[]>>
 export type ContractSnapshot = {
-  cancellations?: { kind: "contracts" | "termination"; id: string; code: string; company: string; department: string; owner: string }[]
+  cancellations?: (ArchiveDifference & { id: string })[]
   id: string; at: string; filename: string; actor: string
   updatedAt?: string; updatedBy?: string; deletedAt?: string; deletedBy?: string
   counts: Record<ArchiveKind, number>; sources: Record<ArchiveKind, "excel" | "dashboard" | "deleted">

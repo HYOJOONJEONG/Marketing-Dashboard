@@ -64,7 +64,8 @@ export async function GET(request: Request) {
         const include = index === 0 || bytes <= budget
         if (include) budget -= bytes
         const differences = changes.get(item.id)?.filter(row => scope === "all" || allowed.has(row.owner.trim()))
-        return { id: item.id, label: labels.get(item.id), at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
+        const paired = kind !== "contracts" && item.sources.termination === "excel" && item.sources.hold === "excel"
+        return { id: item.id, paired, label: labels.get(item.id), at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
       })
       return json({ sheets, scope })
     } catch {
@@ -182,12 +183,14 @@ export async function POST(request: Request) {
     const candidates = missingWorkbookRows(current.state, upload, pending)
     const canRemove = hasPermission(auth.context.permissionIndex, pending ? "terminationManagement" : "newContractsList", "delete")
     const cancelled = new Set(form?.getAll("cancelId").map(String))
-    const removals = candidates.filter(row => cancelled.has(row.id))
-    if (cancelled.size && !canRemove) return json({ error: "삭제 권한이 필요합니다." }, 403)
-    if (cancelled.size !== removals.length) return json({ error: "삭제 후보가 변경됐습니다. 다시 확인해주세요." }, 409)
+    const cancelledHolds = new Set(form?.getAll("cancelHoldId").map(String))
+    const removals = candidates.filter(row => (row.kind === "hold" ? cancelledHolds : cancelled).has(row.id))
+    const requested = cancelled.size + cancelledHolds.size
+    if (requested && !canRemove) return json({ error: "삭제 권한이 필요합니다." }, 403)
+    if (requested !== removals.length) return json({ error: "삭제 후보가 변경됐습니다. 다시 확인해주세요." }, 409)
     if (removals.length) plan.snapshot.cancellations = removals
     if (pending) {
-      const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled)
+      const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled, cancelledHolds)
       const { counts, skipped, conflicts, addedRows, termination } = changes
       const summary = { ...plan.summary, counts, skipped, conflicts }
       const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [] }
@@ -207,9 +210,9 @@ export async function POST(request: Request) {
               ipAddress, sessionId, success: true,
             })
             for (const row of removals) appendActivityLog(authState, {
-              actorUserId: user.id, actorName: user.name, actionType: "termination_delete", targetType: "termination",
+              actorUserId: user.id, actorName: user.name, actionType: row.kind === "hold" ? "billing_hold_delete" : "termination_delete", targetType: row.kind,
               targetId: row.id, pageKey: "terminationManagement", beforeValue: "",
-              afterValue: JSON.stringify({ idCode: row.code, companyName: row.company, outcome: "해지취소", source: "excel", snapshotId: id }),
+              afterValue: JSON.stringify({ idCode: row.code, companyName: row.company, outcome: row.kind === "hold" ? "청구보류 삭제" : "해지취소", source: "excel", snapshotId: id }),
               ipAddress, sessionId, success: true,
             })
           }).catch(() => console.error("termination_workbook_audit_failed", { id }))
@@ -268,7 +271,10 @@ export async function DELETE(request: Request) {
     if (!snapshot) return json({ error: "삭제할 스냅샷을 찾을 수 없습니다." }, 404)
     if (snapshot.sources[kind] !== "excel" || params.get("version") !== (snapshot.updatedAt || snapshot.at))
       return json({ error: "시트가 변경되었습니다. 창을 다시 열어주세요." }, 409)
-    const next = removeArchiveSheet(snapshot, kind, new Date().toISOString(), auth.context.user.name)
+    const together = params.get("together") === "1"
+    if (together && (kind === "contracts" || snapshot.sources.termination !== "excel" || snapshot.sources.hold !== "excel"))
+      return json({ error: "같은 업로드에 두 시트가 모두 남아 있지 않습니다." }, 409)
+    const next = removeArchiveSheet(snapshot, kind, new Date().toISOString(), auth.context.user.name, together)
     if (!await commitContractUpload(current, next, undefined, undefined, true)) {
       return json({ error: "스냅샷이 다른 곳에서 변경되었습니다. 목록을 다시 열어주세요." }, 409)
     }
