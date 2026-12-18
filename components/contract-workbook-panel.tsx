@@ -64,6 +64,25 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
 const rowKey = (row: { kind: ArchiveKind; id: string }) => row.kind + ":" + row.id
 const listName = (kind: ArchiveKind) => tabs.find(([key]) => key === kind)![1]
 type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { paired: boolean; label: string; count: number; rows?: ArchiveRow[] }
+type GridSheet = HistorySheet & { hold?: HistorySheet; holdOnly?: boolean }
+
+function combineHistory(terminations: HistorySheet[], holds: HistorySheet[]): GridSheet[] {
+  const byId = new Map<string, GridSheet>(terminations.map(sheet => [sheet.id, { ...sheet }]))
+  for (const hold of holds) {
+    const sheet = byId.get(hold.id)
+    if (sheet) {
+      if (sheet.updatedAt !== hold.updatedAt || sheet.label !== hold.label || !sheet.paired || !hold.paired)
+        throw new Error("시트가 변경되었습니다. 다시 조회해주세요.")
+      sheet.hold = hold
+    } else {
+      byId.set(hold.id, { ...hold, holdOnly: true, rows: [], count: 0, hold })
+    }
+  }
+  const result = [...byId.values()]
+  if (result.some(sheet => sheet.paired && (!sheet.hold || sheet.holdOnly)))
+    throw new Error("시트가 변경되었습니다. 다시 조회해주세요.")
+  return result.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
+}
 const sheetColumns: Record<ArchiveKind, [keyof ArchiveRow, string][]> = {
   contracts: [["company","회사명"],["department","부서"],["code","ID"],["industry","업종"],["month","계약월"],["status","계약서 회수"],["owner","권유자"],["replacement","대체여부"],["note","비고"]],
   termination: [["receivedDate","접수일"],["owner","담당자"],["code","고객번호"],["company","고객사"],["department","고객 부서"],["month","해지일"],["penalty","위약금"],["note","해지 사유 · 비고"]],
@@ -123,12 +142,12 @@ async function pendingDownload(current: Partial<Record<ArchiveKind, Record<strin
 
 function HistoryGrid({ kind, currentRows, onDelete, busy }: {
   kind: ArchiveKind; currentRows: Partial<Record<ArchiveKind, Record<string, unknown>[]>>
-  onDelete?: (sheet: HistorySheet) => Promise<void>; busy: boolean
+  onDelete?: (sheet: HistorySheet, list: ArchiveKind) => Promise<void>; busy: boolean
 }) {
-  const [history, setHistory] = useState<HistorySheet[]>([])
+  const [history, setHistory] = useState<GridSheet[]>([])
   const [id, setId] = useState("")
-  const cache = useRef(new Map<string, HistorySheet>())
-  const [active, setActive] = useState<HistorySheet>()
+  const cache = useRef(new Map<string, GridSheet>())
+  const [active, setActive] = useState<GridSheet>()
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState(false)
   const [scope, setScope] = useState("")
@@ -140,20 +159,24 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
     if (id ? cache.current.has(id) : scope) return
     const controller = new AbortController()
     setError("")
-    const url = endpoint + "?sheet=" + kind + (id ? "&id=" + encodeURIComponent(id) : "")
-    fetch(url, { cache: "no-store", signal: controller.signal })
-      .then(responseData<{ sheets: HistorySheet[]; scope: string }>)
-      .then(({ sheets, scope }) => {
+    const read = async (list: ArchiveKind) => {
+      const url = endpoint + "?sheet=" + list + (id ? "&id=" + encodeURIComponent(id) : "")
+      return responseData<{ sheets: HistorySheet[]; scope: string }>(
+        await fetch(url, { cache: "no-store", signal: controller.signal }))
+    }
+    Promise.all([read(kind), kind === "termination" ? read("hold") : undefined])
+      .then(([main, holds]) => {
         if (controller.signal.aborted) return
-        setScope(scope)
+        const sheets: GridSheet[] = holds ? combineHistory(main.sheets, holds.sheets) : main.sheets
+        setScope(main.scope)
         const sheet = sheets[0]
         if (id && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 창을 다시 열어주세요.")
-        if (sheet?.rows) {
+        if (sheet?.rows && (!sheet.hold || sheet.hold.rows)) {
           cache.current.set(sheet.id, sheet)
           setActive(sheet)
           if (cache.current.size > 8) cache.current.delete(cache.current.keys().next().value!)
         }
-        const summary = (item: HistorySheet) => ({ ...item, rows: undefined })
+        const summary = (item: GridSheet) => ({ ...item, rows: undefined, hold: item.hold && { ...item.hold, rows: undefined } })
         setHistory(prev => id ? prev.map(item => item.id === id ? summary(sheet) : item) : sheets.map(summary))
       })
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
@@ -163,6 +186,9 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
   const columns = sheetColumns[kind]
   const term = query.trim().toLowerCase()
   const visible = rows.map((row,i) => ({row, no:i+1})).filter(({row}) => matchesRow(row, kind, owner, term))
+  const holds = kind !== "termination" ? [] : !id ? (currentRows.hold ?? []).map(row => liveExportRow(row, "hold"))
+    : active?.id === id ? active.hold?.rows ?? [] : []
+  const holdVisible = holds.map((row,i) => ({row, no:i+1})).filter(({row}) => matchesRow(row, "hold", owner, term))
   async function exportSheet() {
     if (!visible.length && kind === "contracts") return
     setExporting(true)
@@ -183,34 +209,26 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
     } catch { setExportError(true) }
     finally { setExporting(false) }
   }
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
-      <strong>{!id ? "현재 목록" : active?.id === id && active.label}</strong>
-      {id && active?.id === id && changesFor(kind, active).length > 0 &&
-        <div className="order-first max-h-24 w-full overflow-auto text-right text-sm font-semibold text-red-700">
-          {changesFor(kind, active).map((line, i) => <div key={i}>{line}</div>)}
-        </div>}
-      <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "전체 · ")}{visible.length} / {rows.length}건</span>
-      {id && active?.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
-      <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
-        <option value="">담당자 전체</option>
-        {Array.from(new Set(rows.map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
-      </select>
-      <input type="search" aria-label="시트 검색" placeholder="고객번호, 회사명, 부서 검색" className="h-9 min-w-0 max-w-full rounded border px-3" value={query} onChange={e=>setQuery(e.target.value)} />
-      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={exporting || (kind === "contracts" && !visible.length)} onClick={exportSheet}>
-        <Download size={16} aria-hidden="true"/>{exporting ? "준비 중" : kind !== "contracts" ? "해지·청구보류 시트 다운로드" : `${term || owner ? "검색 결과" : "시트"} 다운로드 (${visible.length}건)`}
-      </button>
-      {id && active?.id === id && onDelete && <button type="button"
-        className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-rose-200 px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-        disabled={busy || exporting} onClick={() => void onDelete(active)}>
-        <Trash2 size={16} aria-hidden="true"/>시트 삭제
-      </button>}
-      {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
-    </div>
-    <div key={id} className="min-h-0 flex-1 overflow-auto overscroll-contain">
-      {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
-      {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
-      : !visible.length ? <p className="p-5">조회 조건에 해당하는 행이 없습니다.</p>
+  function section(list: ArchiveKind, total: number, visible: typeof holdVisible, sheet?: HistorySheet) {
+    const columns = sheetColumns[list]
+    const missing = !!id && !sheet
+    const changes = sheet ? changesFor(list, sheet) : []
+    return <section aria-label={listName(list)} className={missing ? "shrink-0" : "flex min-h-40 flex-1 flex-col"}>
+      <div className="flex shrink-0 items-center gap-3 border-y bg-slate-50 px-4 py-2 text-sm">
+        <strong>{listName(list)}</strong>
+        <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "")}
+          {missing ? "저장된 시트 없음" : `${visible.length} / ${total}건`}</span>
+        <div className="ml-auto max-h-16 overflow-auto text-right font-semibold text-red-700">
+          {changes.map((line,i) => <div key={i}>{line}</div>)}
+        </div>
+        {sheet && onDelete && <button type="button" aria-label={listName(list)+" 시트 삭제"}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-rose-700 hover:bg-rose-50"
+          disabled={busy || exporting} onClick={() => void onDelete(sheet, list)}>
+          <Trash2 size={15}/>시트 삭제
+        </button>}
+      </div>
+      {!missing && <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        {!visible.length ? <p className="p-5">조회 조건에 해당하는 행이 없습니다.</p>
       : <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left text-sm">
         <thead className="sticky top-0 z-10 bg-slate-100"><tr>{["No.",...columns.map(c=>c[1])].map((label,i)=>
           <th scope="col" key={label} className={`border-b border-r bg-slate-100 px-3 py-2 ${i===0?"sticky left-0":""}`}>{label}</th>)}</tr></thead>
@@ -219,12 +237,37 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
           {columns.map(([key])=><td key={key} className={`border-b border-r border-slate-200 px-3 py-2 ${key==="code"?"font-medium tabular-nums text-blue-800":key==="penalty"?"text-right tabular-nums":""}`}>{row[key]}</td>)}
         </tr>)}</tbody>
       </table>}
+      </div>}
+    </section>
+  }
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
+      <strong>{!id ? "현재 목록" : active?.id === id && active.label}</strong>
+      <span className="text-xs text-slate-500">읽기 전용</span>
+      {id && active?.id === id && active.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
+      <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
+        <option value="">담당자 전체</option>
+        {Array.from(new Set([...rows,...holds].map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
+      </select>
+      <input type="search" aria-label="시트 검색" placeholder="고객번호, 회사명, 부서 검색" className="h-9 min-w-0 max-w-full rounded border px-3" value={query} onChange={e=>setQuery(e.target.value)} />
+      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={exporting || !!(id && active?.id !== id) || (!visible.length && !holdVisible.length)} onClick={exportSheet}>
+        <Download size={16} aria-hidden="true"/>{exporting ? "준비 중" : kind !== "contracts" ? "해지·청구보류 시트 다운로드" : `${term || owner ? "검색 결과" : "시트"} 다운로드 (${visible.length}건)`}
+      </button>
+      {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
+    </div>
+    <div key={id} className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain">
+      {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
+      {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
+      : <>
+        {section(kind, rows.length, visible, id && !active?.holdOnly ? active : undefined)}
+        {kind === "termination" && section("hold", holds.length, holdVisible, id ? active?.hold : undefined)}
+      </>}
     </div>
     <div className="flex shrink-0 overflow-x-auto border-t bg-slate-100" role="group" aria-label="시트 선택">
       <button type="button" aria-pressed={!id} onClick={() => {
         if (id) { setId(""); setOwner(""); setQuery(""); setError(""); setExportError(false) }
       }} className="sticky left-0 inline-flex shrink-0 items-center gap-2 border-r border-b-2 border-b-transparent bg-slate-100 px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
-        <Sheet size={15}/>현재 목록 · {currentRows[kind]?.length ?? 0}건
+        <Sheet size={15}/>현재 목록{kind === "contracts" && ` · ${currentRows[kind]?.length ?? 0}건`}
       </button>
       {!scope && !error && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">과거 시트 조회 중…</span>}
       {scope && !history.length && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">저장된 과거 시트 없음</span>}
@@ -239,7 +282,7 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
           setError("");setExportError(false);setActive(cached);setId(item.id);setOwner("");setQuery("")
         }}}
         className="shrink-0 border-r border-b-2 border-b-transparent px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
-        {item.label} · {item.count}건
+        {item.label}{kind === "contracts" && ` · ${item.count}건`}
       </button>)}
     </div>
   </div>
@@ -272,7 +315,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [cancelIds, setCancelIds] = useState<string[]>([])
-  const [deleting, setDeleting] = useState<{ snapshot: HistorySheet | SnapshotSummary; title: string; paired: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<{ kind: ArchiveKind; snapshot: HistorySheet | SnapshotSummary; title: string; paired: boolean } | null>(null)
   const [together, setTogether] = useState(false)
   const [carrySelection, setCarrySelection] = useState<string[]>([])
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
@@ -394,7 +437,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
 
   const [historyVersion, setHistoryVersion] = useState(0)
   const labels = sheetLabels(snapshots.filter(s => contextTabs.some(([key]) => s.sources[key] === "excel")))
-  async function deleteSnapshot(snapshot: HistorySheet | SnapshotSummary) {
+  async function deleteSnapshot(snapshot: HistorySheet | SnapshotSummary, target = kind) {
+    const kind = target
     const label = tabs.find(([key]) => key === kind)?.[1]
     const count = "counts" in snapshot ? snapshot.counts[kind] : snapshot.count
     const title = `${label} · ${"label" in snapshot ? snapshot.label : labels.get(snapshot.id)} · ${count}건`
@@ -402,12 +446,12 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     const paired = kind !== "contracts" && ("paired" in snapshot ? snapshot.paired :
       snapshot.sources.termination === "excel" && snapshot.sources.hold === "excel")
     setTogether(false)
-    setDeleting({ snapshot, title, paired })
+    setDeleting({ kind, snapshot, title, paired })
   }
 
   async function confirmDelete() {
     if (!deleting || busy || !canUpload) return
-    const { snapshot, title, paired } = deleting
+    const { kind, snapshot, title, paired } = deleting
     setDeleting(null)
     setBusy(true)
     setError("")
@@ -504,15 +548,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         </div>
       </header>
       {mode === "history" ? <>
-        <div className="flex items-center gap-2 border-b px-4 py-2">
-          {contextTabs.length > 1 && contextTabs.map(([key,label]) =>
-            <button type="button" key={key} className={button+" aria-pressed:bg-blue-50 aria-pressed:text-blue-700"}
-              aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
-          <span className="text-xs text-slate-500">읽기 전용</span>
-        </div>
         {error && <p role="alert" className="px-4 py-2 text-sm text-rose-700">{error}</p>}
         {notice && <p role="status" className="px-4 py-2 text-sm text-emerald-800">{notice}</p>}
-        <HistoryGrid kind={kind} key={kind + historyVersion} currentRows={currentRows}
+        <HistoryGrid kind={initialKind} key={initialKind + historyVersion} currentRows={currentRows}
           busy={busy} onDelete={canUpload ? deleteSnapshot : undefined}/>
       </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
@@ -648,7 +686,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           <DialogDescription>{deleting?.title}</DialogDescription>
           {deleting?.paired && <fieldset className="space-y-2 text-sm">
             <legend className="mb-2 font-semibold">삭제 범위</legend>
-            <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={!together} onChange={() => setTogether(false)} />{listName(kind)} 시트만 삭제</label>
+            <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={!together} onChange={() => setTogether(false)} />{listName(deleting.kind)} 시트만 삭제</label>
             <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={together} onChange={() => setTogether(true)} />같은 업로드의 해지·청구보류 함께 삭제</label>
           </fieldset>}
           <p className="text-sm text-slate-600">현재 목록과 해지확정, 실적 보고는 변경되지 않습니다.</p>
