@@ -7,6 +7,20 @@ export type ArchiveRow = {
   owner: string; status: string; replacement: string; note: string
   receivedDate?: string; endDate?: string; penalty?: string; reason?: string; memo?: string
 }
+export function pendingSheet(name: string, termination?: ArchiveRow[], hold?: ArchiveRow[], changes: string[] = []) {
+  const section = (label: string, rows: ArchiveRow[] | undefined, isHold: boolean) => [
+    [label, rows ? rows.length + "건" : "저장된 시트 없음"],
+    ["No.", "접수일", "담당자", "고객번호", "고객사", "고객 부서", isHold ? "시작일" : "해지일",
+      isHold ? "종료일" : "위약금", isHold ? "보류사유" : "해지사유", "비고", "업종", "상태", "대체여부"],
+    ...(rows ?? []).map((r,i) => [String(i+1), r.receivedDate || "", r.owner, r.code, r.company, r.department,
+      r.month, (isHold ? r.endDate : r.penalty) || "", r.reason || "", r.memo ?? r.note, r.industry, r.status, r.replacement]),
+  ]
+  const top = section("해지 리스트", termination, false)
+  return { name, changes, widths: [17,17,13,16,29,28,16,16,22,38,16,16,15],
+    values: [...top, [], [], ...section("청구보류 리스트", hold, true)],
+    headers: [1, 2, top.length + 3, top.length + 4] }
+}
+
 export type ImportSheets = Partial<Record<ArchiveKind, ArchiveRow[]>>
 export type ContractSnapshot = {
   cancellations?: { kind: "contracts" | "termination"; id: string; code: string; company: string; department: string; owner: string }[]
@@ -90,11 +104,13 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
     const name = normalize(xmlText(attr(sheet[1], "name")))
     const kind = ["신규계약", "신규계약리스트"].includes(name) ? "contracts" : ["해지", "해지리스트"].includes(name) ? "termination" : ["청구보류", "청구보류리스트"].includes(name) ? "hold" : null
     const dated = name.match(/^(?:20)?(\d{2})[.\-/](\d{2})[.\-/](\d{2})$/)
-    if ((!kind && !dated) || ["hidden", "veryHidden"].includes(attr(sheet[1], "state"))) continue
+    const combined = name === "해지·청구보류"
+    if ((!kind && !dated && !combined) || ["hidden", "veryHidden"].includes(attr(sheet[1], "state"))) continue
     const target = targets.get(attr(sheet[1], "r:id")) ?? ""
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target}`
     if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || (kind && sheetPaths.has(kind))) invalid("시트 이름이나 경로가 중복되었거나 올바르지 않습니다.")
     if (kind) sheetPaths.set(kind, path)
+    else if (combined) datedPaths.push({ date: "current", path })
     else if (dated) datedPaths.push({ date: dated.slice(1).join("-"), path })
   }
   const dated = datedPaths.sort((a, b) => b.date.localeCompare(a.date))[0]

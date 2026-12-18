@@ -139,6 +139,26 @@ test('only unreported previous-year integrated contracts are eligible and only a
   assert.equal(getCarryoverCandidates(next, state, upload).length, 0)
 })
 
+test('Seoul dates number repeated uploads and stacked tables import only current rows', () => {
+  const { sheetLabels } = load('contract-snapshot-weeks')
+  const labels = sheetLabels([{ id:'b', at:'2026-12-16T02:00:00Z' }, { id:'a', at:'2026-12-15T15:00:00Z' }, { id:'c', at:'2026-12-16T15:00:00Z' }])
+  assert.equal(labels.get('a'), '2026.12.16 (1)')
+  assert.equal(labels.get('b'), '2026.12.16 (2)')
+  assert.equal(labels.get('c'), '2026.12.17')
+  const { pendingSheet } = load('contract-workbook')
+  const file = buildWorksheetsXlsx([
+    pendingSheet('해지·청구보류', [row('E1',{reason:'만료',penalty:'500'})], [row('E2',{endDate:'2027-02-28'})]),
+    pendingSheet(labels.get('c'), [row('E3')], [row('E4')])
+  ])
+  const parsed = parseContractWorkbook(file)
+  assert.equal(parsed.termination.length, 1)
+  assert.equal(parsed.hold.length, 1)
+  assert.equal(parsed.termination[0].code, 'E1')
+  assert.equal(parsed.termination[0].reason, '만료')
+  assert.equal(parsed.hold[0].code, 'E2')
+  assert.equal(parsed.hold[0].endDate, '2027-02-28')
+})
+
 test('compare adjacent visible sheets once, excluding approvals and owner transfers', () => {
   const { archiveDifferences } = load('contract-snapshot-plan')
   const make = (day, codes) => buildContractSnapshotPlan({}, { termination: codes.map(code => row(code, { owner: day })) },

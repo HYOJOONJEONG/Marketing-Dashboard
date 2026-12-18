@@ -3,6 +3,7 @@ import { after, NextResponse } from "next/server"
 import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
+import { sheetLabels } from "@/lib/contract-snapshot-weeks"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
 import { archiveDifferences, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
@@ -48,6 +49,8 @@ export async function GET(request: Request) {
       const id = params.get("id")
       const snapshots = await readContractUploadSnapshots()
       const changes = archiveDifferences(snapshots, kind)
+      const labels = sheetLabels(snapshots.filter(s => !s.deletedAt && (kind === "contracts"
+        ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")))
       const history = snapshots.filter(item =>
         !item.deletedAt && item.sources[kind] === "excel" && (!id || item.id === id))
       history.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
@@ -61,7 +64,7 @@ export async function GET(request: Request) {
         const include = index === 0 || bytes <= budget
         if (include) budget -= bytes
         const differences = changes.get(item.id)?.filter(row => scope === "all" || allowed.has(row.owner.trim()))
-        return { id: item.id, at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
+        return { id: item.id, label: labels.get(item.id), at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
       })
       return json({ sheets, scope })
     } catch {

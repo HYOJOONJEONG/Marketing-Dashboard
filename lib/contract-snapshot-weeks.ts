@@ -3,6 +3,19 @@ const seoulDate = new Intl.DateTimeFormat("sv-SE", {
 })
 const oneDay = 86_400_000
 
+export function sheetLabels(items: { id: string; at: string }[]) {
+  const groups = new Map<string, string[]>()
+  for (const item of [...items].sort((a,b) => Date.parse(a.at) - Date.parse(b.at))) {
+    const day = seoulDate.format(new Date(item.at)).replace(/-/g, ".")
+    const ids = groups.get(day) ?? []
+    ids.push(item.id)
+    groups.set(day, ids)
+  }
+  const labels = new Map<string, string>()
+  for (const [day, ids] of groups) ids.forEach((id,i) => labels.set(id, ids.length > 1 ? `${day} (${i+1})` : day))
+  return labels
+}
+
 export function snapshotWeek(at: string) {
   const date = new Date(at)
   if (Number.isNaN(date.getTime())) return null
