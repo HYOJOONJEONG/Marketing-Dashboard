@@ -10,7 +10,7 @@ const endpoint = "/api/contract-workbooks"
 const tabs = [
   ["contracts", "신규계약"], ["termination", "해지"], ["hold", "청구보류"],
 ] as const
-const date = new Intl.DateTimeFormat("ko-KR", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Seoul" })
+const date = new Intl.DateTimeFormat("ko-KR", { dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul" })
 const fields = ["고객번호", "회사명", "부서", "업종", "계약월·일자", "담당자", "상태", "대체여부", "비고"]
 const extraFields = { contracts: [], termination: ["접수일", "위약금"], hold: ["접수일", "종료월"] }
 const button = "inline-flex min-h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
@@ -72,7 +72,10 @@ function saveWorkbook(data: Uint8Array, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function HistoryGrid({ kind, current }: { kind: ArchiveKind; current: Record<string, unknown>[] }) {
+function HistoryGrid({ kind, current, onDelete, busy }: {
+  kind: ArchiveKind; current: Record<string, unknown>[]
+  onDelete?: (sheet: HistorySheet) => Promise<void>; busy: boolean
+}) {
   const [history, setHistory] = useState<HistorySheet[]>([])
   const [id, setId] = useState("")
   const cache = useRef(new Map<string, HistorySheet>())
@@ -146,6 +149,11 @@ function HistoryGrid({ kind, current }: { kind: ArchiveKind; current: Record<str
       <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={exporting || !visible.length} onClick={exportSheet}>
         <Download size={16} aria-hidden="true"/>{exporting ? "준비 중" : `${term || owner ? "검색 결과" : "시트"} 다운로드 (${visible.length}건)`}
       </button>
+      {id && active?.id === id && onDelete && <button type="button"
+        className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-rose-200 px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+        disabled={busy || exporting} onClick={() => void onDelete(active)}>
+        <Trash2 size={16} aria-hidden="true"/>시트 삭제
+      </button>}
       {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
     </div>
     <div key={id} className="min-h-0 flex-1 overflow-auto overscroll-contain">
@@ -329,13 +337,23 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     } finally { setBusy(false) }
   }
 
-  async function deleteSnapshot(snapshot: SnapshotSummary) {
-    if (!window.confirm(`${snapshot.filename} 스냅샷을 목록에서 삭제할까요? 이미 반영된 계약과 유형분석은 그대로 유지됩니다.`)) return
+  const [historyVersion, setHistoryVersion] = useState(0)
+  async function deleteSnapshot(snapshot: HistorySheet | SnapshotSummary) {
+    const label = tabs.find(([key]) => key === kind)?.[1]
+    const count = "counts" in snapshot ? snapshot.counts[kind] : snapshot.count
+    const title = `${label} · ${date.format(new Date(snapshot.at))} · ${count}건`
+    if (busy || !canUpload || !window.confirm(`${title}\n\n이 과거 시트만 삭제할까요?\n현재 목록과 다른 시트, 실적 보고는 변경되지 않습니다.`)) return
     setBusy(true)
     setError("")
+    setNotice("")
     try {
-      await responseData(await fetch(`${endpoint}?id=${encodeURIComponent(snapshot.id)}`, { method: "DELETE" }))
-      setSnapshots(prev => prev.filter(item => item.id !== snapshot.id))
+      const params = new URLSearchParams({ id: snapshot.id, sheet: kind, version: snapshot.updatedAt || snapshot.at })
+      const { remaining } = await responseData<{ remaining: SnapshotSummary | null }>(
+        await fetch(`${endpoint}?${params}`, { method: "DELETE" }))
+      setSnapshots(prev => prev.flatMap(item => item.id !== snapshot.id ? [item] : remaining ? [remaining] : []))
+      setHistoryVersion(v => v + 1)
+      setNotice(title + " 시트를 삭제했습니다.")
+      if (replacement?.id === snapshot.id) { setReplacement(null); setFile(null); setPreview(null) }
       setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== snapshot.id)))
     } catch (reason) { setError(reason instanceof Error ? reason.message : "스냅샷을 삭제하지 못했습니다.") }
     finally { setBusy(false) }
@@ -426,7 +444,10 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               aria-pressed={kind===key} onClick={()=>setKind(key)}>{label}</button>)}
           <span className="text-xs text-slate-500">읽기 전용</span>
         </div>
-        <HistoryGrid kind={kind} key={kind} current={currentRows[kind] ?? []}/>
+        {error && <p role="alert" className="px-4 py-2 text-sm text-rose-700">{error}</p>}
+        {notice && <p role="status" className="px-4 py-2 text-sm text-emerald-800">{notice}</p>}
+        <HistoryGrid kind={kind} key={kind + historyVersion} current={currentRows[kind] ?? []}
+          busy={busy} onDelete={canUpload ? deleteSnapshot : undefined}/>
       </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
@@ -531,7 +552,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
                     <span className="text-slate-600">{item.actor} · {item.counts[kind]}건</span>
                   </label>{canUpload && <div className="flex gap-2">
                     <button type="button" className={button} disabled={busy} onClick={() => { setError(""); setNotice(""); setPreview(null); setFile(null); setReplacement(item); setMode("upload") }}>교체</button>
-                    <button type="button" className={button} aria-label={`${item.filename} 스냅샷 삭제`} title="스냅샷 삭제" disabled={busy} onClick={() => void deleteSnapshot(item)}><Trash2 size={15} aria-hidden="true" /></button>
+                    <button type="button" className={button} title="선택한 목록의 과거 시트만 삭제" disabled={busy || !!loadingId} onClick={() => void deleteSnapshot(item)}><Trash2 size={15} aria-hidden="true" />시트 삭제</button>
                   </div>}</div>
                   {snapshot && <div className="mb-2 mt-1 space-y-2 border-l-2 border-slate-200 pl-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

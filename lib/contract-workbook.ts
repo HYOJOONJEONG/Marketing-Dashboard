@@ -12,7 +12,8 @@ export type ContractSnapshot = {
   cancellations?: { kind: "contracts" | "termination"; id: string; code: string; company: string; department: string; owner: string }[]
   id: string; at: string; filename: string; actor: string
   updatedAt?: string; updatedBy?: string; deletedAt?: string; deletedBy?: string
-  counts: Record<ArchiveKind, number>; sources: Record<ArchiveKind, "excel" | "dashboard">
+  counts: Record<ArchiveKind, number>; sources: Record<ArchiveKind, "excel" | "dashboard" | "deleted">
+  sheetDeletions?: Partial<Record<ArchiveKind, { at: string; actor: string }>>
   sheets: Record<ArchiveKind, ArchiveRow[]>
 }
 export type SnapshotSummary = Omit<ContractSnapshot, "sheets">

@@ -21,7 +21,7 @@ function load(name) {
   return outputs
 }
 const { parseContractWorkbook } = load('contract-workbook')
-const { planPendingLists } = load('contract-snapshot-plan')
+const { planPendingLists, removeArchiveSheet } = load('contract-snapshot-plan')
 const { missingWorkbookRows } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
@@ -137,6 +137,23 @@ test('only unreported previous-year integrated contracts are eligible and only a
   assert.equal(next.years[2027].data.weeklyReport, weekly)
   assert.equal(next.years[2027].data.typeAnalysis.newReplacement.records[1].idCode, 'E3')
   assert.equal(getCarryoverCandidates(next, state, upload).length, 0)
+})
+
+test('sheet removal isolates bundled lists, preserves history and survives replacement', () => {
+  const original = buildContractSnapshotPlan({}, { termination: [row('E2')], hold: [row('E3')] }, meta, user, []).snapshot
+  const next = removeArchiveSheet(original, 'termination', meta.at, meta.actor)
+  assert.equal(original.sources.termination, 'excel')
+  assert.equal(next.sources.hold, 'excel')
+  assert.equal(next.sheets.hold, original.sheets.hold)
+  assert.equal(next.deletedAt, undefined)
+  assert.throws(() => removeArchiveSheet(next, 'termination', meta.at, meta.actor))
+  assert.throws(() => removeArchiveSheet(next, 'contracts', meta.at, meta.actor))
+  const replaced = replaceArchiveSnapshot(next, { termination: [row('E4')], hold: [row('E5')] }, meta)
+  assert.equal(replaced.sources.termination, 'deleted')
+  assert.equal(replaced.sheets.hold[0].code, 'E5')
+  assert.equal(removeArchiveSheet(replaced, 'hold', meta.at, meta.actor).deletedAt, meta.at)
+  const single = buildContractSnapshotPlan({}, { contracts: [row('E1')] }, meta, user, []).snapshot
+  assert.equal(removeArchiveSheet(single, 'contracts', meta.at, meta.actor).deletedBy, meta.actor)
 })
 
 test('an archive-only replacement preserves its original week, exact ID and untouched sheets', () => {

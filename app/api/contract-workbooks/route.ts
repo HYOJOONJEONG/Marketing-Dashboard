@@ -4,7 +4,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
-import { missingWorkbookRows, planPendingLists } from "@/lib/contract-snapshot-plan"
+import { missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -244,16 +244,24 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const auth = await authorize(true)
   if (!auth.ok) return auth.response
-  const id = new URL(request.url).searchParams.get("id")
+  const params = new URL(request.url).searchParams
+  const id = params.get("id")
+  const kind = params.get("sheet")
+  if (!id || (kind !== "contracts" && kind !== "termination" && kind !== "hold"))
+    return json({ error: "삭제할 시트를 다시 선택해주세요." }, 400)
+  if (kind !== "contracts" && !hasPermission(auth.context.permissionIndex, "terminationManagement", "edit"))
+    return json({ error: "해지 시트 관리 권한이 없습니다." }, 403)
   try {
     const current = await readContractUploadState()
     const snapshot = current.snapshots.find(item => item.id === id && !item.deletedAt)
     if (!snapshot) return json({ error: "삭제할 스냅샷을 찾을 수 없습니다." }, 404)
-    const next = { ...snapshot, deletedAt: new Date().toISOString(), deletedBy: auth.context.user.name }
+    if (snapshot.sources[kind] !== "excel" || params.get("version") !== (snapshot.updatedAt || snapshot.at))
+      return json({ error: "시트가 변경되었습니다. 창을 다시 열어주세요." }, 409)
+    const next = removeArchiveSheet(snapshot, kind, new Date().toISOString(), auth.context.user.name)
     if (!await commitContractUpload(current, next, undefined, undefined, true)) {
       return json({ error: "스냅샷이 다른 곳에서 변경되었습니다. 목록을 다시 열어주세요." }, 409)
     }
-    return json({ ok: true })
+    return json({ ok: true, remaining: next.deletedAt ? null : snapshotSummary(next) })
   } catch {
     return json({ error: "스냅샷을 삭제하지 못했습니다." }, 503)
   }

@@ -196,13 +196,23 @@ export function importRevision(raw: Record<string, string | null>) {
   return createHash("sha256").update(JSON.stringify(raw)).digest("hex")
 }
 
+export function removeArchiveSheet(snapshot: ContractSnapshot, kind: ArchiveKind, at: string, actor: string): ContractSnapshot {
+  if (snapshot.deletedAt || snapshot.sources[kind] !== "excel") throw new Error("삭제할 과거 시트가 없습니다.")
+  const sources = { ...snapshot.sources, [kind]: "deleted" as const }
+  return {
+    ...snapshot, sources, updatedAt: at, updatedBy: actor,
+    sheetDeletions: { ...snapshot.sheetDeletions, [kind]: { at, actor } },
+    ...(!Object.values(sources).includes("excel") ? { deletedAt: at, deletedBy: actor } : {}),
+  }
+}
+
 export function replaceArchiveSnapshot(snapshot: ContractSnapshot, upload: ImportSheets, meta: { at: string; actor: string; filename: string }): ContractSnapshot {
   const sheets = { ...snapshot.sheets }
   const sources = { ...snapshot.sources }
   const counts = { ...snapshot.counts }
   for (const kind of archiveKinds) {
     const rows = upload[kind]
-    if (!rows?.length) continue
+    if (!rows?.length || sources[kind] === "deleted") continue
     sheets[kind] = rows
     sources[kind] = "excel"
     counts[kind] = rows.length
