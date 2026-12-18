@@ -4,7 +4,23 @@ import { validateCredentials } from "@/lib/auth/auth-service"
 import { createUserSessionWithStateUpdate } from "@/lib/auth/session"
 import { getRequestIp, getRequestUserAgent } from "@/lib/auth/server"
 import { createTotpSecret, createTotpUri, verifyTotpCode } from "@/lib/auth/totp"
-import { updateAuthState } from "@/lib/auth/store"
+import { appendActivityLog, findUserByLoginId, updateAuthState } from "@/lib/auth/store"
+
+async function recordFailure(loginId: string, reason: string) {
+  try {
+    await updateAuthState(state => {
+      const user = findUserByLoginId(state, loginId)
+      appendActivityLog(state, {
+        actorUserId: "", actorName: "미인증", actionType: "login_failure",
+        targetType: "user", targetId: user?.id || "", pageKey: "login",
+        beforeValue: user?.name || "알 수 없는 계정", afterValue: reason,
+        ipAddress: "", sessionId: "", success: false,
+      })
+    })
+  } catch {
+    console.warn("Login failure audit unavailable")
+  }
+}
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -32,7 +48,7 @@ async function buildTwoFactorPayload(loginId: string, secret: string, setup: boo
     ok: false,
     requiresTwoFactor: true,
     twoFactorSetupRequired: setup,
-    twoFactorResetAvailable: true,
+    twoFactorResetAvailable: setup,
     message,
     error: error || "",
     qrDataUrl,
@@ -63,18 +79,24 @@ export async function POST(request: Request) {
   const result = await validateCredentials(loginId, password)
   timing.credentialsMs = Date.now() - requestStartedAt
   if (!result.ok) {
+    await recordFailure(loginId, result.error.includes("환경변수") ? "서버 인증 설정 오류" : result.error)
     return NextResponse.json({ ok: false, error: result.error }, { status: 401 })
   }
 
   let twoFactorSecret = result.user.twoFactorSecret || ""
   const twoFactorEnabled = Boolean(result.user.twoFactorEnabled)
 
+  if (twoFactorEnabled && (resetTwoFactor || !twoFactorSecret)) {
+    await recordFailure(loginId, "등록된 인증앱 초기화 요청")
+    return NextResponse.json({ ok: false, error: "관리자에게 2FA 초기화를 요청한 뒤 다시 로그인해주세요." }, { status: 403 })
+  }
+
   if (resetTwoFactor) {
     twoFactorSecret = createTotpSecret()
     const resetAt = new Date().toISOString()
     await updateAuthState((state) => {
       const target = state.users.find((user) => user.id === result.user.id)
-      if (!target) return
+      if (!target?.active || target.twoFactorEnabled) throw new Error("인증 상태가 변경되었습니다.")
       target.twoFactorSecret = twoFactorSecret
       target.twoFactorEnabled = false
       target.twoFactorConfirmedAt = null
@@ -97,50 +119,42 @@ export async function POST(request: Request) {
     twoFactorSecret = createTotpSecret()
     await updateAuthState((state) => {
       const target = state.users.find((user) => user.id === result.user.id)
-      if (!target) return
+      if (!target?.active || target.twoFactorEnabled || target.twoFactorSecret) throw new Error("인증 상태가 변경되었습니다.")
       target.twoFactorSecret = twoFactorSecret
       target.twoFactorEnabled = false
       target.updatedAt = new Date().toISOString()
     }, { preserveConcurrentSessions: false })
   }
 
-  if (!twoFactorEnabled) {
-    if (!otpCode) {
-      const payload = await buildTwoFactorPayload(result.user.loginId || result.user.name, twoFactorSecret, true)
-      return NextResponse.json(payload)
-    }
-    if (!verifyTotpCode(twoFactorSecret, otpCode)) {
-      const payload = await buildTwoFactorPayload(result.user.loginId || result.user.name, twoFactorSecret, true, "인증번호가 올바르지 않습니다.")
-      return NextResponse.json(payload, { status: 401 })
-    }
-  } else {
-    if (!otpCode) {
-      const payload = await buildTwoFactorPayload(result.user.loginId || result.user.name, twoFactorSecret, false)
-      return NextResponse.json(payload)
-    }
-    if (!verifyTotpCode(twoFactorSecret, otpCode)) {
-      const payload = await buildTwoFactorPayload(result.user.loginId || result.user.name, twoFactorSecret, false, "인증번호가 올바르지 않습니다.")
-      return NextResponse.json(payload, { status: 401 })
-    }
+  if (!otpCode || !verifyTotpCode(twoFactorSecret, otpCode)) {
+    if (otpCode) await recordFailure(loginId, twoFactorEnabled ? "인증번호 불일치" : "QR 등록 중 인증번호 불일치")
+    const payload = await buildTwoFactorPayload(result.user.loginId || result.user.name, twoFactorSecret,
+      !twoFactorEnabled, otpCode ? "인증번호가 올바르지 않습니다." : "")
+    return NextResponse.json(payload, { status: otpCode ? 401 : 200 })
   }
 
-  await createUserSessionWithStateUpdate(
+  const stale = new Error("인증 상태가 변경되었습니다. 다시 로그인해주세요.")
+  try {
+    await createUserSessionWithStateUpdate(
     result.user,
     {
       ipAddress: getRequestIp(request),
       userAgent: getRequestUserAgent(request),
     },
-    !twoFactorEnabled
-      ? (_state, target) => {
-          const confirmedAt = new Date().toISOString()
-          target.twoFactorSecret = twoFactorSecret
-          target.twoFactorEnabled = true
-          target.twoFactorConfirmedAt = confirmedAt
-          target.updatedAt = confirmedAt
-        }
-      : undefined,
-    result.state,
-  )
+    (_state, target) => {
+      if (!target.active || target.twoFactorSecret !== twoFactorSecret || Boolean(target.twoFactorEnabled) !== twoFactorEnabled) throw stale
+      if (!twoFactorEnabled) {
+        target.twoFactorEnabled = true
+        target.twoFactorConfirmedAt = new Date().toISOString()
+        target.updatedAt = target.twoFactorConfirmedAt
+      }
+    },
+    )
+  } catch (error) {
+    if (error !== stale) throw error
+    await recordFailure(loginId, stale.message)
+    return NextResponse.json({ ok: false, error: stale.message }, { status: 409 })
+  }
   timing.sessionMs = Date.now() - requestStartedAt - timing.credentialsMs
   const elapsedMs = Date.now() - requestStartedAt
   if (elapsedMs > 2500) {

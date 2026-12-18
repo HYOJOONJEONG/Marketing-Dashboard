@@ -27,6 +27,7 @@ export function LoginPage() {
   const formRef = useRef<HTMLFormElement | null>(null)
   const otpInputRef = useRef<HTMLInputElement | null>(null)
   const submittedOtpRef = useRef("")
+  const otpFailures = useRef(0)
   const [showPassword, setShowPassword] = useState(false)
   const [loginId, setLoginId] = useState("")
   const [password, setPassword] = useState("")
@@ -77,7 +78,8 @@ export function LoginPage() {
       })
       const payload = await response.json().catch(() => null)
       if (payload?.requiresTwoFactor) {
-        if (payload.twoFactorSetupRequired) {
+        if (!response.ok) {
+          setOtpCode("")
           submittedOtpRef.current = ""
         }
         setTwoFactor({
@@ -85,15 +87,22 @@ export function LoginPage() {
           setupRequired: Boolean(payload.twoFactorSetupRequired),
           qrDataUrl: payload.qrDataUrl || null,
           manualSecret: payload.manualSecret || null,
-          resetAvailable: Boolean(payload.twoFactorResetAvailable ?? true),
+          resetAvailable: Boolean(payload.twoFactorSetupRequired && payload.twoFactorResetAvailable),
           issuedAt: payload.issuedAt || null,
         })
         if (response.ok) {
+          otpFailures.current = 0
           setNotice(payload?.message || "인증앱의 6자리 코드를 입력해주세요.")
           setError("")
         } else {
           setNotice("")
-          setError(payload?.error || "인증번호가 올바르지 않습니다.")
+          otpFailures.current += 1
+          const recovery = payload.twoFactorSetupRequired
+            ? "현재 화면의 QR을 다시 등록해주세요."
+            : "계속 실패하면 관리자에게 2FA 초기화를 요청한 뒤 새 QR을 등록해주세요."
+          setError(otpFailures.current >= 3
+            ? "인증번호가 연속으로 일치하지 않습니다. 휴대폰 자동 시간 설정을 확인해주세요. " + recovery
+            : payload.error || "인증번호가 올바르지 않습니다.")
         }
         return
       }

@@ -116,6 +116,9 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => null)
   const userId = String(body?.userId || "").trim()
   const fieldName = String(body?.fieldName || "").trim()
+  if (!["teamId", "title", "assignedIndustries", "role", "active", "name", "twoFactorReset"].includes(fieldName)) {
+    return NextResponse.json({ ok: false, error: "허용되지 않은 수정 항목입니다." }, { status: 400 })
+  }
   const value = body?.value
   if (!userId || !fieldName) {
     return NextResponse.json({ ok: false, error: "대상 정보가 부족합니다." }, { status: 400 })

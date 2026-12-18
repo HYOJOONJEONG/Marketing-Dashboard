@@ -29,6 +29,7 @@ const tabs = [
   { key: "permissionLogs", label: "권한변경로그" },
   { key: "userLogs", label: "사용자변경로그" },
   { key: "activityLogs", label: "활동로그" },
+  { key: "loginFailures", label: "로그인 실패" },
 ] as const
 
 type AdminTabKey = (typeof tabs)[number]["key"]
@@ -42,6 +43,7 @@ const tabPermissionMap: Record<AdminTabKey, string> = {
   permissionLogs: "permissionAuditLog",
   userLogs: "userManagement",
   activityLogs: "activityLog",
+  loginFailures: "userManagement",
 }
 
 const TITLE_OPTIONS = ["본부장", "팀장", "부장", "차장", "과장", "대리", "사원"] as const
@@ -213,7 +215,7 @@ export function AdminConsole({ currentUser, permissions, embedded = false }: Pro
 
   const resetUserTwoFactor = () => {
     if (!selectedUser) return
-    if (!window.confirm(`${selectedUser.name}님의 2FA를 초기화할까요? 다음 로그인 때 새 QR을 등록해야 합니다.`)) return
+    if (!window.confirm(`${selectedUser.name}님의 본인 확인을 마치셨나요? 초기화하면 모든 기기에서 로그아웃되고 다음 로그인 때 새 QR을 등록해야 합니다.`)) return
     updateUser("twoFactorReset", true)
   }
 
@@ -803,6 +805,12 @@ export function AdminConsole({ currentUser, permissions, embedded = false }: Pro
             <LogTable title="사용자변경로그" rows={bootstrap?.userChangeLogs || []} columns={["targetUserId", "fieldName", "beforeValue", "afterValue", "changedAt"]} />
           )}
 
+          {currentTab === "loginFailures" && (
+            <LogTable title="로그인 실패 · 최근 100건" columns={["시각", "시도 계정", "실패 사유"]}
+              rows={(bootstrap?.loginFailures || []).map((row: { id: string; createdAt: string; account: string; reason: string }) => ({
+                id: row.id, 시각: formatLogDateTime(row.createdAt), "시도 계정": row.account, "실패 사유": row.reason,
+              }))} />
+          )}
           {currentTab === "activityLogs" && (
             <ActivityLogTable rows={bootstrap?.activityLogs || []} />
           )}

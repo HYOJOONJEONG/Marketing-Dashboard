@@ -88,6 +88,12 @@ export async function GET() {
     })),
     permissionChangeLogs: auth.context.state.permissionChangeLogs,
     userChangeLogs: auth.context.state.userChangeLogs,
+    loginFailures: hasPermission(buildPermissionIndex(auth.context.state, auth.context.user), "userManagement", "view")
+      ? auth.context.state.activityLogs.filter(row => row.actionType === "login_failure")
+          .slice(0, 100).map(({ id, createdAt, beforeValue, afterValue }) => ({
+            id, createdAt, account: beforeValue, reason: afterValue,
+          }))
+      : [],
     activityLogs: hasPermission(buildPermissionIndex(auth.context.state, auth.context.user), "activityLog", "view")
       ? registrationActivitiesForAdmin(
         auth.context.state.activityLogs,
