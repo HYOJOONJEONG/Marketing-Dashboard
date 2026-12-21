@@ -287,7 +287,6 @@ const manualSummaryMatrixRows = [
 ]
 
 type PresenceStatus = "online" | "away" | "offline"
-type CreateStatus = "idle" | "saving" | "success"
 type ManualSavePhase = "idle" | "dirty" | "saving" | "success" | "error"
 type ContractSortKey =
   | "createdAt"
@@ -3645,7 +3644,7 @@ function ContractExcelNotice({ kind }: { kind: "contracts" | "termination" }) {
     <aside className="min-w-0 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm text-slate-800">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <FileSpreadsheet size={17} className="text-emerald-700" aria-hidden="true" />
-        <strong>{isNew ? "신규계약은" : "해지는"} 엑셀 업로드로만 등록합니다.</strong>
+        <strong>{isNew ? "신규계약은" : "해지·청구보류는"} 엑셀 업로드로만 등록합니다.</strong>
         <span>공유폴더의 <b className="text-emerald-800">{isNew ? "신규 계약 리스트" : "단말기 해지 진행사항"}</b>에 입력해 주세요.</span>
       </div>
       <p className="mt-1">이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
@@ -3764,7 +3763,6 @@ export function DashboardShell({
   const [typeAnalysisSaveMessage, setTypeAnalysisSaveMessage] = useState("")
   const [typeAnalysisImportReview, setTypeAnalysisImportReview] = useState<any | null>(null)
   const expiredSessionRef = useRef(false)
-  const [holdCreateStatus, setHoldCreateStatus] = useState<CreateStatus>("idle")
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
   const [editingContractDraft, setEditingContractDraft] = useState<any>({})
   const [contractQuery, setContractQuery] = useState("")
@@ -3999,18 +3997,6 @@ export function DashboardShell({
     setManualPreviewDraft(nextDraft)
   }
 
-  const [holdDraft, setHoldDraft] = useState<any>({
-    receivedDate: toInputDate(getSeoulTodayKey()),
-    manager: currentUser?.name || "",
-    customerId: "",
-    companyName: "",
-    departmentName: "",
-    reason: "사용자퇴사",
-    reasonDetail: "",
-    startDate: "",
-    endDate: "",
-    note: "",
-  })
   const [terminationSort, setTerminationSort] = useState<{
     key:
       | "receivedDate"
@@ -4206,10 +4192,6 @@ export function DashboardShell({
     },
     [typeAnalysisImportReview],
   )
-  useEffect(() => {
-    if (!currentUser?.name) return
-    setHoldDraft((prev: any) => (prev.manager ? prev : { ...prev, manager: currentUser.name }))
-  }, [currentUser?.name])
   useEffect(() => {
     if (visibleViews.includes(view)) return
     if (visibleViews.length) setView(visibleViews[0])
@@ -5488,23 +5470,6 @@ export function DashboardShell({
       return
     }
     updateManualLiveDraft((prev: any) => ({ ...prev, [field]: value }))
-  }
-
-  function getCreateButtonLabel(status: CreateStatus, idleLabel = "등록") {
-    const isSaveCreate = idleLabel.includes("저장")
-    if (status === "saving") return isSaveCreate ? "등록&저장 중..." : "저장 중..."
-    if (status === "success") return isSaveCreate ? "등록&저장 완료" : "등록완료"
-    return idleLabel
-  }
-
-  function getCreateButtonClass(status: CreateStatus) {
-    const colorClass =
-      status === "success"
-        ? "bg-emerald-600 text-white"
-        : status === "saving"
-          ? "bg-slate-400 text-white"
-          : "bg-blue-600 text-white hover:bg-blue-700"
-    return `h-10 rounded-2xl px-4 text-[14px] font-semibold whitespace-nowrap transition ${colorClass}`
   }
 
   function flashRecentRow(setter: React.Dispatch<React.SetStateAction<string | null>>, rowId: string) {
@@ -7133,79 +7098,6 @@ export function DashboardShell({
     }
   }
 
-  function updateHoldDraft(field: string, value: string) {
-    if (holdCreateStatus !== "idle") setHoldCreateStatus("idle")
-    setHoldDraft((prev: any) => ({ ...prev, [field]: field === "customerId" ? String(value || "").trim().toUpperCase() : value }))
-  }
-
-  function resetHoldDraft() {
-    setHoldDraft({
-      receivedDate: toInputDate(getSeoulTodayKey()),
-      manager: currentUser?.name || "",
-      customerId: "",
-      companyName: "",
-      departmentName: "",
-      reason: "사용자퇴사",
-      reasonDetail: "",
-      startDate: "",
-      endDate: "",
-      note: "",
-    })
-  }
-
-  async function handleHoldCreate() {
-    if (!selectedSheet) return
-    if (!holdDraft.customerId.trim() || !holdDraft.companyName.trim()) {
-      window.alert("고객번호와 고객사는 필수입니다.")
-      return
-    }
-    const { latestData, latestTermination, latestSheet } = getLatestTerminationContext()
-    if (!latestSheet) return
-    if (hasDuplicateTerminationCustomerId(holdDraft.customerId, latestTermination)) {
-      window.alert("중복된 ID가 존재합니다.")
-      return
-    }
-    setHoldCreateStatus("saving")
-    const nextItem = {
-      id: `hold-${Date.now()}`,
-      no: "0",
-      receivedDate: normalizeDate(holdDraft.receivedDate),
-      manager: holdDraft.manager.trim(),
-      customerId: holdDraft.customerId.trim().toUpperCase(),
-      companyName: holdDraft.companyName.trim(),
-      departmentName: holdDraft.departmentName.trim(),
-      reason: holdDraft.reason === "기타" && holdDraft.reasonDetail?.trim()
-        ? `기타(${holdDraft.reasonDetail.trim()})`
-        : holdDraft.reason,
-      startDate: normalizeMonth(holdDraft.startDate),
-      endDate: normalizeMonth(holdDraft.endDate),
-      note: holdDraft.note?.trim() || "",
-    }
-    const nextSheets = (latestTermination.sheets || []).map((sheet: any) =>
-      sheet.id === latestSheet.id
-        ? {
-            ...sheet,
-            holdItems: [nextItem, ...(sheet.holdItems || [])],
-            weeklyBillingHoldCount: (sheet.weeklyBillingHoldCount || 0) + 1,
-          }
-        : sheet,
-    )
-    try {
-      await persistTerminationData(
-        { ...latestData, termination: { ...latestTermination, currentSheetId: latestSheet.id, sheets: nextSheets } },
-        { throwOnError: true },
-      )
-      resetHoldDraft()
-      setHoldQuery("")
-      setHoldReceivedDateFilter("all")
-      setHoldEndDateFilter("all")
-      setHoldSort({ key: "receivedDate", dir: "desc" })
-      flashRecentRow(setRecentHoldId, nextItem.id)
-      setHoldCreateStatus("success")
-    } catch {
-      setHoldCreateStatus("idle")
-    }
-  }
 
   function toggleTerminationSort(
     key:
@@ -9723,7 +9615,7 @@ export function DashboardShell({
                   </div>
                 </div>
                 </> : <>
-                  <div className="mb-2 text-[11px] font-semibold text-slate-500">오늘 · {activityScope === "all" ? "전체 등록 기록" : "내 등록 기록"} · 최근 {dailyActivities.length}건</div>
+                  <div className="mb-2 text-[11px] font-semibold text-slate-500">오늘 · {activityScope === "all" ? "전체 활동" : "내 활동"} · 최근 {dailyActivities.length}건</div>
                   {dailyActivities.length ? dailyActivities.map(activity => (
                     <div key={activity.id} className="border-b border-slate-100 py-2 last:border-0">
                       <div className="flex min-w-0 items-center justify-between gap-2 text-[11px]">
@@ -9733,7 +9625,7 @@ export function DashboardShell({
                       <div className={`mt-0.5 break-words text-[12px] ${activity.success ? "text-slate-600" : "text-rose-600"}`}>{activity.label}</div>
                       {activity.detail && <div className="mt-0.5 break-words text-[11px] text-slate-600">{activity.detail}</div>}
                     </div>
-                  )) : <p className="py-5 text-center text-[12px] text-slate-500">오늘 기록된 신규계약·해지 등록이 없습니다.</p>}
+                  )) : <p className="py-5 text-center text-[12px] text-slate-500">오늘 기록된 활동이 없습니다.</p>}
                 </>}
                 </div>
               </div>
@@ -11497,85 +11389,6 @@ export function DashboardShell({
                   </div>
                 </div>
                 <ContractExcelNotice kind="termination" />
-                <details className="group rounded-lg border border-slate-200 bg-white">
-                  <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-slate-800">
-                    청구보류 입력
-                    <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <div className="border-t p-4">
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">접수일</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={holdDraft.receivedDate} onChange={(e)=>updateHoldDraft("receivedDate", e.target.value)} {...receivedDatePickerOnlyProps} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">담당자</div>
-                        <input className="h-10 w-full rounded-2xl border border-amber-300 bg-amber-50 px-3 text-[14px] text-slate-800" placeholder="담당자" value={holdDraft.manager} onChange={(e)=>updateHoldDraft("manager", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객번호</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객번호" value={holdDraft.customerId} onChange={(e)=>updateHoldDraft("customerId", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객사</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객사" value={holdDraft.companyName} onChange={(e)=>updateHoldDraft("companyName", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객 부서</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객 부서" value={holdDraft.departmentName} onChange={(e)=>updateHoldDraft("departmentName", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">보류 사유</div>
-                        <select className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" value={holdDraft.reason} onChange={(e)=>updateHoldDraft("reason", e.target.value)}>
-                          {["사용자퇴사","사용자이동","계약만료","비용절감","휴직/장기출장","기타"].map((item) => <option key={item} value={item}>{item}</option>)}
-                        </select>
-                      </label>
-                      {holdDraft.reason === "기타" && (
-                        <label className="space-y-1">
-                          <div className="text-[12px] font-medium text-slate-600">기타 사유</div>
-                          <input
-                            className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]"
-                            placeholder="기타 사유"
-                            value={holdDraft.reasonDetail}
-                            onChange={(e)=>updateHoldDraft("reasonDetail", e.target.value)}
-                          />
-                        </label>
-                      )}
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">시작일</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="month" value={holdDraft.startDate} onChange={(e)=>updateHoldDraft("startDate", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">종료일</div>
-                        <input
-                          className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px] text-slate-900"
-                          type="month"
-                          value={holdDraft.endDate}
-                          onChange={(e)=>updateHoldDraft("endDate", e.target.value)}
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">비고</div>
-                        <input
-                          className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]"
-                          placeholder="비고"
-                          value={holdDraft.note}
-                          onChange={(e)=>updateHoldDraft("note", e.target.value)}
-                        />
-                      </label>
-                      <div className="col-span-2 flex justify-end pt-1 sm:col-span-4">
-                        <button
-                          type="button"
-                          onClick={handleHoldCreate}
-                          disabled={holdCreateStatus !== "idle"}
-                          className={getCreateButtonClass(holdCreateStatus)}
-                        >
-                          {getCreateButtonLabel(holdCreateStatus, "등록&저장")}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </details>
               </div>
               <div className="space-y-4">
                 <div className="flex items-center justify-end">

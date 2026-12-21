@@ -1238,7 +1238,17 @@ export async function GET(request: Request) {
   }
 }
 
-type ContractAuditRow = { id?: unknown; idCode?: unknown; customerId?: unknown; companyName?: unknown }
+type ContractAuditRow = { id?: unknown; idCode?: unknown; customerId?: unknown; companyName?: unknown; hold?: boolean }
+
+function hasDirectHoldAddition(existing: any, merged: any) {
+  const known = new Map<string, Set<string>>((existing?.sheets || []).map((sheet: any) => [
+    sheet.id, new Set([...(sheet.holdItems || []), ...(sheet.releasedHoldItems || [])].map(row => row.id)),
+  ] as const))
+  return (merged?.sheets || []).some((sheet: any) => {
+    const ids = known.get(sheet.id)
+    return (sheet.holdItems || []).some((row: any) => !row.id || !ids?.has(row.id))
+  })
+}
 
 type RegistrationAudit = {
   session?: Pick<NonNullable<Awaited<ReturnType<typeof resolveRequestSession>>>, "user" | "sessionId">
@@ -1267,7 +1277,7 @@ function findDeletedTerminationRows(existing: any, incoming: any, merged: any): 
       for (const row of sheet[list] || []) {
         const id = safeText(row?.id)
         if (id && Object.hasOwn(requested, id) && !Object.hasOwn(previous, id) && !remaining.has(id)) {
-          deleted.set(id, row)
+          deleted.set(id, { ...row, hold: list === "holdItems" })
         }
       }
     }
@@ -1277,7 +1287,9 @@ function findDeletedTerminationRows(existing: any, incoming: any, merged: any): 
 
 async function recordRegistration(request: Request, response: Response, audit: RegistrationAudit, termination: boolean) {
   const attempts: { row?: ContractAuditRow; actionType: string; title: string }[] =
-    (audit.deletedRows || []).map(row => ({ row, actionType: "termination_delete", title: "해지 삭제" }))
+    (audit.deletedRows || []).map(row => row.hold
+      ? { row, actionType: "billing_hold_delete", title: "청구보류 삭제" }
+      : { row, actionType: "termination_delete", title: "해지 삭제" })
   if (audit.row || (!termination && !response.ok)) {
     attempts.unshift({ row: audit.row, actionType: termination ? "termination_create" : "contract_create", title: termination ? "해지 등록" : "신규계약 등록" })
   }
@@ -1288,7 +1300,7 @@ async function recordRegistration(request: Request, response: Response, audit: R
   const evidence = attempts.map(({ row, actionType, title }) => {
     const idCode = safeText(row?.idCode || row?.customerId).slice(0, 64)
     const companyName = safeText(row?.companyName).slice(0, 120)
-    const outcome = response.ok ? (actionType === "termination_delete" ? "삭제 확인" : "등록 확인") : response.status >= 500 ? "저장 결과 미확인" : "저장 안 됨"
+    const outcome = response.ok ? (actionType.endsWith("_delete") ? "삭제 확인" : "등록 확인") : response.status >= 500 ? "저장 결과 미확인" : "저장 안 됨"
     const detail = [title, companyName, idCode, outcome, reason].filter(Boolean).join(" · ")
     return { actionType, action: title, actorName, companyName, idCode, outcome, status: response.status, reason, requestId: safeText(row?.id).slice(0, 100), detail }
   })
@@ -1479,6 +1491,9 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
       existingDataForActivity = existingData
       const existingTermination = terminationSnapshot.data ?? existingData?.termination
       const mergedTermination = mergeTerminationState(existingTermination, incomingBody.termination)
+      if (hasDirectHoldAddition(existingTermination, mergedTermination)) {
+        return NextResponse.json({ ok: false, error: "청구보류 신규 등록은 단말기 해지 진행사항 엑셀을 이용해 주세요." }, { status: 409 })
+      }
       audit.deletedRows = findDeletedTerminationRows(existingTermination, incomingBody.termination, mergedTermination)
       if (registrationId && audit.row?.customerId) {
         const customerId = normalizeContractIdCode(audit.row.customerId)

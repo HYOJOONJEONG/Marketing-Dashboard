@@ -4,9 +4,22 @@ export function isRegistrationActivity(row: Pick<ActivityLogRecord, "actionType"
   return row.actionType === "contract_create" || row.actionType === "termination_create"
 }
 
-function isContractActivity(row: Pick<ActivityLogRecord, "actionType">) {
-  return isRegistrationActivity(row) || row.actionType === "termination_delete"
-}
+const contractActions = new Map([
+  ["contract_create", "신규계약 등록"], ["contract_delete", "신규계약 삭제"],
+  ["termination_create", "해지 등록"], ["termination_delete", "해지 삭제"],
+  ["billing_hold_create", "청구보류 등록"], ["billing_hold_delete", "청구보류 삭제"],
+])
+
+const actions = new Map([
+  ["login", "로그인"], ["logout", "로그아웃"], ["login_failure", "로그인 실패"],
+  ["dashboard_put", "대시보드 저장"], ["manual_input_save", "수동입력 리스트 저장"],
+  ["contract_update", "계약 수정"], ["daily_report_ai_summary", "업무일지 AI 요약"],
+  ["backup_restore", "백업 복원"], ["password_change", "비밀번호 변경"], ["profile_update", "내 정보 변경"],
+  ["user_create", "계정 생성"], ["user_update", "계정 수정"], ["user_restore", "계정 복구"],
+  ["user_delete", "계정 삭제"], ["team_create", "팀 생성"], ["team_update", "팀 수정"],
+  ["permission_update", "권한 변경"], ["permission_override_reset", "개별 권한 초기화"],
+  ["workbook_import", "엑셀 반영"], ["workbook_replace", "과거 시트 교체"], ["workbook_delete", "과거 시트 삭제"],
+])
 
 function readRegistrationData(afterValue: string) {
   let data: Record<string, unknown> = {}
@@ -16,6 +29,8 @@ function readRegistrationData(afterValue: string) {
     companyName: registrationText(data.companyName),
     reason: registrationText(data.reason),
     outcome: registrationText(data.outcome),
+    detail: registrationText(data.detail),
+    twoFactorReset: data.twoFactorReset === true,
   }
 }
 
@@ -26,12 +41,11 @@ export function registrationActivitiesForAdmin(
   contracts: { id?: unknown; idCode?: unknown; companyName?: unknown }[],
   analysisRecords: { sourceId?: unknown; idCode?: unknown; companyName?: unknown }[],
 ) {
-  const registrations = rows.filter(isContractActivity)
-  const missingIds = new Set(registrations.filter(row =>
+  const missingIds = new Set(rows.filter(row =>
     row.actionType === "contract_create" && row.success && row.targetType === "contract" &&
     row.targetId && !readRegistrationData(row.afterValue).idCode,
   ).map(row => row.targetId))
-  if (missingIds.size === 0) return registrations
+  if (missingIds.size === 0) return rows
 
   const matches = new Map<string, Map<string, string>>()
   function index(internalId: unknown, rawCode: unknown, companyName: unknown) {
@@ -45,7 +59,7 @@ export function registrationActivitiesForAdmin(
   for (const row of contracts) index(row?.id, row?.idCode, row?.companyName)
   for (const row of analysisRecords) index(row?.sourceId, row?.idCode, row?.companyName)
 
-  return registrations.map(row => {
+  return rows.map(row => {
     if (row.actionType !== "contract_create" || !row.success || row.targetType !== "contract") return row
     const data = readRegistrationData(row.afterValue)
     if (data.idCode) return row
@@ -57,10 +71,10 @@ export function registrationActivitiesForAdmin(
 }
 
 export function contractActivityDisplay(row: Pick<ActivityLogRecord, "actionType" | "afterValue" | "success">) {
-  if (!isContractActivity(row)) return null
+  const operation = contractActions.get(row.actionType)
+  if (!operation) return null
   const data = readRegistrationData(row.afterValue)
   const { idCode } = data
-  const operation = row.actionType === "termination_delete" ? "해지 삭제" : row.actionType === "termination_create" ? "해지 등록" : "신규계약 등록"
   const outcome = row.success ? "성공" : data.outcome === "저장 결과 미확인" ? "저장 결과 미확인" : "실패"
   const title = `${idCode ? idCode + " " : ""}${operation}`
   return {
@@ -70,14 +84,33 @@ export function contractActivityDisplay(row: Pick<ActivityLogRecord, "actionType
   }
 }
 
+// Project only display fields. Account changes can contain private values.
+export function activityView(row: ActivityLogRecord) {
+  const { id, actorName, createdAt, success, actionType } = row
+  const base = { id, actorName, createdAt, success }
+  const contract = contractActivityDisplay(row)
+  if (contract) return { ...base, ...contract }
+  let operation = actions.get(actionType) || "기타 활동"
+  let detail = ""
+  if (actionType === "dashboard_put" || actionType.startsWith("workbook_")) {
+    detail = readRegistrationData(row.afterValue).detail
+  } else if (actionType === "user_update" && readRegistrationData(row.afterValue).twoFactorReset) {
+    operation = "2FA 초기화"
+  }
+  const outcome = success ? "성공" : "실패"
+  return { ...base, operation, title: operation, detail, outcome, label: `${operation} · ${outcome}`,
+    idCode: "", companyName: "", reason: detail }
+}
+
+export type ActivityView = ReturnType<typeof activityView>
+
 export function dailyActivityRows(rows: ActivityLogRecord[], userId: string, canViewAll: boolean, now = new Date()) {
-  const day = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(value)
-  const today = day(now)
+  const dayMs = 86400000
+  const koreaOffset = 9 * 3600000
+  const start = Math.floor((now.getTime() + koreaOffset) / dayMs) * dayMs - koreaOffset
   return rows.filter(row => {
-    const date = new Date(row.createdAt)
-    return isRegistrationActivity(row) && (canViewAll || row.actorUserId === userId) && Number.isFinite(date.getTime()) && day(date) === today
-  }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(row => ({
-    id: row.id, actorName: row.actorName, createdAt: row.createdAt, success: row.success,
-    ...contractActivityDisplay(row)!,
-  }))
+    if (!canViewAll && row.actorUserId !== userId) return false
+    const time = Date.parse(row.createdAt)
+    return time >= start && time < start + dayMs
+  }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(activityView)
 }

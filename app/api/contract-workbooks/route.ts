@@ -17,6 +17,18 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
 }
 
+function auditWorkbook(request: Request, actor: { user: { id: string; name: string }; sessionId: string },
+  actionType: string, targetId: string, detail: string, pageKey: string) {
+  const ipAddress = getRequestIp(request)
+  after(async () => {
+    await updateAuthState(state => appendActivityLog(state, {
+      actorUserId: actor.user.id, actorName: actor.user.name, sessionId: actor.sessionId,
+      actionType, targetId, targetType: "workbook", beforeValue: "", afterValue: JSON.stringify({ detail }),
+      pageKey, ipAddress, success: true,
+    })).catch(() => console.error("workbook_audit_failed", { targetId, actionType }))
+  })
+}
+
 async function authorize(edit = false) {
   const auth = await requireApiPermission("newContractsList", edit ? "edit" : "view")
   if (!auth.ok) return auth
@@ -174,6 +186,9 @@ export async function POST(request: Request) {
       if (form?.get("revision") !== revision || !await commitContractUpload(current, replacement, undefined, undefined, true)) {
         return json({ error: "미리보기 이후 목록이 바뀌었습니다. 다시 확인해주세요." }, 409)
       }
+      const names = [upload.contracts && "신규계약", upload.termination && "해지", upload.hold && "청구보류"].filter(Boolean)
+      auditWorkbook(request, auth.context, "workbook_replace", snapshotId,
+        names.join("·") + " · " + sheetLabels([existing]).get(existing.id), upload.contracts ? "newContractsList" : "terminationManagement")
       return json({ snapshot: snapshotSummary(replacement) })
     }
     const id = randomUUID()
@@ -191,7 +206,7 @@ export async function POST(request: Request) {
     if (removals.length) plan.snapshot.cancellations = removals
     if (pending) {
       const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled, cancelledHolds)
-      const { counts, skipped, conflicts, addedRows, termination } = changes
+      const { counts, skipped, conflicts, addedRows, addedHolds, termination } = changes
       const summary = { ...plan.summary, counts, skipped, conflicts }
       const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [] }
       if (mode === "preview") return json({ ...result, candidates, canRemove })
@@ -199,10 +214,24 @@ export async function POST(request: Request) {
       if (form?.get("revision") !== revision || !await commitContractUpload(current, plan.snapshot, undefined, undefined, false, termination)) {
         return json({ error: "목록이 변경됐습니다. 파일을 다시 선택해주세요." }, 409)
       }
-      if (addedRows.length || removals.length) {
+      {
         const ipAddress = getRequestIp(request)
         after(async () => {
           await updateAuthState(authState => {
+            const detail = (["termination", "hold"] as const).filter(key => upload[key]).map(key =>
+              `${key === "hold" ? "청구보류" : "해지"} 추가 ${counts[key].added}건 · 갱신 ${counts[key].updated}건 · 삭제 ${removals.filter(row => row.kind === key).length}건`
+            ).join(" / ")
+            appendActivityLog(authState, {
+              actorUserId: user.id, actorName: user.name, actionType: "workbook_import", targetType: "workbook",
+              targetId: id, pageKey: "terminationManagement", beforeValue: "", afterValue: JSON.stringify({ detail }),
+              ipAddress, sessionId, success: true,
+            })
+            for (const row of addedHolds) appendActivityLog(authState, {
+              actorUserId: user.id, actorName: user.name, actionType: "billing_hold_create", targetType: "hold",
+              targetId: row.id, pageKey: "terminationManagement", beforeValue: "",
+              afterValue: JSON.stringify({ idCode: row.customerId, companyName: row.companyName, source: "excel", snapshotId: id }),
+              ipAddress, sessionId, success: true,
+            })
             for (const row of addedRows) appendActivityLog(authState, {
               actorUserId: user.id, actorName: user.name, actionType: "termination_create", targetType: "termination",
               targetId: row.id, pageKey: "terminationManagement", beforeValue: "",
@@ -234,10 +263,22 @@ export async function POST(request: Request) {
     const written = await commitContractUpload(current, plan.snapshot, changed ? plan.contracts : undefined, annual)
     if (!written) return json({ error: "다른 사용자가 목록을 저장했습니다. 다시 미리보기로 확인해주세요." }, 409)
     const added = plan.contracts.slice(0, plan.summary.added)
-    if (added.length) {
+    {
       const ipAddress = getRequestIp(request)
       after(async () => {
         await updateAuthState(authState => {
+          const detail = `신규계약 추가 ${added.length}건 · 갱신 ${plan.summary.updated}건 · 삭제 ${removals.length}건`
+          appendActivityLog(authState, {
+            actorUserId: user.id, actorName: user.name, actionType: "workbook_import", targetType: "workbook",
+            targetId: id, pageKey: "newContractsList", beforeValue: "", afterValue: JSON.stringify({ detail }),
+            ipAddress, sessionId, success: true,
+          })
+          for (const row of removals) appendActivityLog(authState, {
+            actorUserId: user.id, actorName: user.name, actionType: "contract_delete", targetType: "contract",
+            targetId: row.id, pageKey: "newContractsList", beforeValue: "",
+            afterValue: JSON.stringify({ idCode: row.code, companyName: row.company, source: "excel", snapshotId: id }),
+            ipAddress, sessionId, success: true,
+          })
           for (const row of added) appendActivityLog(authState, {
             actorUserId: user.id, actorName: user.name, actionType: "contract_create",
             targetType: "contract", targetId: row.id, pageKey: "newContractsList", beforeValue: "",
@@ -278,6 +319,9 @@ export async function DELETE(request: Request) {
     if (!await commitContractUpload(current, next, undefined, undefined, true)) {
       return json({ error: "스냅샷이 다른 곳에서 변경되었습니다. 목록을 다시 열어주세요." }, 409)
     }
+    const name = together ? "해지·청구보류" : { contracts: "신규계약", termination: "해지", hold: "청구보류" }[kind]
+    auditWorkbook(request, auth.context, "workbook_delete", id, name + " · " + sheetLabels([snapshot]).get(id),
+      kind === "contracts" ? "newContractsList" : "terminationManagement")
     return json({ ok: true, remaining: next.deletedAt ? null : snapshotSummary(next) })
   } catch {
     return json({ error: "스냅샷을 삭제하지 못했습니다." }, 503)

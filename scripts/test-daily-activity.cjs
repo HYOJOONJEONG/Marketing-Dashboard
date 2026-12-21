@@ -20,19 +20,28 @@ const rows = [
 ]
 test('Korean midnight boundary and own-record permissions', () => {
   const result = api.dailyActivityRows(rows, 'one', false, now)
-  assert.equal(result.length, 1)
-  assert.equal(result[0].id, 'midnight')
-  assert.equal(result[0].label, '신규계약 등록 · 성공')
+  assert.equal(result.length, 5)
+  assert.equal(result.at(-1).id, 'midnight')
+  assert.equal(result.at(-1).label, '신규계약 등록 · 성공')
+  assert.ok(result.every(row => row.id !== 'other'))
   assert.equal(result[0].ipAddress, undefined)
   assert.equal(result[0].sessionId, undefined)
 })
 test('authorized daily records are newest first', () => {
   const result = api.dailyActivityRows(rows, 'one', true, now)
-  assert.equal(result.length, 2)
+  assert.equal(result.length, 6)
   assert.equal(result[0].id, 'other')
 })
-test('admin and daily activity share a registration-only filter', () => {
-  assert.deepEqual(rows.filter(api.isRegistrationActivity).map(row => row.id), ['yesterday', 'midnight', 'other', 'invalid'])
+test('activity shows non-contract actions without exposing the stored payload', () => {
+  const view = (actionType, data) => api.activityView({...rows[1], actionType, afterValue: JSON.stringify(data)})
+  assert.equal(view('billing_hold_create', {idCode:'E123'}).title, 'E123 청구보류 등록')
+  assert.equal(view('billing_hold_delete', {customerId:'E123'}).title, 'E123 청구보류 삭제')
+  assert.equal(view('workbook_import', {detail:'해지 추가 3건'}).detail, '해지 추가 3건')
+  assert.equal(view('dashboard_put', {detail:'업무일지 저장'}).detail, '업무일지 저장')
+  assert.equal(view('user_update', {twoFactorReset:true}).title, '2FA 초기화')
+  for (const action of ['password_change','login_failure','profile_update','user_update','unknown']) {
+    assert.doesNotMatch(JSON.stringify(view(action, {detail:'private', password:'secret'})), /secret|private|afterValue|sessionId/)
+  }
 })
 test('admin resolves legacy new contract IDs only from an exact, unambiguous match', () => {
   const legacy = { actionType: 'contract_create', targetType: 'contract', success: true, afterValue: '{"recommender":"담당자"}' }
@@ -100,11 +109,12 @@ test('Excel includes every page of contract actions and treats IDs and formula-l
     afterValue: JSON.stringify({ idCode: '00123', companyName: '=A1&B1', reason: '경합으로 저장 실패' }),
   }
   const records = api.registrationActivitiesForAdmin([rows[4], ...Array(120).fill(row)], [], [])
-  assert.equal(records.length, 120)
-  const archive = unzipSync(xlsx.buildContractActivityWorkbook(records))
+  assert.equal(records.length, 121)
+  const archive = unzipSync(xlsx.buildContractActivityWorkbook(records.map(api.activityView)))
   const worksheet = strFromU8(archive['xl/worksheets/sheet1.xml'])
-  assert.match(worksheet, /A1:G121/)
-  assert.match(worksheet, /r="C121" t="inlineStr"><is><t xml:space="preserve">00123/)
+  assert.match(worksheet, /A1:G122/)
+  assert.match(worksheet, /로그인/)
+  assert.match(worksheet, /r="C122"[^>]* t="inlineStr"><is><t xml:space="preserve">00123<\/t>/)
   assert.match(worksheet, /해지 삭제/)
   assert.match(worksheet, /=A1&amp;B1/)
   assert.match(worksheet, /경합으로 저장 실패/)

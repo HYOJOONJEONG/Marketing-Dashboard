@@ -32,6 +32,21 @@ const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
 })
 
+test('new holds come only from the workbook; ordinary saves may edit and restore', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../app/api/dashboard/route.ts'), 'utf8')
+  const guard = source.slice(source.indexOf('function hasDirectHoldAddition('), source.indexOf('type RegistrationAudit'))
+  const check = vm.runInNewContext(ts.transpileModule(guard, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText + '\nhasDirectHoldAddition')
+  const sheet = {id:'s',items:[],holdItems:[{id:'old', customerId:'E100'}],releasedHoldItems:[{id:'r',customerId:'E200'}]}
+  const state = {sheets:[sheet]}
+  const upload = {hold:[row('E300', {month:'2027-01'})]}
+  const plan = planPendingLists(state,upload,'test')
+  assert.equal(plan.addedHolds.length,1)
+  assert.equal(plan.addedRows.length,0)
+  assert.equal(check(state,plan.termination),true)
+  assert.equal(check(state,{sheets:[{...sheet,holdItems:[{...sheet.holdItems[0],note:'edited'}, ...sheet.releasedHoldItems],releasedHoldItems:[]}]}),false)
+  assert.equal(planPendingLists(plan.termination,upload,'again').addedHolds.length,0)
+})
+
 test('billing hold removal requires an explicit choice in the correct list', () => {
   const first = { items:[{id:'same', customerId:'E1'}], holdItems:[{id:'same',customerId:'E130743'}],
     weeklyBillingHoldCount:1, confirmedItems:[{id:'done'}], releasedHoldItems:[{id:'released'}] }

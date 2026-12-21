@@ -1,6 +1,5 @@
 import { strToU8, zipSync } from "fflate"
-import type { ActivityLogRecord } from "@/lib/auth/model"
-import { contractActivityDisplay } from "./daily-activity"
+import type { ActivityView } from "./daily-activity"
 
 const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 const packageRels = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -15,18 +14,16 @@ function escapeXml(value: string) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
-export function buildContractActivityWorkbook(rows: ActivityLogRecord[]) {
-  const values = [["처리시간 (KST)", "작업", "고객번호", "고객사", "처리자", "결과", "실패 사유"]]
-  for (const row of rows) {
-    const activity = contractActivityDisplay(row)
-    if (!activity) continue
-    const date = new Date(row.createdAt)
+export function buildContractActivityWorkbook(rows: ActivityView[]) {
+  const values = [["처리시간 (KST)", "작업", "고객번호", "고객사", "처리자", "결과", "상세 내용 · 실패 사유"]]
+  for (const activity of rows) {
+    const date = new Date(activity.createdAt)
     values.push([
       Number.isFinite(date.getTime()) ? timeFormat.format(date) : "",
-      activity.operation, activity.idCode, activity.companyName, row.actorName, activity.outcome, activity.reason,
+      activity.operation, activity.idCode, activity.companyName, activity.actorName || "-", activity.outcome, activity.reason,
     ])
   }
-  return buildWorksheetsXlsx([{ name: "계약 활동로그", values, widths: [23, 18, 18, 30, 14, 22, 55] }])
+  return buildWorksheetsXlsx([{ name: "전체 활동로그", values, widths: [23, 22, 18, 30, 14, 22, 55] }])
 }
 
 export function buildWorksheetsXlsx(sheets: { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[] }[]) {

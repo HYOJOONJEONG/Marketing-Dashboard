@@ -4,8 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react"
 import { Download } from "lucide-react"
 import { StorageMemoryPanel } from "@/components/admin/storage-memory-panel"
 import { WorkspaceHeader } from "@/components/auth/workspace-header"
-import type { ActivityLogRecord } from "@/lib/auth/model"
-import { contractActivityDisplay } from "@/lib/daily-activity"
+import type { ActivityView } from "@/lib/daily-activity"
 
 type Props = {
   currentUser: {
@@ -867,7 +866,7 @@ function formatLogDateTime(value: unknown) {
 }
 
 
-function ActivityLogTable({ rows }: { rows: ActivityLogRecord[] }) {
+function ActivityLogTable({ rows }: { rows: ActivityView[] }) {
   const [page, setPage] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState("")
@@ -887,7 +886,7 @@ function ActivityLogTable({ rows }: { rows: ActivityLogRecord[] }) {
       }))
       const link = document.createElement("a")
       link.href = url
-      link.download = "계약_활동로그.xlsx"
+      link.download = "전체_활동로그.xlsx"
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch {
@@ -900,7 +899,7 @@ function ActivityLogTable({ rows }: { rows: ActivityLogRecord[] }) {
   return (
     <section className="bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold text-slate-950">계약 활동로그 <span className="text-sm font-normal text-slate-600">{rows.length.toLocaleString("ko-KR")}건</span></h2>
+        <h2 className="text-base font-bold text-slate-950">전체 활동로그 <span className="text-sm font-normal text-slate-600">{rows.length.toLocaleString("ko-KR")}건</span></h2>
         <div className="flex items-center gap-3">
           {exportError && <span role="alert" className="text-sm text-rose-700">{exportError}</span>}
           <button type="button" onClick={downloadExcel} disabled={exporting || !rows.length} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
@@ -921,23 +920,21 @@ function ActivityLogTable({ rows }: { rows: ActivityLogRecord[] }) {
           </thead>
           <tbody>
             {visibleRows.map((row) => {
-              const description = contractActivityDisplay(row)
-              if (!description) return null
               return (
                 <tr key={row.id} className="border-t border-slate-200 align-top hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <div className="font-extrabold text-slate-950">{description.title}</div>
-                    {description.detail && <div className="mt-1 max-w-[520px] text-xs leading-5 text-slate-600">{description.detail}</div>}
+                    <div className="font-extrabold text-slate-950">{row.title}</div>
+                    {row.detail && <div className="mt-1 max-w-[520px] text-xs leading-5 text-slate-600">{row.detail}</div>}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-800">{row.actorName || "-"}</td>
                   <td className="whitespace-nowrap px-4 py-3">
-                    {description.outcome}
+                    {row.outcome}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-500"><time dateTime={row.createdAt}>{formatLogDateTime(row.createdAt)}</time></td>
                 </tr>
               )
             })}
-            {rows.length === 0 && <tr><td colSpan={4} className="border-t border-slate-200 px-4 py-8 text-center text-slate-500">표시할 계약 활동이 없습니다.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={4} className="border-t border-slate-200 px-4 py-8 text-center text-slate-500">표시할 활동이 없습니다.</td></tr>}
           </tbody>
         </table>
       </div>

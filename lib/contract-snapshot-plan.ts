@@ -131,6 +131,7 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
   const conflicts: string[] = []
   const skipped: string[] = []
   const addedRows: any[] = []
+  const addedHolds: any[] = []
   const stats = () => ({ added: 0, updated: 0, unchanged: 0, total: 0 })
   const counts = { termination: stats(), hold: stats() }
   const codeOf = (item: any) => contractCode(item.customerId || item.idCode)
@@ -181,7 +182,8 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     count.added = additions.length
     count.updated = updates.size
     count.total = current.length + additions.length
-    if (!hold) addedRows.push(...additions)
+    if (hold) addedHolds.push(...additions)
+    else addedRows.push(...additions)
     if (count.added || count.updated) next[key] = [...additions, ...current.map(item => updates.get(item) ?? item)]
     if (count.added) next[counter] = (Number(first[counter]) || 0) + count.added
   }
@@ -198,7 +200,7 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     next[counter] = Math.max(0, Number(next[counter] ?? counts[kind].total + removed.length) - removed.length)
     termination[deleted] = { ...state[deleted], ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
   }
-  return { termination, counts, skipped, conflicts, addedRows }
+  return { termination, counts, skipped, conflicts, addedRows, addedHolds }
 }
 
 export function importRevision(raw: Record<string, string | null>) {
