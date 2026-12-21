@@ -9,7 +9,7 @@ import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annual
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
 import { useRouter } from "next/navigation"
-import { ChevronDown, Clock3, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
+import { ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
 import { OptionBadges } from "./option-dashboard/OptionBadges"
 import { DailyReportPage } from "./daily-report/daily-report-page"
@@ -3627,6 +3627,38 @@ function summaryPairs(summary: any) {
   ]
 }
 
+const contractFolder = String.raw`\\10.150.0.179\정보사업본부\마케팅폴더(정보사업본부)\1.수시 확인 자료`
+
+function ContractExcelNotice({ kind }: { kind: "contracts" | "termination" }) {
+  const [copied, setCopied] = useState(false)
+  const isNew = kind === "contracts"
+  async function copyFolder() {
+    try {
+      await navigator.clipboard.writeText(contractFolder)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      window.prompt("공유폴더 경로를 복사하세요.", contractFolder)
+    }
+  }
+  return (
+    <aside className="min-w-0 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm text-slate-800">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <FileSpreadsheet size={17} className="text-emerald-700" aria-hidden="true" />
+        <strong>{isNew ? "신규계약은" : "해지는"} 엑셀 업로드로만 등록합니다.</strong>
+        <span>공유폴더의 <b className="text-emerald-800">{isNew ? "신규 계약 리스트" : "단말기 해지 진행사항"}</b>에 입력해 주세요.</span>
+      </div>
+      <p className="mt-1">이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-emerald-100 pt-2 text-xs">
+        <span className="select-all break-all text-slate-600">{contractFolder}</span>
+        <button type="button" onClick={copyFolder} className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
+          <Copy size={14} aria-hidden="true" /><span aria-live="polite">{copied ? "복사 완료" : "경로 복사"}</span>
+        </button>
+      </div>
+    </aside>
+  )
+}
+
 export function DashboardShell({
   initialData,
   initialView = "weekly-report",
@@ -3731,22 +3763,7 @@ export function DashboardShell({
   }>({ phase: "idle", message: "" })
   const [typeAnalysisSaveMessage, setTypeAnalysisSaveMessage] = useState("")
   const [typeAnalysisImportReview, setTypeAnalysisImportReview] = useState<any | null>(null)
-  const [contractDraft, setContractDraft] = useState<any>({
-    registrationDate: getSeoulTodayKey(),
-    companyName: "",
-    departmentName: "",
-    idCode: "",
-    industry: "국내증권",
-    contractMonth: "",
-    recommender: currentUser?.name || "",
-    note: "",
-    documentStatus: "미회수",
-    replacementType: "신규",
-  })
-  const [contractCreateStatus, setContractCreateStatus] = useState<CreateStatus>("idle")
   const expiredSessionRef = useRef(false)
-  const registrationRequestsRef = useRef<Record<string, { signature: string; id: string }>>({})
-  const [terminationCreateStatus, setTerminationCreateStatus] = useState<CreateStatus>("idle")
   const [holdCreateStatus, setHoldCreateStatus] = useState<CreateStatus>("idle")
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
   const [editingContractDraft, setEditingContractDraft] = useState<any>({})
@@ -3982,18 +3999,6 @@ export function DashboardShell({
     setManualPreviewDraft(nextDraft)
   }
 
-  const [terminationEntryMode, setTerminationEntryMode] = useState<"termination" | "hold">("termination")
-  const [terminationDraft, setTerminationDraft] = useState<any>({
-    receivedDate: toInputDate(getSeoulTodayKey()),
-    manager: currentUser?.name || "",
-    customerId: "",
-    companyName: "",
-    departmentName: "",
-    reason: "계약만료",
-    reasonDetail: "",
-    terminationDate: "",
-    penalty: "",
-  })
   const [holdDraft, setHoldDraft] = useState<any>({
     receivedDate: toInputDate(getSeoulTodayKey()),
     manager: currentUser?.name || "",
@@ -4203,18 +4208,6 @@ export function DashboardShell({
   )
   useEffect(() => {
     if (!currentUser?.name) return
-    let draft = {}
-    try {
-      const raw = window.sessionStorage.getItem(`infobiz:contract-draft:${currentUser.id}`)
-      if (raw) draft = JSON.parse(raw)
-    } catch {}
-    setContractDraft((prev: any) => ({ ...prev, ...draft, recommender: currentUser.name }))
-  }, [currentUser?.id, currentUser?.name])
-  useEffect(() => {
-    if (!currentUser?.name) return
-    let savedDraft = {}
-    try { savedDraft = JSON.parse(window.sessionStorage.getItem(`infobiz:termination-draft:${currentUser.id}`) || "{}") } catch {}
-    setTerminationDraft((prev: any) => ({ ...prev, manager: currentUser.name, ...savedDraft }))
     setHoldDraft((prev: any) => (prev.manager ? prev : { ...prev, manager: currentUser.name }))
   }, [currentUser?.name])
   useEffect(() => {
@@ -4334,26 +4327,6 @@ export function DashboardShell({
     void fetch("/api/auth/logout", { method: "POST", keepalive: true, signal: AbortSignal.timeout(3000) })
       .catch(() => null)
       .finally(() => window.location.replace("/"))
-  }
-
-  function registrationRequestId(kind: "contract" | "termination", fields: object) {
-    const key = `infobiz:registration:${currentUser?.id || ""}:${kind}`
-    const signature = JSON.stringify(fields)
-    let previous = registrationRequestsRef.current[key]
-    if (!previous) {
-      try { previous = JSON.parse(window.sessionStorage.getItem(key) || "null") } catch {}
-    }
-    if (previous?.signature === signature) return previous.id
-    const entry = { signature, id: `${kind}-${crypto.randomUUID()}` }
-    registrationRequestsRef.current[key] = entry
-    try { window.sessionStorage.setItem(key, JSON.stringify(entry)) } catch {}
-    return entry.id
-  }
-
-  function clearRegistrationRequest(kind: "contract" | "termination") {
-    const key = `infobiz:registration:${currentUser?.id || ""}:${kind}`
-    delete registrationRequestsRef.current[key]
-    try { window.sessionStorage.removeItem(key) } catch {}
   }
 
   async function sendRegistration(payload: object, id: string, receiptKey: "contract" | "item") {
@@ -5562,16 +5535,6 @@ export function DashboardShell({
     )
   }
 
-  function updateContractDraft(field: string, value: string) {
-    if (contractCreateStatus === "saving") return
-    if (contractCreateStatus !== "idle") setContractCreateStatus("idle")
-    const next = { ...contractDraft, [field]: value }
-    setContractDraft(next)
-    if (currentUser?.id) {
-      try { window.sessionStorage.setItem(`infobiz:contract-draft:${currentUser.id}`, JSON.stringify(next)) } catch {}
-    }
-  }
-
   function startContractEdit(row: any) {
     setEditingContractId(row.id)
     setEditingContractDraft({
@@ -5913,71 +5876,6 @@ export function DashboardShell({
         setView("collection")
       } catch (error) {
         console.error("Failed to move weekly selection to collection.", error)
-      }
-    })
-  }
-
-  function handleContractCreate() {
-    if (contractCreateStatus === "saving") return
-    if (!canCreateContracts) {
-      window.alert("신규계약 등록 권한이 없습니다.")
-      return
-    }
-    if (!contractDraft.companyName.trim() || !contractDraft.idCode.trim()) {
-      window.alert("회사명과 아이디는 필수입니다.")
-      return
-    }
-    setContractCreateStatus("saving")
-    startTransition(async () => {
-      try {
-        const fields = {
-          registrationDate: normalizeDate(contractDraft.registrationDate || getSeoulTodayKey()),
-          companyName: contractDraft.companyName.trim(),
-          departmentName: contractDraft.departmentName.trim(),
-          idCode: contractDraft.idCode.trim(),
-          industry: contractDraft.industry,
-          contractMonth: contractDraft.contractMonth.trim(),
-          documentStatus: contractDraft.documentStatus,
-          replacementType: contractDraft.replacementType || "신규",
-          includedInWeekly: false,
-          recommender: contractDraft.recommender.trim(),
-          note: contractDraft.note.trim(),
-        }
-        const createdId = registrationRequestId("contract", fields)
-        const saved = await sendRegistration({ action: "addContract", compact: true, contract: { ...fields, id: createdId } }, createdId, "contract")
-        if (!saved) return
-        clearRegistrationRequest("contract")
-        const latest = pendingDataRef.current || data
-        const mergedData = { ...latest, contracts: (latest.contracts || []).some((row: any) => row.id === createdId)
-          ? latest.contracts : [saved, ...(latest.contracts || [])] }
-        setData(mergedData)
-        pendingDataRef.current = mergedData
-        scheduleLocalDashboardCache(mergedData)
-        if (currentUser?.id) {
-          try { window.sessionStorage.removeItem(`infobiz:contract-draft:${currentUser.id}`) } catch {}
-        }
-        setContractDraft({
-          registrationDate: getSeoulTodayKey(),
-          companyName: "",
-          departmentName: "",
-          idCode: "",
-          industry: "국내증권",
-          contractMonth: "",
-          recommender: currentUser?.name || "",
-          note: "",
-          documentStatus: "미회수",
-          replacementType: "신규",
-        })
-        setContractQuery("")
-        setContractStatusFilter("all")
-        setContractReplacementFilter("all")
-        setContractMonthFilter("all")
-        setContractSort({ key: "registrationDate", dir: "desc" })
-        flashRecentRow(setRecentContractId, createdId)
-        setContractCreateStatus("success")
-      } catch (error: any) {
-        setContractCreateStatus("idle")
-        window.alert(String(error?.message || "계약 등록 저장에 실패했습니다."))
       }
     })
   }
@@ -7235,33 +7133,9 @@ export function DashboardShell({
     }
   }
 
-  function updateTerminationDraft(field: string, value: string) {
-    if (terminationCreateStatus === "saving") return
-    if (terminationCreateStatus !== "idle") setTerminationCreateStatus("idle")
-    const next = { ...terminationDraft, [field]: field === "customerId" ? String(value || "").trim().toUpperCase() : value }
-    setTerminationDraft(next)
-    if (currentUser?.id) {
-      try { window.sessionStorage.setItem(`infobiz:termination-draft:${currentUser.id}`, JSON.stringify(next)) } catch {}
-    }
-  }
-
   function updateHoldDraft(field: string, value: string) {
     if (holdCreateStatus !== "idle") setHoldCreateStatus("idle")
     setHoldDraft((prev: any) => ({ ...prev, [field]: field === "customerId" ? String(value || "").trim().toUpperCase() : value }))
-  }
-
-  function resetTerminationDraft() {
-    setTerminationDraft({
-      receivedDate: toInputDate(getSeoulTodayKey()),
-      manager: currentUser?.name || "",
-      customerId: "",
-      companyName: "",
-      departmentName: "",
-      reason: "계약만료",
-      reasonDetail: "",
-      terminationDate: "",
-      penalty: "",
-    })
   }
 
   function resetHoldDraft() {
@@ -7277,63 +7151,6 @@ export function DashboardShell({
       endDate: "",
       note: "",
     })
-  }
-
-  async function handleTerminationCreate() {
-    if (!selectedSheet || terminationCreateStatus === "saving") return
-    if (!terminationDraft.terminationDate?.trim()) {
-      window.alert("해지일은 필수입니다. 해지일을 입력해주세요.")
-      return
-    }
-    if (!terminationDraft.customerId.trim() || !terminationDraft.companyName.trim()) {
-      window.alert("고객번호와 고객사는 필수입니다.")
-      return
-    }
-    const { latestSheet } = getLatestTerminationContext()
-    if (!latestSheet) return
-    setTerminationCreateStatus("saving")
-    const fields = {
-      no: "0",
-      selected: false,
-      receivedDate: normalizeDate(terminationDraft.receivedDate),
-      manager: terminationDraft.manager.trim(),
-      customerId: terminationDraft.customerId.trim().toUpperCase(),
-      companyName: terminationDraft.companyName.trim(),
-      departmentName: terminationDraft.departmentName.trim(),
-      reason: terminationDraft.reason === "기타" && terminationDraft.reasonDetail.trim()
-        ? `기타(${terminationDraft.reasonDetail.trim()})`
-        : terminationDraft.reason,
-      terminationDate: normalizeDate(terminationDraft.terminationDate),
-      penalty: toNumber(terminationDraft.penalty),
-    }
-    try {
-      const sheetId = String(latestSheet.id)
-      const id = registrationRequestId("termination", { ...fields, sheetId })
-      const saved = await sendRegistration({ action: "addTermination", sheetId, termination: { ...fields, id } }, id, "item")
-      if (!saved) return
-      clearRegistrationRequest("termination")
-      const latest = pendingDataRef.current || data
-      const state = latest.termination || termination
-      const next = { ...latest, termination: { ...state, sheets: (state.sheets || []).map((sheet: any) =>
-        String(sheet.id) !== sheetId || (sheet.items || []).some((item: any) => item.id === id) ? sheet : {
-          ...sheet, items: [saved, ...(sheet.items || [])], weeklyTerminationCount: (Number(sheet.weeklyTerminationCount) || 0) + 1,
-        }) } }
-      setData(next)
-      pendingDataRef.current = next
-      if (currentUser?.id) {
-        try { window.sessionStorage.removeItem(`infobiz:termination-draft:${currentUser.id}`) } catch {}
-      }
-      resetTerminationDraft()
-      setTerminationQuery("")
-      setTerminationReasonFilter("all")
-      setTerminationDateFilter("all")
-      setTerminationSort({ key: "receivedDate", dir: "desc" })
-      flashRecentRow(setRecentTerminationId, id)
-      setTerminationCreateStatus("success")
-    } catch (error) {
-      setTerminationCreateStatus("idle")
-      window.alert(error instanceof Error ? error.message : "해지 등록 결과를 확인하지 못했습니다.")
-    }
   }
 
   async function handleHoldCreate() {
@@ -10550,72 +10367,8 @@ export function DashboardShell({
                   </div>
                 </div>
               </div>
-              <div className="mb-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <div className="mb-3 text-[14px] font-bold text-slate-800">신규계약 입력</div>
-                {!canCreateContracts ? (
-                  <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
-                    현재 계정은 신규계약 등록 권한이 없습니다.
-                  </div>
-                ) : (
-                <fieldset disabled={contractCreateStatus === "saving"} aria-busy={contractCreateStatus === "saving"} className="min-w-0 space-y-3 disabled:opacity-70">
-                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-[12px] font-semibold text-slate-500">
-                        등록일
-                      </span>
-                      <input
-                        className="h-10 w-full rounded-2xl border border-slate-200 bg-white pl-[62px] pr-3 text-[14px]"
-                        type="date"
-                        value={contractDraft.registrationDate}
-                        onChange={(e)=>updateContractDraft("registrationDate", e.target.value)}
-                      />
-                    </div>
-                    <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="회사명" value={contractDraft.companyName} onChange={(e)=>updateContractDraft("companyName", e.target.value)} />
-                    <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="부서" value={contractDraft.departmentName} onChange={(e)=>updateContractDraft("departmentName", e.target.value)} />
-                    <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="아이디" value={contractDraft.idCode} onChange={(e)=>updateContractDraft("idCode", e.target.value)} />
-                    <select className="h-10 w-full appearance-none rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" value={contractDraft.industry} onChange={(e)=>updateContractDraft("industry", e.target.value)}>
-                      {["국내증권","국내은행","외국계","자산운용","보험","일반기업","공사/정부","연기금","기타금융"].map((item) => (
-                        <option key={item} value={item}>{item}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-                    <input
-                      type="month"
-                      className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]"
-                      value={toContractMonthInputValue(contractDraft.contractMonth)}
-                      onChange={(e)=>updateContractDraft("contractMonth", fromContractMonthInputValue(e.target.value))}
-                    />
-                    <input
-                      className="h-10 w-full rounded-2xl border border-amber-200 bg-amber-50 px-3 text-[14px] font-semibold text-slate-700"
-                      placeholder="권유자"
-                      value={currentUser?.name || contractDraft.recommender}
-                      readOnly
-                    />
-                    <select className="h-10 w-full appearance-none rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" value={contractDraft.replacementType} onChange={(e)=>updateContractDraft("replacementType", e.target.value)}>
-                      {["신규","체크","마켓포인트","레피니티브","블룸버그","기타"].map((item) => (
-                        <option key={item} value={item}>{item}</option>
-                      ))}
-                    </select>
-                    <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="비고" value={contractDraft.note} onChange={(e)=>updateContractDraft("note", e.target.value)} />
-                    <div className="grid h-10 grid-cols-[minmax(0,1fr)_auto] gap-2">
-                      <select className="h-10 w-full appearance-none rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" value={contractDraft.documentStatus} onChange={(e)=>updateContractDraft("documentStatus", e.target.value)}>
-                        <option value="미회수">미회수</option>
-                        <option value="회수">회수</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={handleContractCreate}
-                        disabled={contractCreateStatus !== "idle"}
-                        className={getCreateButtonClass(contractCreateStatus)}
-                      >
-                        {getCreateButtonLabel(contractCreateStatus, "등록&저장")}
-                      </button>
-                      {contractCreateStatus === "success" && <span role="status" className="text-xs font-medium text-slate-600">등록 완료 · 주간 반영은 별도 선택</span>}
-                    </div>
-                  </div>
-                </fieldset>
-                )}
+              <div className="mb-4">
+                <ContractExcelNotice kind="contracts" />
               </div>
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <input
@@ -11743,93 +11496,13 @@ export function DashboardShell({
                     ))}
                   </div>
                 </div>
-                <div className={`${cardClass} p-4`}>
-                  <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="text-[16px] font-bold text-slate-900">
-                        {terminationEntryMode === "termination" ? "해지 입력" : "청구보류 입력"}
-                      </div>
-                      <div className="mt-1 text-[12px] text-slate-500">
-                        필수 항목을 입력한 뒤 등록&저장하면 현재 시트에 바로 저장됩니다.
-                      </div>
-                    </div>
-                    <div className="grid w-full grid-cols-2 rounded-2xl border border-slate-200 bg-slate-50 p-1 sm:inline-grid sm:w-auto">
-                      <button
-                        type="button"
-                        onClick={() => setTerminationEntryMode("termination")}
-                        className={`whitespace-nowrap rounded-xl px-3 py-2 text-[13px] font-semibold ${terminationEntryMode === "termination" ? "bg-blue-600 text-white" : "text-slate-600"}`}
-                      >
-                        해지 입력
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTerminationEntryMode("hold")}
-                        className={`whitespace-nowrap rounded-xl px-3 py-2 text-[13px] font-semibold ${terminationEntryMode === "hold" ? "bg-blue-600 text-white" : "text-slate-600"}`}
-                      >
-                        청구보류 입력
-                      </button>
-                    </div>
-                  </div>
-                  {terminationEntryMode === "termination" ? (
-                    <fieldset disabled={terminationCreateStatus === "saving"} aria-busy={terminationCreateStatus === "saving"} className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 disabled:opacity-70">
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">접수일</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={terminationDraft.receivedDate} onChange={(e)=>updateTerminationDraft("receivedDate", e.target.value)} {...receivedDatePickerOnlyProps} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">담당자</div>
-                        <input className="h-10 w-full rounded-2xl border border-amber-300 bg-amber-50 px-3 text-[14px] text-slate-800" placeholder="담당자" value={terminationDraft.manager} onChange={(e)=>updateTerminationDraft("manager", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객번호</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객번호" value={terminationDraft.customerId} onChange={(e)=>updateTerminationDraft("customerId", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객사</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객사" value={terminationDraft.companyName} onChange={(e)=>updateTerminationDraft("companyName", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">고객 부서</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="고객 부서" value={terminationDraft.departmentName} onChange={(e)=>updateTerminationDraft("departmentName", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">해지 사유</div>
-                        <select className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" value={terminationDraft.reason} onChange={(e)=>updateTerminationDraft("reason", e.target.value)}>
-                          {["계약만료","비용절감","활용도 저조","사용자퇴사","타사대체","조직개편","비용미납","폐업","합병매각","휴직/장기출장","기타"].map((item) => <option key={item} value={item}>{item}</option>)}
-                        </select>
-                      </label>
-                      {terminationDraft.reason === "기타" && (
-                        <label className="space-y-1">
-                          <div className="text-[12px] font-medium text-slate-600">기타 사유</div>
-                          <input
-                            className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]"
-                            placeholder="기타 사유"
-                            value={terminationDraft.reasonDetail}
-                            onChange={(e)=>updateTerminationDraft("reasonDetail", e.target.value)}
-                          />
-                        </label>
-                      )}
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">해지일 (필수)</div>
-                        <input required aria-required="true" className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" type="date" value={terminationDraft.terminationDate} onChange={(e)=>updateTerminationDraft("terminationDate", e.target.value)} />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="text-[12px] font-medium text-slate-600">위약금</div>
-                        <input className="h-10 w-full rounded-2xl border border-slate-200 bg-white px-3 text-[14px]" placeholder="위약금" value={terminationDraft.penalty} onChange={(e)=>updateTerminationDraft("penalty", e.target.value)} />
-                      </label>
-                      <div className="col-span-2 flex justify-end pt-1 sm:col-span-4">
-                        <button
-                          type="button"
-                          onClick={handleTerminationCreate}
-                          disabled={terminationCreateStatus !== "idle"}
-                          className={getCreateButtonClass(terminationCreateStatus)}
-                        >
-                          {getCreateButtonLabel(terminationCreateStatus, "등록&저장")}
-                        </button>
-                        {terminationCreateStatus === "success" && <span role="status" className="text-xs font-medium text-slate-600">접수 완료 · 해지확정은 별도 처리</span>}
-                      </div>
-                    </fieldset>
-                  ) : (
+                <ContractExcelNotice kind="termination" />
+                <details className="group rounded-lg border border-slate-200 bg-white">
+                  <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-slate-800">
+                    청구보류 입력
+                    <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+                  </summary>
+                  <div className="border-t p-4">
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                       <label className="space-y-1">
                         <div className="text-[12px] font-medium text-slate-600">접수일</div>
@@ -11901,8 +11574,8 @@ export function DashboardShell({
                         </button>
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                </details>
               </div>
               <div className="space-y-4">
                 <div className="flex items-center justify-end">
