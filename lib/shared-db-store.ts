@@ -1,4 +1,6 @@
 import crypto from "crypto"
+import { gzipSync, gunzipSync } from "node:zlib"
+import type { AuditBatch } from "./workbook-audit"
 import fs from "fs/promises"
 import path from "path"
 import { redisCommand } from "@/lib/redis-client"
@@ -49,6 +51,7 @@ const STORE_KEYS = {
   dashboardContractDeletions: "dashboard_contract_deletions",
   dashboardContractHistory: "dashboard_contract_history",
   dashboardContractUploads: "dashboard_contract_uploads",
+  workbookAudit: "dashboard_workbook_audit",
   dashboardTypeAnalysis: "dashboard_type_analysis",
   dashboardCollection: "dashboard_collection",
   dashboardTermination: "dashboard_termination",
@@ -782,6 +785,28 @@ export async function readContractUploadState() {
     snapshots: parseJsonValue<import("@/lib/contract-workbook").ContractSnapshot[]>(raw.dashboard_contract_uploads) ?? [] }
 }
 
+const auditRetention = 365 * 86400000
+const auditRedisKey = () => kvValueKey(STORE_KEYS.workbookAudit) + ":journal"
+
+export async function readWorkbookAudits(since = 0): Promise<AuditBatch[]> {
+  const min = Math.max(since, Date.now() - auditRetention)
+  let entries: string[]
+  if (kvConfigured() || redisConfigured()) {
+    const cmd = ["ZREVRANGEBYSCORE", auditRedisKey(), "+inf", min]
+    entries = kvConfigured() ? await kvCommand<string[]>(cmd) : await redisCommand<string[]>(REDIS_URL, cmd)
+  } else {
+    const values: [number, string][] = JSON.parse(await readRawValue(STORE_KEYS.workbookAudit) || "[]")
+    entries = values.filter(([time]) => time >= min).map(([, value]) => value)
+  }
+  const batches = new Map<string, AuditBatch>()
+  for (const entry of entries) {
+    const batch: AuditBatch = JSON.parse(gunzipSync(Buffer.from(entry, "base64")).toString())
+    // A timed-out client can report an unknown result after Redis has already committed.
+    if (!batches.has(batch.batch) || !batch.error) batches.set(batch.batch, batch)
+  }
+  return [...batches.values()]
+}
+
 export async function commitContractUpload(
   expected: Awaited<ReturnType<typeof readContractUploadState>>,
   snapshot: import("@/lib/contract-workbook").ContractSnapshot | null,
@@ -789,6 +814,7 @@ export async function commitContractUpload(
   annual?: import("@/lib/annual-report").AnnualBook,
   replaceExisting = false,
   termination?: Record<string, unknown>,
+  audit?: AuditBatch,
 ) {
   ensureWritableStoreConfigured()
   if (SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("현재 환경은 데이터 변경을 허용하지 않습니다.")
@@ -815,17 +841,49 @@ export async function commitContractUpload(
       appendContractHistory(expected.raw.dashboard_contract_history, expected.raw.dashboard_contracts ?? JSON.stringify(expected.state.contracts ?? []), next, "신규계약 엑셀 반영"),
     ])
   }
+  return writeUploadBatch(expected, writes, audit)
+}
+
+export async function recordWorkbookFailure(audit: AuditBatch) {
+  ensureWritableStoreConfigured()
+  if (!audit.error || CENTRAL_DB_API_URL || SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("감사 기록 저장 불가")
+  return writeUploadBatch(null, [], audit)
+}
+
+// Compare revisions before touching either business data or its append-only journal.
+async function writeUploadBatch(expected: Awaited<ReturnType<typeof readContractUploadState>> | null,
+  writes: [SharedKey, string][], audit?: AuditBatch) {
+  const guards = expected ? uploadGuardKeys : []
+  const stamp = Date.now()
+  const entry = audit ? gzipSync(JSON.stringify(audit)).toString("base64") : ""
   if (kvConfigured() || redisConfigured()) {
-    const script = "local n=tonumber(ARGV[1]); for i=1,n do if (redis.call('GET',KEYS[i]) or '')~=ARGV[i+1] then return 0 end end; for i=n+1,#KEYS do redis.call('SET',KEYS[i],ARGV[i+1]) end; return 1"
-    const command = ["EVAL", script, uploadGuardKeys.length + writes.length, ...uploadGuardKeys.map(kvValueKey),
-      ...writes.map(([key]) => kvValueKey(key)), uploadGuardKeys.length, ...uploadGuardKeys.map(key => expected.raw[key] ?? ""),
-      ...writes.map(([, value]) => value)]
+    const script = `
+      local n = tonumber(ARGV[1])
+      local last = #KEYS
+      for i=1,n do
+        if (redis.call('GET',KEYS[i]) or '') ~= ARGV[i+1] then return 0 end
+      end
+      if ARGV[#ARGV] ~= '' then
+        redis.call('ZADD', KEYS[last], ARGV[#ARGV-2], ARGV[#ARGV])
+        redis.call('ZREMRANGEBYSCORE', KEYS[last], '-inf', ARGV[#ARGV-1])
+        last = last - 1
+      end
+      for i=n+1,last do redis.call('SET',KEYS[i],ARGV[i+1]) end
+      return 1`
+    const command = ["EVAL", script, guards.length + writes.length + (audit ? 1 : 0), ...guards.map(kvValueKey),
+      ...writes.map(([key]) => kvValueKey(key)), ...(audit ? [auditRedisKey()] : []),
+      guards.length, ...guards.map(key => expected!.raw[key] ?? ""),
+      ...writes.map(([, value]) => value), stamp, stamp - auditRetention, entry]
     return (kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)) === 1
   }
   const pending = writeQueue.catch(() => undefined).then(async () => {
     const store = await loadStore()
-    if (uploadGuardKeys.some(key => (store.kv_store[key]?.value ?? null) !== expected.raw[key])) return false
-    const updatedAt = snapshot?.at ?? new Date().toISOString()
+    if (expected && guards.some(key => (store.kv_store[key]?.value ?? null) !== expected.raw[key])) return false
+    if (audit) {
+      const previous: [number, string][] = JSON.parse(store.kv_store[STORE_KEYS.workbookAudit]?.value || "[]")
+      writes.push([STORE_KEYS.workbookAudit, JSON.stringify([[stamp, entry], ...previous.filter(([t]) => t >= stamp - auditRetention)])])
+    }
+    const updatedAt = new Date(stamp).toISOString()
     for (const [key, value] of writes) store.kv_store[key] = { value, updated_at: updatedAt }
     await saveStore(store)
     return true

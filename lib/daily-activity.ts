@@ -102,7 +102,9 @@ export function activityView(row: ActivityLogRecord) {
     idCode: "", companyName: "", reason: detail }
 }
 
-export type ActivityView = ReturnType<typeof activityView>
+export type ActivityView = ReturnType<typeof activityView> & {
+  workbook?: Pick<import("./workbook-audit").AuditMeta, "batch" | "filename" | "task"> & import("./workbook-audit").AuditLine
+}
 
 export function dailyActivityRows(rows: ActivityLogRecord[], userId: string, canViewAll: boolean, now = new Date()) {
   const dayMs = 86400000

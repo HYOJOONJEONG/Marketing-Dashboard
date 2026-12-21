@@ -866,7 +866,23 @@ function formatLogDateTime(value: unknown) {
 }
 
 
-function ActivityLogTable({ rows }: { rows: ActivityView[] }) {
+function ActivityLogTable({ rows: general }: { rows: ActivityView[] }) {
+  const [batchRows, setBatchRows] = useState<ActivityView[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setFailed(false)
+    fetchJson("/api/admin/workbook-activity", { cache: "no-store", signal: controller.signal })
+      .then(data => {
+        if (!Array.isArray(data.rows)) throw new Error("Invalid activity response")
+        if (!controller.signal.aborted) setBatchRows(data.rows)
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [retry])
+  const rows = useMemo(() => [...general, ...(batchRows ?? [])].sort(
+    (a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [general, batchRows])
   const [page, setPage] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState("")
@@ -902,7 +918,9 @@ function ActivityLogTable({ rows }: { rows: ActivityView[] }) {
         <h2 className="text-base font-bold text-slate-950">전체 활동로그 <span className="text-sm font-normal text-slate-600">{rows.length.toLocaleString("ko-KR")}건</span></h2>
         <div className="flex items-center gap-3">
           {exportError && <span role="alert" className="text-sm text-rose-700">{exportError}</span>}
-          <button type="button" onClick={downloadExcel} disabled={exporting || !rows.length} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
+          {failed ? <span role="alert" className="text-sm text-rose-700">엑셀 이력 조회 실패 · <button type="button" className="underline" onClick={() => setRetry(v=>v+1)}>다시 시도</button></span>
+            : !batchRows && <span role="status" className="text-sm">엑셀 이력 조회 중</span>}
+          <button type="button" onClick={downloadExcel} disabled={exporting || !rows.length || !batchRows} className="inline-flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
             <Download className="h-4 w-4" aria-hidden="true" />{exporting ? "파일 생성 중" : "엑셀 다운로드"}
           </button>
         </div>

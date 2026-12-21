@@ -24,12 +24,48 @@ const { parseContractWorkbook } = load('contract-workbook')
 const { planPendingLists, removeArchiveSheet } = load('contract-snapshot-plan')
 const { missingWorkbookRows } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
+const { auditList, workbookViews, failedBatch } = load('workbook-audit')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
 const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', filename: 'example.xlsm' }
 const user = { id: 'actor', teamId: 'team' }
 const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
+})
+
+test('audit reflects committed fields, counts customers once and distinguishes skips across lists', () => {
+  const old = {id:'old',companyName:'테스트금융',departmentName:'전략팀',note:'보존'}
+  const state = {contracts:[{...old,idCode:'E1',industry:'증권'}, {...old,id:'remove',idCode:'E2'}],
+    collection:{integrated:[{idCode:'E3'}]}}
+  const plan = buildContractSnapshotPlan(state, {contracts:[
+    row('E1',{department:'자금팀', industry:'은행'}),row('E3'),row('E4'),
+  ]}, meta, user, [])
+  const lines = auditList('contracts',state.contracts,plan.contracts.filter(r=>r.id!=='remove'),plan.issues)
+  assert.deepEqual({...lines[0].counts},{before:2,after:2,added:1,updated:1,removed:1,skipped:1})
+  assert.deepEqual(JSON.parse(JSON.stringify(lines.find(r=>r.code==='E1').changes)),[['부서','전략팀','자금팀'],['업종','증권','은행']])
+  assert.match(lines.find(r=>r.code==='E3').reason,/통합관리/)
+  const sheet = {items:[{...old,customerId:'E5',terminationDate:'2027.01.31',penalty:1000}],
+    holdItems:[{...old,customerId:'E6',endDate:'2027.02'}],confirmedItems:[{customerId:'E7'}]}
+  const pending = planPendingLists({sheets:[sheet]}, {termination:[row('E5',{month:'2027-02-28',penalty:'0'}),row('E7')],
+    hold:[row('E6',{endDate:'2027-03'})]}, 'snapshot')
+  const next = pending.termination.sheets[0]
+  const term = auditList('termination',sheet.items,next.items,pending.issues.termination)
+  const hold = auditList('hold',sheet.holdItems,next.holdItems)
+  assert.equal(term[0].counts.updated,1)
+  assert.equal(term[1].changes[1].join(','),'위약금,1000,0')
+  assert.match(term[2].reason,/해지확정/)
+  assert.equal(hold[1].changes[0].join(','),'종료일,2027.02,2027.03')
+  const info = {batch:'upload1',actorId:'u',actorName:'담당자',filename:'업로드.xlsx',createdAt:meta.at,task:'엑셀 반영'}
+  const views = workbookViews({...info,lines:[...lines,...term,...hold]})
+  const failed = workbookViews(failedBatch({...info,batch:'upload2'},'동시 수정',{},hold))
+  assert.ok(failed.every(v=>!v.success && !v.workbook.counts))
+  const {unzipSync,strFromU8}=require('fflate')
+  const file = unzipSync(load('contract-activity-xlsx').buildContractActivityWorkbook([...views,...failed]))
+  const summary = strFromU8(file['xl/worksheets/sheet2.xml'])
+  const details = strFromU8(file['xl/worksheets/sheet3.xml'])
+  assert.match(summary,/A1:N5/)
+  for (const value of ['E1','E2','E3','E4','E5','E6','E7','업로드.xlsx','담당자','전략팀','자금팀','위약금','종료일','동시 수정','upload2','해지확정']) assert.ok(details.includes(value),value)
+  assert.doesNotMatch(details,/createdBy|actorId|teamId/)
 })
 
 test('new holds come only from the workbook; ordinary saves may edit and restore', () => {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { issue, type AuditLine } from "./workbook-audit"
 import type { AnnualBook } from "./annual-report"
 import { archiveKinds, contractCode, type ArchiveKind, type ArchiveRow, type ContractSnapshot, type ImportSheets } from "./contract-workbook"
 
@@ -18,14 +19,20 @@ export function buildContractSnapshotPlan(state: Record<string, any>, upload: Im
   const updates = new Map<any, any>()
   const conflicts: string[] = []
   let alreadyIntegrated = 0
+  const issues: AuditLine[] = []
   let unchanged = 0
   let no = live.reduce((max, row) => Math.max(max, Number(row?.no) || 0), 0)
   for (const row of upload.contracts ?? []) {
     const matching = byCode.get(row.code) ?? []
-    if (!matching.length && integrated.has(row.code)) { alreadyIntegrated++; continue }
+    if (!matching.length && integrated.has(row.code)) {
+      issues.push(issue("contracts", row, "계약서 통합관리에 이미 등록"))
+      alreadyIntegrated++
+      continue
+    }
     const current = matching[0]
     if (matching.length > 1 || (current && str(current.companyName).replace(/\s/g, "") !== row.company.replace(/\s/g, ""))) {
       conflicts.push(row.code)
+      issues.push(issue("contracts", row, matching.length > 1 ? "고객번호 중복" : "기존 고객사와 불일치", "충돌"))
       continue
     }
     const owner = owners.filter(value => value.name === row.owner)
@@ -78,7 +85,7 @@ export function buildContractSnapshotPlan(state: Record<string, any>, upload: Im
   }
   const counts = { contracts: sheets.contracts.length, termination: sheets.termination.length, hold: sheets.hold.length }
   const snapshot: ContractSnapshot = { ...meta, sheets, counts, sources }
-  return { snapshot, contracts, summary: { added: additions.length, updated: updates.size, unchanged, alreadyIntegrated, conflicts } }
+  return { snapshot, contracts, issues, summary: { added: additions.length, updated: updates.size, unchanged, alreadyIntegrated, conflicts } }
 }
 
 function dashboardDate(value = "", monthOnly = false) {
@@ -132,6 +139,7 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
   const skipped: string[] = []
   const addedRows: any[] = []
   const addedHolds: any[] = []
+  const issues: Record<"termination" | "hold", AuditLine[]> = { termination: [], hold: [] }
   const stats = () => ({ added: 0, updated: 0, unchanged: 0, total: 0 })
   const counts = { termination: stats(), hold: stats() }
   const codeOf = (item: any) => contractCode(item.customerId || item.idCode)
@@ -150,12 +158,22 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     const count = counts[kind]
     for (const row of upload[kind] ?? []) {
       const { code } = row
-      if (hold && termCodes.has(code)) { conflicts.push(code + " 두 목록 중복"); continue }
-      if (blocked.has(code)) { skipped.push(code); continue }
+      if (hold && termCodes.has(code)) {
+        issues[kind].push(issue(kind, row, "해지·청구보류 두 목록 중복", "충돌"))
+        conflicts.push(code + " 두 목록 중복"); continue
+      }
+      if (blocked.has(code)) {
+        const reason = sheets.some(sheet => list(sheet.confirmedItems).some(r => codeOf(r) === code)) ? "해지확정 이력"
+          : sheets.some(sheet => list(sheet[hold ? "items" : "holdItems"]).some(r => codeOf(r) === code)) ? (hold ? "해지 진행 중" : "청구보류 중")
+          : hold && sheets.some(sheet => list(sheet.releasedHoldItems).some(r => codeOf(r) === code)) ? "청구보류 해제 이력" : "다른 시트에 이미 등록"
+        issues[kind].push(issue(kind, row, reason))
+        skipped.push(code); continue
+      }
       const matches = current.filter(item => codeOf(item) === code)
       const old = matches[0]
       const company = (v: string) => str(v).replace(/\s|㈜|\(주\)/g, "")
       if (matches.length > 1 || (old && company(old.companyName) !== company(row.company))) {
+        issues[kind].push(issue(kind, row, matches.length > 1 ? "고객번호 중복" : "기존 고객사와 불일치", "충돌"))
         conflicts.push(code + " 고객사 또는 중복 확인"); continue
       }
       const receivedDate = dashboardDate(row.receivedDate)
@@ -164,6 +182,8 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
       const fee = row.penalty?.replace(/[,원\s]/g, "")
       if (receivedDate === null || start === null || (!hold && !start && !old?.terminationDate) ||
           (hold && endDate === null) || (!hold && fee && !/^\d+$/.test(fee))) {
+        issues[kind].push(issue(kind, row, receivedDate === null ? "접수일 형식 오류" : hold ? "보류 기간 형식 오류"
+          : start === null || (!start && !old?.terminationDate) ? "해지일 누락 또는 형식 오류" : "위약금 형식 오류", "충돌"))
         conflicts.push(code + " 날짜 또는 위약금 확인"); continue
       }
       const fields = {
@@ -200,7 +220,7 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     next[counter] = Math.max(0, Number(next[counter] ?? counts[kind].total + removed.length) - removed.length)
     termination[deleted] = { ...state[deleted], ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
   }
-  return { termination, counts, skipped, conflicts, addedRows, addedHolds }
+  return { termination, counts, skipped, conflicts, addedRows, addedHolds, issues }
 }
 
 export function importRevision(raw: Record<string, string | null>) {

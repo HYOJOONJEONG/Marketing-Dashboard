@@ -57,14 +57,23 @@ test('explicit deletions block stale resurrection, but a new record identity can
 
 function memoryRedis() {
   const values = new Map()
+  const journal = []
   let conflicts = 0
   // Emulate only Redis primitives used by the store; no network or production environment is used.
   async function redisCommand(_url, command) {
+    if (command[0] === 'ZREVRANGEBYSCORE') return journal
     if (command[0] === 'MGET') return command.slice(1).map(key => values.get(key) ?? null)
     if (command[0] === 'GET') return values.get(command[1]) ?? null
     if (command[0] === 'EVAL') {
       const keys = command.slice(3, 3 + Number(command[2]))
       const args = command.slice(3 + Number(command[2]))
+      if (command[1].includes("redis.call('ZADD'")) {
+        const n = args[0]
+        if (keys.slice(0,n).some((key,i)=>(values.get(key)||'')!==args[i+1])) return 0
+        if (args.at(-1)) journal.unshift(args.at(-1))
+        keys.slice(n, args.at(-1) ? -1 : undefined).forEach((key,i)=>values.set(key,args[n+i+1]))
+        return 1
+      }
       if (keys[0] === 'shared-kv:value:dashboard_termination') {
         if ((values.get(keys[0]) || '') !== args[0]) return 0
         keys.slice(1).forEach((key, i) => values.set(key, args[i + 1]))
@@ -87,6 +96,25 @@ function memoryRedis() {
   }, { REDIS_URL: 'redis://test.invalid', NODE_ENV: 'production' })
   return { store, values, conflicts: () => conflicts }
 }
+
+test('workbook journal and data share the same revision check; failures only append audit', async () => {
+  const { store, values } = memoryRedis()
+  const snapshot = await store.readContractUploadState()
+  const batch = {batch:'test',lines:[{code:'E001',action:'추가'}]}
+  const save = () => store.commitContractUpload(snapshot,{id:'sheet'},undefined,undefined,false,{sheets:[]},batch)
+  assert.equal(await save(),true)
+  assert.equal(await save(),false)
+  assert.equal((await store.readWorkbookAudits()).length,1)
+  const saved = [...values.entries()]
+  assert.equal(values.get('shared-kv:value:dashboard_termination'),'{"sheets":[]}')
+  await store.recordWorkbookFailure({...batch,batch:'other',error:'충돌'})
+  await store.recordWorkbookFailure({...batch,error:'timeout'})
+  const events = await store.readWorkbookAudits()
+  assert.equal(events.length,2)
+  assert.equal(events.find(r=>r.batch==='test').error,undefined)
+  assert.equal(events.find(r=>r.batch==='other').error,'충돌')
+  assert.deepEqual([...values.entries()],saved)
+})
 
 test('stale termination save cannot overwrite a newer registration', async () => {
   const { store, values } = memoryRedis()

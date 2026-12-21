@@ -39,6 +39,12 @@ export const contractCode = (value: unknown) => text(value).replace(/\s/g, "").t
 const normalize = (value: unknown) => text(value).replace(/\s/g, "").toLowerCase()
 const invalid = (message: string): never => { throw new Error(message) }
 
+export class WorkbookRowError extends Error {
+  constructor(message: string, public kind: ArchiveKind, public code: string, public company: string) {
+    super(message)
+  }
+}
+
 function readParts(bytes: Uint8Array, wanted: Set<string>) {
   const parts = new Map<string, string>()
   let size = 0
@@ -145,11 +151,11 @@ export function parseContractWorkbook(bytes: Uint8Array): ImportSheets {
       const company = val("회사명", "고객사")
       const code = contractCode(val("id", "아이디", "고객번호"))
       if (!code && !company) continue
-      if (!code || !company || !/^[A-Z0-9-]{1,40}$/.test(code)) invalid(`${kind} 시트 ${number}행의 회사명과 고객번호를 확인해주세요.`)
-      if (seen.has(code)) invalid(`${number}행: 같은 시트에 고객번호 ${code}가 두 번 있습니다.`)
+      if (!code || !company || !/^[A-Z0-9-]{1,40}$/.test(code)) throw new WorkbookRowError(`${kind} 시트 ${number}행의 회사명과 고객번호를 확인해주세요.`, kind, code, company)
+      if (seen.has(code)) throw new WorkbookRowError(`${number}행: 같은 시트에 고객번호 ${code}가 두 번 있습니다.`, kind, code, company)
       seen.add(code)
       const marked = (key: string) => /^(o|○|ㅇ|✓|✔|1|true|예|회수|미회수)$/i.test(cells.get(key) ?? "")
-      if (marked(received) && marked(missing)) invalid(`${number}행: ${code}의 회수·미회수가 모두 표시되어 있습니다.`)
+      if (marked(received) && marked(missing)) throw new WorkbookRowError(`${number}행: ${code}의 회수·미회수가 모두 표시되어 있습니다.`, kind, code, company)
       imported.push({
         code, company, department: val("부서", "고객부서"), industry: val("업종"),
         month: excelDate(val("계약월", "해지월", "해지일", "보류시작월", "시작월", "시작일", "계약월·일자")),
