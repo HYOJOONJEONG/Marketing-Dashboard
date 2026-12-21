@@ -99,38 +99,69 @@ function parseCRMWorkbook(file: File, onProgress: (rows: number) => void) {
   })
 }
 
-function NewsThumbnail({ articleUrl, providedImage, kind }: { articleUrl: string; providedImage?: string; kind: NewsResult["kind"] }) {
+function NewsThumbnail({ articleUrl, naverUrl, providedImage, kind }: {
+  articleUrl: string; naverUrl: string; providedImage?: string; kind: NewsResult["kind"]
+}) {
   const rootRef = useRef<HTMLDivElement>(null)
-  const [image, setImage] = useState(providedImage || "")
-  const [failed, setFailed] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [images, setImages] = useState<string[]>(providedImage ? [providedImage] : [])
+  const [finished, setFinished] = useState(false)
+  const tried = useRef(new Set<string>())
+  const sources = useRef([...new Set([articleUrl, naverUrl].filter(Boolean).map(url => url.replace(/^http:/i, "https:")))])
+  const image = images[0]
+
   useEffect(() => {
-    if (image || failed || !articleUrl) return
     const node = rootRef.current
-    if (!node) return
-    let cancelled = false
-    const loadImage = async () => {
-      try {
-        const response = await fetch(`/api/sales-watch/news/thumbnail?url=${encodeURIComponent(articleUrl)}`, { cache: "force-cache" })
-        if (!response.ok) return
-        const result = await response.json()
-        if (!cancelled && typeof result.image === "string" && result.image) setImage(result.image)
-        else if (!cancelled) setFailed(true)
-      } catch { if (!cancelled) setFailed(true) }
-    }
-    if (typeof IntersectionObserver === "undefined") { void loadImage(); return () => { cancelled = true } }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
+    if (!node || typeof IntersectionObserver === "undefined") { setVisible(true); return }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
         observer.disconnect()
-        void loadImage()
+        setVisible(true)
       }
     }, { rootMargin: "240px" })
     observer.observe(node)
-    return () => { cancelled = true; observer.disconnect() }
-  }, [articleUrl, failed, image])
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!visible || image) return
+    const controller = new AbortController()
+    async function load() {
+      while (sources.current.length) {
+        const source = sources.current[0]
+        let candidates: string[] = []
+        try {
+          const response = await fetch(`/api/sales-watch/news/thumbnail?v=2&url=${encodeURIComponent(source)}`, {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+          })
+          if (response.ok) {
+            const result = await response.json()
+            candidates = (result.images ?? [result.image]).filter((url: unknown) =>
+              typeof url === "string" && url.startsWith("https://") && !tried.current.has(url))
+          }
+        } catch { /* Try the alternate article if the publisher is unavailable. */ }
+        if (controller.signal.aborted) return
+        sources.current.shift()
+        if (candidates.length) { setImages(candidates); return }
+      }
+      setFinished(true)
+    }
+    void load()
+    return () => controller.abort()
+  }, [visible, image])
+
+  function nextImage() {
+    tried.current.add(image)
+    setImages(current => current.filter(url => url !== image))
+  }
 
   const tone = kind === "인사·조직" ? "bg-violet-50 text-violet-400" : kind === "채용" ? "bg-sky-50 text-sky-500" : "bg-emerald-50 text-emerald-500"
   return <div ref={rootRef} className={`relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-lg ${tone}`}>
-    {image && !failed ? <img src={image} alt="기사 대표 이미지" loading="lazy" className="h-full w-full object-cover" onError={() => setFailed(true)} /> : <div className="flex flex-col items-center gap-1"><ImageIcon className="h-5 w-5" /><span className="text-[9px] font-semibold">이미지 없음</span></div>}
+    {image ? <img key={image} src={image} alt="기사 대표 이미지" loading="lazy" referrerPolicy="no-referrer"
+      className="h-full w-full object-cover" onError={nextImage}
+      onLoad={({ currentTarget }) => { if (currentTarget.naturalWidth < 40 || currentTarget.naturalHeight < 30) nextImage() }} />
+      : finished ? <div className="flex flex-col items-center gap-1"><ImageIcon className="h-5 w-5" /><span className="text-[9px] font-semibold">이미지 없음</span></div>
+      : <span role="status" aria-label="기사 사진 불러오는 중" className="absolute inset-0 motion-safe:animate-pulse bg-slate-100" />}
   </div>
 }
 type FinanceJob = { id: string; company: string; title: string; category: "시장·트레이딩" | "퀀트·리스크" | "금융데이터·디지털자산"; location: string; experience: string; employmentType: string; postedAt: string; deadline: string; active: boolean; url: string }
@@ -570,13 +601,13 @@ export function SalesWatchPreview({ embedded = false, currentUser: embeddedUser 
                 <div className="sw-results-bar"><span>{newsQuery.trim() ? `‘${newsQuery.trim()}’ 검색 결과` : "최신 금융 뉴스"} · {jobOwnerFilter === "mine" ? categorizedNews.length : newsTotal || newsResults.length}건</span><span>{jobOwnerFilter === "all" ? "미배정 포함 · 최신순" : "최신순"}</span></div>
                 <div className="sw-feed-list">{categorizedNews.slice(0, newsVisibleCount).map((item, index) => {
                 const safeUrl = (value: string) => { try { const url = new URL(value); return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined } catch { return undefined } }
-                const imageUrl = safeUrl(item.thumbnail || "")
+                const imageUrl = safeUrl(item.thumbnail || "")?.replace(/^http:/i, "https:")
                 const ownerMatch = matchNewsOwner(item)
                 const analyzedIndustry = item.industry?.trim() || item.newsIndustry?.trim()
                 const industryLabel = analyzedIndustry && !["기타", "미분류", "unknown"].includes(analyzedIndustry) ? analyzedIndustry : "업종 미확인"
                 const articleHref = safeUrl(item.url) || safeUrl(item.naverUrl)
                 return <article key={`${item.naverUrl}-${index}`} className="sw-news-row grid w-full items-start text-left">
-                  <div className="sw-news-image"><NewsThumbnail articleUrl={item.url || item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
+                  <div className="sw-news-image"><NewsThumbnail key={JSON.stringify([item.url, item.naverUrl, imageUrl])} articleUrl={item.url} naverUrl={item.naverUrl} providedImage={imageUrl} kind={item.kind} /></div>
                   <div className="min-w-0">
                     <h3 className="sw-article-title">{item.title}</h3>
                     <div className="sw-news-byline">
