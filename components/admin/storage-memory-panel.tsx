@@ -219,7 +219,7 @@ export function StorageMemoryPanel({ canRestore = false }: { canRestore?: boolea
       if (restoreInputRef.current) restoreInputRef.current.value = ""
       return
     }
-    if (!window.confirm(`"${file.name}" 파일로 현재 대시보드/옵션 데이터를 복구합니다. 실행 전에 현재 상태 백업을 먼저 다운로드합니다. 계속할까요?`)) {
+    if (!window.confirm(`"${file.name}" 파일로 대시보드/옵션 데이터를 복구합니다. 업무일지는 제외되며 데일리 업무일지에서 개별 복구할 수 있습니다. 현재 상태를 먼저 다운로드합니다. 계속할까요?`)) {
       if (restoreInputRef.current) restoreInputRef.current.value = ""
       return
     }
@@ -234,7 +234,7 @@ export function StorageMemoryPanel({ canRestore = false }: { canRestore?: boolea
           body,
         })
         await loadStats()
-        setCleanupMessage(`백업 복구 완료: ${(payload.restored || []).join(", ") || "데이터"} 반영`)
+        setCleanupMessage(`백업 복구 완료: ${(payload.restored || []).join(", ") || "데이터"} 반영 · 업무일지 제외`)
       } catch (err: any) {
         setError(String(err?.message || "백업 복구에 실패했습니다."))
       } finally {

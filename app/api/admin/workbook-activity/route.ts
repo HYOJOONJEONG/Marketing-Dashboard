@@ -1,6 +1,8 @@
 import { gzipSync } from "node:zlib"
 import { requireApiPermission } from "@/lib/auth/server"
-import { readWorkbookAudits } from "@/lib/shared-db-store"
+import { readDailyJournal, readWorkbookAudits } from "@/lib/shared-db-store"
+import { hasPermission } from "@/lib/auth/permissions"
+import { dailyActivity } from "@/lib/daily-save"
 import { workbookViews } from "@/lib/workbook-audit"
 
 export const runtime = "nodejs"
@@ -10,12 +12,14 @@ export async function GET() {
   const auth = await requireApiPermission("activityLog", "view")
   if (!auth.ok) return auth.response
   try {
-    const rows = (await readWorkbookAudits()).flatMap(workbookViews)
+    const [imports, daily] = await Promise.all([readWorkbookAudits(), readDailyJournal()])
+    const showText = hasPermission(auth.context.permissionIndex, "dailyReport", "view")
+    const rows = [...imports.flatMap(workbookViews), ...daily.map(event => dailyActivity(event, showText))]
     const data = gzipSync(JSON.stringify({ ok: true, rows }))
     return new Response(new Uint8Array(data), { headers: {
       "Content-Encoding": "gzip", "Content-Type": "application/json", "Cache-Control": "private, no-store",
     } })
   } catch {
-    return Response.json({ error: "엑셀 작업 이력을 불러오지 못했습니다." }, { status: 503 })
+    return Response.json({ error: "엑셀·업무일지 이력을 불러오지 못했습니다." }, { status: 503 })
   }
 }

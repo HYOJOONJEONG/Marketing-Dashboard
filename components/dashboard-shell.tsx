@@ -87,56 +87,6 @@ function collectStateKeysForViews(views: ViewKey[]) {
   return Array.from(new Set(views.flatMap((viewKey) => VIEW_STATE_KEYS[viewKey] || [])))
 }
 
-function safeDailyText(value: unknown) {
-  return String(value ?? "").trim()
-}
-
-function parseDailyTimestamp(value: unknown) {
-  const time = Date.parse(String(value || ""))
-  return Number.isFinite(time) ? time : 0
-}
-
-function dailyEntryKey(entry: any) {
-  const date = safeDailyText(entry?.date)
-  const teamName = safeDailyText(entry?.teamName)
-  const userName = safeDailyText(entry?.userName)
-  const userId = safeDailyText(entry?.userId)
-  const id = safeDailyText(entry?.id)
-  if (date && userId) return `${date}::${userId}`
-  if (date && teamName && userName) return `${date}::${teamName}::${userName}`
-  return id || `${Date.now()}::${Math.random()}`
-}
-
-function pickLatestDailyEntry(current: any, incoming: any) {
-  if (!current) return incoming
-  const currentTime = parseDailyTimestamp(current?.updatedAt || current?.submittedAt)
-  const incomingTime = parseDailyTimestamp(incoming?.updatedAt || incoming?.submittedAt)
-  return incomingTime >= currentTime ? { ...current, ...incoming } : current
-}
-
-function mergeDailyReportClientState(currentDailyReport: any, incomingDailyReport: any) {
-  if (!incomingDailyReport || typeof incomingDailyReport !== "object" || Array.isArray(incomingDailyReport)) {
-    return currentDailyReport
-  }
-  const merged = new Map<string, any>()
-  ;(Array.isArray(currentDailyReport?.reports) ? currentDailyReport.reports : []).forEach((entry: any) => {
-    merged.set(dailyEntryKey(entry), entry)
-  })
-  ;(Array.isArray(incomingDailyReport?.reports) ? incomingDailyReport.reports : []).forEach((entry: any) => {
-    const key = dailyEntryKey(entry)
-    merged.set(key, pickLatestDailyEntry(merged.get(key), entry))
-  })
-  return {
-    ...currentDailyReport,
-    ...incomingDailyReport,
-    reports: Array.from(merged.values()),
-    aiSummaries: Array.isArray(incomingDailyReport?.aiSummaries)
-      ? incomingDailyReport.aiSummaries
-      : Array.isArray(currentDailyReport?.aiSummaries)
-        ? currentDailyReport.aiSummaries
-        : [],
-  }
-}
 
 function mergeDashboardUiClientState(currentUi: any, incomingUi: any) {
   if (!incomingUi || typeof incomingUi !== "object" || Array.isArray(incomingUi)) return currentUi
@@ -3816,7 +3766,6 @@ export function DashboardShell({
   const pendingDataRef = useRef<any | null>(null)
   const latestDataRef = useRef<any>(initialData)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
-  const dailyReportSaveInFlightRef = useRef(false)
   const manualSaveTimerRef = useRef<number | null>(null)
   const lastHistoryAtRef = useRef<number>(0)
   const dirtyViewsRef = useRef<Partial<Record<ViewKey, boolean>>>({})
@@ -5152,7 +5101,6 @@ export function DashboardShell({
     return hasProtectedSlice(stateKeys, [
       ...dirtyKeys, ...collaborativeEditingRef.current,
       ...(manualSaveInFlightRef.current ? ["weeklyReport"] : []),
-      ...(dailyReportSaveInFlightRef.current ? ["dailyReport"] : []),
     ])
   }
 
@@ -5170,20 +5118,6 @@ export function DashboardShell({
     return nextData
   }
 
-  async function persistDailyReportState(nextDailyReportState: any) {
-    dailyReportSaveInFlightRef.current = true
-    try {
-      await persist(
-        {
-          ...(pendingDataRef.current || data),
-          dailyReport: nextDailyReportState,
-        },
-        { immediate: true, updatedViews: ["daily-report"], suppressFailureAlert: true },
-      )
-    } finally {
-      dailyReportSaveInFlightRef.current = false
-    }
-  }
 
   flushPendingSave.current = () => {
     // Saves are intentionally manual now. This function remains as a no-op
@@ -5262,64 +5196,6 @@ export function DashboardShell({
     setCollectionSort(serverCollection?.sort || { key: "year", dir: "desc" })
   }, [])
 
-  useEffect(() => {
-    if (view !== "daily-report") return
-    let cancelled = false
-    let timer: number | null = null
-    let controller: AbortController | null = null
-
-    const refreshDailyReport = async () => {
-      if (cancelled || controller || document.visibilityState === "hidden") return
-      if (isEditingDashboardInput()) return
-      if (dailyReportSaveInFlightRef.current || dirtyViewsRef.current["daily-report"]) return
-      const base = pendingDataRef.current || latestDataRef.current
-      const request = new AbortController()
-      controller = request
-      const timeout = window.setTimeout(() => request.abort(), 15000)
-      try {
-        const response = await fetch("/api/dashboard?slice=dailyReport", { cache: "no-store", signal: request.signal })
-        if (response.status === 401 && !cancelled) { logoutExpiredSession(); return }
-        if (!response.ok) return
-        const latest = await response.json()
-        if (cancelled || !latest?.dailyReport || isEditingDashboardInput()) return
-        if (dailyReportSaveInFlightRef.current || dirtyViewsRef.current["daily-report"]) return
-        const current = pendingDataRef.current || latestDataRef.current
-        if (current !== base || !dashboardSlicesDiffer(current, latest, ["dailyReport", "ui"])) return
-        const dailyReport = mergeDailyReportClientState(current?.dailyReport, latest.dailyReport)
-        const nextData = { ...current, dailyReport, ui: mergeDashboardUiClientState(current.ui, latest.ui) }
-        pendingDataRef.current = nextData
-        setData(nextData)
-        scheduleLocalDashboardCache(nextData)
-      } catch {
-        // Ignore transient polling issues for collaborative daily reports.
-      } finally {
-        window.clearTimeout(timeout)
-        controller = null
-      }
-    }
-
-    const scheduleRefresh = () => {
-      if (cancelled) return
-      timer = window.setTimeout(() => {
-        if (cancelled) return
-        void refreshDailyReport().finally(scheduleRefresh)
-      }, getDailyReportPollIntervalMs())
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return
-      void refreshDailyReport()
-    }
-
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-    void refreshDailyReport().finally(scheduleRefresh)
-    return () => {
-      cancelled = true
-      controller?.abort()
-      if (timer) window.clearTimeout(timer)
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-    }
-  }, [view])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -9721,14 +9597,14 @@ export function DashboardShell({
               reportState={normalizedDailyReport}
               currentDate={dailyReportDate}
               focus={dailyReportFocus}
-              lastUpdatedText={formatLastUpdated(currentMenuUpdatedAt)}
+              pollInterval={getDailyReportPollIntervalMs()}
+              onExpired={logoutExpiredSession}
               presenceUsers={(Array.isArray(presenceUsers) ? presenceUsers : []).map((user) => ({
                 userId: user.userId,
                 userName: user.userName,
                 teamName: user.teamName,
                 status: user.status,
               }))}
-              onSaveState={persistDailyReportState}
             />
           )}
 

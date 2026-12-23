@@ -200,99 +200,6 @@ function parseTimestamp(value: unknown) {
   return Number.isFinite(time) ? time : 0
 }
 
-function dailyReportEntryKey(entry: any) {
-  const date = safeText(entry?.date)
-  const teamName = safeText(entry?.teamName)
-  const userName = safeText(entry?.userName)
-  const userId = safeText(entry?.userId)
-  const id = safeText(entry?.id)
-  if (date && userId) return `${date}::${userId}`
-  if (date && teamName && userName) return `${date}::${teamName}::${userName}`
-  return id || `${Date.now()}::${Math.random()}`
-}
-
-function dailyReportEntryWeight(entry: any) {
-  return [
-    safeText(entry?.reportBody),
-    safeText(entry?.plannedTasks),
-    safeText(entry?.submittedAt),
-  ].filter(Boolean).length
-}
-
-function pickLatestDailyReportEntry(existing: any, incoming: any) {
-  if (!existing) return incoming
-  const existingTime = parseTimestamp(existing?.updatedAt || existing?.submittedAt)
-  const incomingTime = parseTimestamp(incoming?.updatedAt || incoming?.submittedAt)
-  if (incomingTime > existingTime) return { ...existing, ...incoming }
-  if (incomingTime < existingTime) return existing
-  return dailyReportEntryWeight(incoming) >= dailyReportEntryWeight(existing) ? { ...existing, ...incoming } : existing
-}
-
-function mergeDailyReportState(existingDailyReport: any, incomingDailyReport: any) {
-  if (!incomingDailyReport || typeof incomingDailyReport !== "object" || Array.isArray(incomingDailyReport)) {
-    return incomingDailyReport
-  }
-
-  const mergedReports = new Map<string, any>()
-  const existingReports = Array.isArray(existingDailyReport?.reports) ? existingDailyReport.reports : []
-  const incomingReports = Array.isArray(incomingDailyReport?.reports) ? incomingDailyReport.reports : []
-
-  existingReports.forEach((entry: any) => {
-    mergedReports.set(dailyReportEntryKey(entry), entry)
-  })
-  incomingReports.forEach((entry: any) => {
-    const key = dailyReportEntryKey(entry)
-    mergedReports.set(key, pickLatestDailyReportEntry(mergedReports.get(key), entry))
-  })
-
-  const summaryMap = new Map<string, any>()
-  const mergeSummary = (summary: any) => {
-    const key = [
-      safeText(summary?.date),
-      safeText(summary?.createdBy),
-      safeText(summary?.content),
-    ].join("::")
-    const existing = summaryMap.get(key)
-    if (!existing || parseTimestamp(summary?.createdAt) >= parseTimestamp(existing?.createdAt)) {
-      summaryMap.set(key, summary)
-    }
-  }
-  ;(Array.isArray(existingDailyReport?.aiSummaries) ? existingDailyReport.aiSummaries : []).forEach(mergeSummary)
-  ;(Array.isArray(incomingDailyReport?.aiSummaries) ? incomingDailyReport.aiSummaries : []).forEach(mergeSummary)
-
-  return {
-    ...existingDailyReport,
-    ...incomingDailyReport,
-    reports: Array.from(mergedReports.values()),
-    aiSummaries: Array.from(summaryMap.values()),
-  }
-}
-
-function getCrossUserDailyReportWrites(existingDailyReport: any, incomingDailyReport: any, actorUserId: string) {
-  const existingReports = Array.isArray(existingDailyReport?.reports) ? existingDailyReport.reports : []
-  const incomingReports: any[] = Array.isArray(incomingDailyReport?.reports) ? incomingDailyReport.reports : []
-  const existingByKey = new Map<string, any>(existingReports.map((entry: any) => [dailyReportEntryKey(entry), entry]))
-
-  return incomingReports.flatMap((entry: any) => {
-    const userId = safeText(entry?.userId)
-    const date = safeText(entry?.date)
-    if (!userId || !date || userId === actorUserId) return []
-
-    const existing = existingByKey.get(dailyReportEntryKey(entry))
-    const selected = pickLatestDailyReportEntry(existing, entry)
-    if (existing && ["reportBody", "plannedTasks", "submittedAt", "statusOverride", "updatedAt"].every(
-      (key) => safeText((selected as any)?.[key]) === safeText(existing?.[key]),
-    )) return []
-
-    return [{
-      userId,
-      userName: safeText(entry?.userName) || userId,
-      date,
-      action: safeText(entry?.submittedAt) ? "제출" : "임시저장",
-      isNew: !existing,
-    }]
-  })
-}
 
 function mergeManualSaveHistory(existingHistory: any, incomingHistory: any) {
   const map = new Map<string, any>()
@@ -1231,7 +1138,7 @@ export async function GET(request: Request) {
     return NextResponse.json(buildDashboardResponse(fallbackData || EMPTY_DASHBOARD, session, permissions))
   } catch (error) {
     console.error("Failed to read dashboard state.", error)
-    if (new URL(request.url).searchParams.get("collaborative") === "1") {
+    if (new URL(request.url).searchParams.get("slice") === "dailyReport" || new URL(request.url).searchParams.get("collaborative") === "1") {
       return NextResponse.json({ error: "Dashboard temporarily unavailable" }, { status: 503 })
     }
     return NextResponse.json(EMPTY_DASHBOARD)
@@ -1385,12 +1292,14 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
       requestedChangedKeys.includes("contracts") && requestedChangedKeys.includes("weeklyReport") && !isManualWeeklySave
         ? requestedChangedKeys.filter((key: DashboardStateSliceKey) => key !== "weeklyReport")
         : requestedChangedKeys
+    if (!isPartial || changedKeys.includes("dailyReport") || Object.hasOwn(incomingBody, "dailyReport")) {
+      return NextResponse.json({ ok: false, error: "목록 전체 저장은 차단되었습니다. 작성 내용을 복사한 뒤 새로고침해 주세요." }, { status: 409 })
+    }
     const canWritePartialDirectly = isPartial && changedKeys.length > 0 && !Array.isArray(incomingBody?.contracts)
     let nextBody = incomingBody
     let terminationSnapshot: Awaited<ReturnType<typeof readTerminationWriteSnapshot>> | undefined
     let existingDataForMerge: any = null
     let existingDataForActivity: any = null
-    let crossUserDailyReportWrites: ReturnType<typeof getCrossUserDailyReportWrites> = []
 
     if (isPartial && (!changedKeys.length || changedKeys.some((key: DashboardStateSliceKey) =>
       ["contracts", "dailyReport", "typeAnalysis", "termination", "weeklyReport", "collection"].includes(key) &&
@@ -1430,24 +1339,6 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
       }
     }
 
-    if (changedKeys.includes("dailyReport") && incomingBody?.dailyReport) {
-      const existingData =
-        existingDataForMerge ||
-        existingDataForActivity ||
-        (await readDashboardState<any>(DATA_PATH)) ||
-        (await readDashboardState<any>(FALLBACK_PATH)) ||
-        EMPTY_DASHBOARD
-      existingDataForActivity = existingData
-      crossUserDailyReportWrites = getCrossUserDailyReportWrites(
-        existingData?.dailyReport,
-        incomingBody.dailyReport,
-        session.user.id,
-      )
-      nextBody = {
-        ...nextBody,
-        dailyReport: mergeDailyReportState(existingData?.dailyReport, incomingBody.dailyReport),
-      }
-    }
 
     if (changedKeys.includes("ui") && incomingBody?.ui) {
       const existingData =
@@ -1603,27 +1494,6 @@ async function saveDashboard(request: Request, audit: RegistrationAudit) {
         ipAddress: getRequestIp(request),
         sessionId: session.sessionId,
         success: true,
-      })
-      crossUserDailyReportWrites.forEach((write) => {
-        appendActivityLog(state, {
-          actorUserId: session.user.id,
-          actorName: session.user.name,
-          actionType: "dashboard_put",
-          targetType: "daily_report",
-          targetId: write.userId,
-          pageKey: "dailyReport",
-          beforeValue: "",
-          afterValue: JSON.stringify({
-            detail: `${write.userName} 업무일지를 본인이 아닌 계정에서 ${write.action}했습니다. (${write.isNew ? "신규 작성" : "수정"})`,
-            date: write.date,
-            action: write.action,
-            isNew: write.isNew,
-            crossUser: true,
-          }),
-          ipAddress: getRequestIp(request),
-          sessionId: session.sessionId,
-          success: true,
-        })
       })
     }).catch((error) => {
       console.error("Failed to append dashboard activity log.", error)

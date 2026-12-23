@@ -46,6 +46,7 @@ const STORE_KEYS = {
   dashboardYears: "dashboard_years",
   dashboardAvailableYears: "dashboard_available_years",
   dashboardDailyReport: "dashboard_daily_report",
+  dailyJournal: "dashboard_daily_journal",
   dashboardWeeklyReport: "dashboard_weekly_report",
   dashboardContracts: "dashboard_contracts",
   dashboardContractDeletions: "dashboard_contract_deletions",
@@ -708,6 +709,7 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta 
     ? changedKeys.filter((key, index, array) => array.indexOf(key) === index)
     : (Object.keys(DASHBOARD_SLICE_KEYS) as DashboardTopLevelKey[])
 
+  if (targetKeys.includes("dailyReport")) throw new Error("업무일지는 개인별 저장만 가능합니다.")
   const reportKeys = targetKeys.filter((key) => key === "weeklyReport" || key === "typeAnalysis")
   let storedAnnually = false
   if (reportKeys.length) {
@@ -754,6 +756,77 @@ export async function writeDashboardState(value: unknown, meta?: WriteAuditMeta 
     deletedContractIds,
     appendContractOnly,
   )
+}
+
+// A missing or malformed slice is not an empty team. Never seed a write from a fallback.
+export async function readDailySnapshot() {
+  const raw = await readRawValue(STORE_KEYS.dashboardDailyReport)
+  if (!raw) throw new Error("Daily report unavailable")
+  const state = JSON.parse(raw) as import("./daily-report").DailyReportState
+  if (!Array.isArray(state?.reports) || state.reports.some(row => !row || typeof row !== "object")) {
+    throw new Error("Invalid daily report")
+  }
+  return { raw, state }
+}
+
+const dailyJournalKey = kvValueKey(STORE_KEYS.dailyJournal)
+type DailyEvent = import("./daily-save").DailyEvent
+const dailyRetention = 365 * 86400000
+
+export async function readDailyJournal(since = Date.now() - dailyRetention) {
+  if (CENTRAL_DB_API_URL) throw new Error("Daily journal unavailable")
+  const command = ["ZREVRANGEBYSCORE", dailyJournalKey, "+inf", since]
+  const rows: string[] = kvConfigured() ? await kvCommand<string[]>(command)
+    : redisConfigured() ? await redisCommand<string[]>(REDIS_URL, command)
+    : (JSON.parse((await loadStore()).kv_store[STORE_KEYS.dailyJournal]?.value || "[]") as [number,string][])
+        .filter(([stamp]) => stamp >= since).map(([,item]) => item)
+  return rows.map(item => JSON.parse(gunzipSync(Buffer.from(item, "base64")).toString()) as DailyEvent)
+}
+
+// Never read, merge and blindly SET the team. Check the exact input and verify the
+// write and backup in the same Redis operation. A stale writer must re-read.
+export async function commitDailyEvent(event: DailyEvent, change?: { expected: string; next: string }) {
+  ensureWritableStoreConfigured()
+  if (CENTRAL_DB_API_URL || SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("Daily writes unavailable")
+  const stamp = Date.parse(event.createdAt)
+  const packed = gzipSync(JSON.stringify(event)).toString("base64")
+  if (kvConfigured() || redisConfigured()) {
+    const script = `
+      if ARGV[1] ~= '' and redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+      if ARGV[1] ~= '' then
+        local saved = redis.pcall('SET', KEYS[1], ARGV[2])
+        if saved.err then redis.call('ZREM', KEYS[2], ARGV[4]); return redis.error_reply(saved.err) end
+        if redis.call('GET', KEYS[1]) ~= ARGV[2] then return -1 end
+      end
+      redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[5])
+      if not redis.call('ZSCORE', KEYS[2], ARGV[4]) then return -1 end
+      return 1`
+    const command = ["EVAL", script, 2, kvValueKey(STORE_KEYS.dashboardDailyReport), dailyJournalKey,
+      change?.expected || "", change?.next || "", stamp, packed, stamp - dailyRetention]
+    const result = kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)
+    if (result === 0) return false
+    if (result !== 1) throw new Error("Daily verification failed")
+    return true
+  }
+  const pending = writeQueue.catch(() => undefined).then(async () => {
+    const store = await loadStore()
+    const live = STORE_KEYS.dashboardDailyReport
+    if (!store.kv_store[live]?.value) throw new Error("Daily report unavailable")
+    if (change && store.kv_store[live].value !== change.expected) return false
+    const previous: [number, string][] = JSON.parse(store.kv_store[STORE_KEYS.dailyJournal]?.value || "[]")
+    const journal = JSON.stringify([[stamp, packed], ...previous.filter(([time]) => time > stamp - dailyRetention)])
+    if (change) store.kv_store[live] = { value: change.next, updated_at: event.createdAt }
+    store.kv_store[STORE_KEYS.dailyJournal] = { value: journal, updated_at: event.createdAt }
+    await saveStore(store)
+    const written = (await loadStore()).kv_store
+    if ((change && written[live]?.value !== change.next) || written[STORE_KEYS.dailyJournal]?.value !== journal) {
+      throw new Error("Daily verification failed")
+    }
+    return true
+  })
+  writeQueue = pending.then(() => undefined)
+  return pending
 }
 
 export async function readTerminationWriteSnapshot() {

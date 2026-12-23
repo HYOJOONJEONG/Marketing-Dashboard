@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, Copy, FileText, UsersRound } from "lucide-react"
+import { DailyHistory } from "./daily-history"
+import { useDailyRecords } from "./use-daily-records"
 import {
   countDailyReportStatus,
   DailyDirectoryUser,
@@ -11,7 +13,6 @@ import {
   groupEntriesByTeam,
   groupPlannedTasksByTeam,
   resolveDailyReportStatus,
-  upsertDailyReportEntry,
 } from "@/lib/daily-report"
 
 type PresenceUser = {
@@ -33,9 +34,9 @@ type Props = {
   reportState: DailyReportState
   currentDate: string
   focus?: "today" | "status"
-  lastUpdatedText?: string
+  pollInterval: number
   presenceUsers?: PresenceUser[]
-  onSaveState: (nextState: DailyReportState) => Promise<void> | void
+  onExpired: () => void
 }
 
 type MobileDailySection = "write" | "status" | "docs"
@@ -297,9 +298,9 @@ export function DailyReportPage({
   reportState,
   currentDate,
   focus = "today",
-  lastUpdatedText,
+  pollInterval,
   presenceUsers = [],
-  onSaveState,
+  onExpired,
 }: Props) {
   const safeDirectoryUsers = useMemo(
     () => (Array.isArray(directoryUsers) ? directoryUsers : []),
@@ -309,7 +310,9 @@ export function DailyReportPage({
     () => (Array.isArray(presenceUsers) ? presenceUsers : []),
     [presenceUsers],
   )
-  const safeReportState = useMemo(() => normalizeClientDailyReportState(reportState), [reportState])
+  const { live, failed, refresh, save } = useDailyRecords(currentDate, pollInterval, onExpired)
+  const safeReportState = useMemo(() => normalizeClientDailyReportState(live
+    ? { reports: live.reports, aiSummaries: [] } : reportState), [live, reportState])
   const currentDirectoryUser = useMemo(
     () =>
       safeDirectoryUsers.find((user) => user.id === currentUser?.id) ||
@@ -330,6 +333,16 @@ export function DailyReportPage({
   const [timeUntilReset, setTimeUntilReset] = useState(() => getTimeUntilSeoulMidnight())
   const selectedUserIdRef = useRef(selectedUserId)
   const isSavingRef = useRef(false)
+  const [editVersion, setEditVersion] = useState<string>()
+  const version = live?.versions[selectedUserId]
+  const changedElsewhere = isDraftDirty && editVersion !== version
+  const locked = failed || !live?.canEdit || !version || isSaving
+  const blocked = locked || changedElsewhere
+  function startEdit() {
+    if (!isDraftDirty) setEditVersion(version)
+    setIsDraftDirty(true)
+    setStatusMessage("")
+  }
 
   const todayEntries = useMemo(
     () => getDailyReportsByDate(safeReportState, currentDate, safeDirectoryUsers),
@@ -492,74 +505,22 @@ export function DailyReportPage({
     return () => window.clearInterval(timer)
   }, [])
 
-  async function commitReport(mode: "draft" | "submit") {
-    if (!selectedEntry) return
-    if (isSavingRef.current) return
-    const canonicalUser = selectedDirectoryUser || currentDirectoryUser
-    if (!canonicalUser) return
+  async function commitReport(mode: "draft" | "submit" | "cancel") {
+    if (blocked || !version || !selectedEntry || isSavingRef.current) return
+    if (mode === "cancel" && isDraftDirty) return
+    if (selectedEntry.userId !== currentUser.id && selectedEntry.userId !== "daily-other-infobiz2" &&
+      !window.confirm(selectedEntry.userName + " 님의 일지를 대신 처리할까요? 처리자 이름이 기록됩니다.")) return
     isSavingRef.current = true
     setStatusMessage("")
     setIsSaving(true)
     try {
-      const now = new Date().toISOString()
-        const nextEntry: DailyReportEntry = {
-          ...selectedEntry,
-          id: `daily-${currentDate}-${canonicalUser.id}`,
-          date: currentDate,
-          userId: canonicalUser.id,
-          userName: canonicalUser.name,
-          teamId: canonicalUser.teamId,
-          teamName: canonicalUser.teamName,
-          teamOrder: canonicalUser.teamOrder,
-          displayOrder: canonicalUser.displayOrder,
-          reportBody: draft.reportBody.trim(),
-          plannedTasks: draft.plannedTasks.trim(),
-          submittedAt: mode === "submit" ? now : null,
-          statusOverride: mode === "submit" ? null : null,
-          updatedAt: now,
-      }
-      const nextState = upsertDailyReportEntry(safeReportState, nextEntry)
-      await onSaveState(nextState)
+      await save({ date: currentDate, userId: selectedEntry.userId, version, action: mode,
+        reportBody: draft.reportBody, plannedTasks: draft.plannedTasks })
       setIsDraftDirty(false)
-      setStatusMessage(mode === "submit" ? `${nextEntry.userName} 업무일지를 제출했습니다.` : `${nextEntry.userName} 업무일지를 저장했습니다.`)
-    } catch {
-      setStatusMessage("저장 중 문제가 발생했습니다. 잠시 후 다시 시도해주세요.")
-    } finally {
-      isSavingRef.current = false
-      setIsSaving(false)
-    }
-  }
-
-  async function handleCancelSubmission() {
-    if (!selectedEntry) return
-    if (isSavingRef.current) return
-    const canonicalUser = selectedDirectoryUser || currentDirectoryUser
-    if (!canonicalUser) return
-    isSavingRef.current = true
-    setStatusMessage("")
-    setIsSaving(true)
-    try {
-      const now = new Date().toISOString()
-      const nextEntry: DailyReportEntry = {
-        ...selectedEntry,
-        id: `daily-${currentDate}-${canonicalUser.id}`,
-        date: currentDate,
-        userId: canonicalUser.id,
-        userName: canonicalUser.name,
-        teamId: canonicalUser.teamId,
-        teamName: canonicalUser.teamName,
-        teamOrder: canonicalUser.teamOrder,
-        displayOrder: canonicalUser.displayOrder,
-        submittedAt: null,
-        statusOverride: "empty",
-        updatedAt: now,
-      }
-      const nextState = upsertDailyReportEntry(safeReportState, nextEntry)
-      await onSaveState(nextState)
-      setIsDraftDirty(false)
-      setStatusMessage(`${nextEntry.userName} 업무일지 제출을 취소했습니다.`)
-    } catch {
-      setStatusMessage("제출 취소 중 문제가 발생했습니다. 잠시 후 다시 시도해주세요.")
+      const action = mode === "submit" ? "제출했습니다." : mode === "cancel" ? "제출 취소했습니다." : "저장했습니다."
+      setStatusMessage(selectedEntry.userName + " 업무일지를 " + action)
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "저장에 실패했습니다. 입력 내용을 유지합니다.")
     } finally {
       isSavingRef.current = false
       setIsSaving(false)
@@ -692,6 +653,9 @@ export function DailyReportPage({
                         key={entry.userId}
                         type="button"
                         onClick={() => {
+                          if (isSaving || (entry.userId !== selectedUserId && isDraftDirty &&
+                            !window.confirm("저장하지 않은 내용을 버리고 다른 일지를 열까요?"))) return
+                          setStatusMessage("")
                           setSelectedUserId(entry.userId)
                           setMobileSection("write")
                         }}
@@ -733,6 +697,22 @@ export function DailyReportPage({
               </div>
             </div>
 
+            {failed || !live ? (
+              <div role="status" className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                {failed ? "최신 일지 조회 실패 · 저장을 잠시 중단하고 재시도 중입니다." : "최신 업무일지 확인 중"}
+                {failed && <button type="button" className="ml-3 font-bold underline" onClick={refresh}>다시 조회</button>}
+              </div>
+            ) : changedElsewhere ? (
+              <div role="alert" className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                다른 곳에서 이 일지를 저장했습니다. 입력 내용은 유지됩니다.
+                <button type="button" className="ml-3 font-bold underline" onClick={() => {
+                  if (window.confirm("현재 입력을 버리고 서버의 최신 내용으로 바꿀까요?")) {
+                    setIsDraftDirty(false)
+                    setStatusMessage("")
+                  }
+                }}>최신본으로 바꾸기</button>
+              </div>
+            ) : null}
             {statusMessage ? (
               <div className="mt-6 rounded-[20px] border border-slate-200 bg-slate-50 px-4 py-3 text-[13px] text-slate-700">
                 {statusMessage}
@@ -748,6 +728,8 @@ export function DailyReportPage({
                       <div className="mt-1 text-[12px] text-slate-500">{selectedDirectoryUser?.teamName || selectedEntry.teamName}</div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {live?.canRestore && <DailyHistory key={selectedEntry.userId} user={selectedEntry}
+                        today={currentDate} save={save} disabled={locked || isDraftDirty} />}
                       <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${getStatusTone(selectedEntryStatus)}`}>
                         {getStatusLabel(selectedEntryStatus)}
                       </span>
@@ -758,8 +740,9 @@ export function DailyReportPage({
                         <span className="text-[12px] font-semibold text-slate-500">업무일지 본문</span>
                         <textarea
                           value={draft.reportBody}
+                          readOnly={locked}
                           onChange={(event) => {
-                            setIsDraftDirty(true)
+                            startEdit()
                             setDraft((prev) => ({ ...prev, reportBody: event.target.value }))
                           }}
                           rows={12}
@@ -769,10 +752,11 @@ export function DailyReportPage({
                       </label>
                       <label className="grid gap-2.5">
                         <span className="text-[12px] font-semibold text-slate-500">예정사항</span>
-                        <textarea
-                          value={draft.plannedTasks}
+                      <textarea
+                        value={draft.plannedTasks}
+                        readOnly={locked}
                         onChange={(event) => {
-                          setIsDraftDirty(true)
+                          startEdit()
                           setDraft((prev) => ({ ...prev, plannedTasks: event.target.value }))
                         }}
                         rows={1}
@@ -784,7 +768,7 @@ export function DailyReportPage({
                       <button
                         type="button"
                         onClick={() => void commitReport("draft")}
-                        disabled={isSaving}
+                        disabled={blocked}
                         className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 sm:h-10"
                       >
                         임시저장
@@ -792,7 +776,7 @@ export function DailyReportPage({
                       <button
                         type="button"
                         onClick={() => void commitReport("submit")}
-                        disabled={isSaving}
+                        disabled={blocked}
                         className="inline-flex h-11 items-center justify-center rounded-2xl bg-blue-600 px-4 text-[13px] font-bold text-white transition hover:bg-blue-700 disabled:opacity-60 sm:h-10"
                       >
                         {isSaving ? "저장 중..." : "제출 완료"}
@@ -800,8 +784,8 @@ export function DailyReportPage({
                       {selectedEntryStatus === "complete" ? (
                         <button
                           type="button"
-                          onClick={() => void handleCancelSubmission()}
-                          disabled={isSaving}
+                          onClick={() => void commitReport("cancel")}
+                          disabled={blocked || isDraftDirty}
                           className="inline-flex h-11 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 px-4 text-[13px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 sm:h-10"
                         >
                           제출취소

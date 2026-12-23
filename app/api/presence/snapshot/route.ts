@@ -2,7 +2,8 @@ import { listOnlinePresence, listPresenceUsers, readAuthState } from "@/lib/auth
 import { resolveRequestSession } from "@/lib/auth/session"
 import { buildPermissionIndex, hasPermission } from "@/lib/auth/permissions"
 import { dailyActivityRows } from "@/lib/daily-activity"
-import { readWorkbookAudits } from "@/lib/shared-db-store"
+import { readDailyJournal, readWorkbookAudits } from "@/lib/shared-db-store"
+import { dailyActivity } from "@/lib/daily-save"
 import { workbookViews } from "@/lib/workbook-audit"
 
 export const runtime = "nodejs"
@@ -27,10 +28,15 @@ export async function GET() {
   const canViewAll = hasPermission(buildPermissionIndex(state, session.user), "activityLog", "view")
   const now = new Date()
   const dayStart = Date.parse(now.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }) + "T00:00:00+09:00")
-  const batches = await readWorkbookAudits(dayStart).catch(() => [])
+  const [batches, events] = await Promise.all([
+    readWorkbookAudits(dayStart).catch(() => []),
+    readDailyJournal(dayStart).catch(() => []),
+  ])
+  const reports = events.filter(event => canViewAll || event.actorId === session.user.id)
+    .slice(0, 100).map(event => dailyActivity(event))
   const imports = batches.filter(b => canViewAll || b.actorId === session.user.id)
     .flatMap(b => workbookViews({ ...b, lines: b.lines.slice(0, 100) }))
-  const dailyActivities = [...dailyActivityRows(state.activityLogs, session.user.id, canViewAll, now), ...imports]
+  const dailyActivities = [...dailyActivityRows(state.activityLogs, session.user.id, canViewAll, now), ...imports, ...reports]
     .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100)
 
   return Response.json({

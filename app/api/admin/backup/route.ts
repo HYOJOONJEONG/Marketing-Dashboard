@@ -17,7 +17,6 @@ const DASHBOARD_RESTORE_KEYS = [
   "currentYear",
   "years",
   "availableYears",
-  "dailyReport",
   "weeklyReport",
   "contracts",
   "typeAnalysis",
@@ -157,7 +156,7 @@ export async function POST(request: Request) {
       })
     }).catch(() => undefined)
 
-    return NextResponse.json({ ok: true, restored })
+    return NextResponse.json({ ok: true, restored, dailyReportExcluded: Boolean(contents.dashboard?.dailyReport) })
   } catch (error) {
     const message =
       error instanceof SyntaxError
