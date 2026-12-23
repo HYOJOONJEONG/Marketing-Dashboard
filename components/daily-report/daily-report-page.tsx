@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, Copy, FileText, UsersRound } from "lucide-react"
-import { DailyHistory } from "./daily-history"
+import { clearExpiredDrafts, useDailyDraft } from "./use-daily-draft"
 import { useDailyRecords } from "./use-daily-records"
 import {
   countDailyReportStatus,
@@ -324,25 +324,12 @@ export function DailyReportPage({
   const fallbackUserId = currentDirectoryUser?.id || safeDirectoryUsers[0]?.id || currentUser?.id || ""
 
   const [selectedUserId, setSelectedUserId] = useState(fallbackUserId)
-  const [draft, setDraft] = useState({ reportBody: "", plannedTasks: "" })
-  const [isDraftDirty, setIsDraftDirty] = useState(false)
   const [statusMessage, setStatusMessage] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [copiedTarget, setCopiedTarget] = useState<"team1" | "team2" | null>(null)
   const [mobileSection, setMobileSection] = useState<MobileDailySection>("write")
   const [timeUntilReset, setTimeUntilReset] = useState(() => getTimeUntilSeoulMidnight())
-  const selectedUserIdRef = useRef(selectedUserId)
   const isSavingRef = useRef(false)
-  const [editVersion, setEditVersion] = useState<string>()
-  const version = live?.versions[selectedUserId]
-  const changedElsewhere = isDraftDirty && editVersion !== version
-  const locked = failed || !live?.canEdit || !version || isSaving
-  const blocked = locked || changedElsewhere
-  function startEdit() {
-    if (!isDraftDirty) setEditVersion(version)
-    setIsDraftDirty(true)
-    setStatusMessage("")
-  }
 
   const todayEntries = useMemo(
     () => getDailyReportsByDate(safeReportState, currentDate, safeDirectoryUsers),
@@ -356,6 +343,11 @@ export function DailyReportPage({
     () => todayEntries.find((entry) => entry.userId === selectedUserId) || null,
     [todayEntries, selectedUserId],
   )
+  const version = live?.versions[selectedUserId]
+  const { draft, change, discard, dirty: isDraftDirty, changedElsewhere, editable, unavailable } =
+    useDailyDraft(currentDate, currentUser.id, selectedUserId, selectedEntry, version, Boolean(live?.canEdit))
+  const locked = !editable || isSaving
+  const blocked = locked || failed || changedElsewhere
   const groupedEntries = useMemo(
     () => groupEntriesByTeam(todayEntries.filter((entry) => entry.userName !== "기타")),
     [todayEntries],
@@ -463,18 +455,6 @@ export function DailyReportPage({
   }, [fallbackUserId, selectedUserId, todayEntries])
 
   useEffect(() => {
-    const userChanged = selectedUserIdRef.current !== selectedUserId
-    if (userChanged || !isDraftDirty) {
-      setDraft({
-        reportBody: selectedEntry?.reportBody || "",
-        plannedTasks: selectedEntry?.plannedTasks || "",
-      })
-      setIsDraftDirty(false)
-    }
-    selectedUserIdRef.current = selectedUserId
-  }, [isDraftDirty, selectedEntry?.reportBody, selectedEntry?.plannedTasks, selectedUserId])
-
-  useEffect(() => {
     const target = focus === "status" ? statusRef.current : documentRef.current
     setMobileSection(focus === "status" ? "status" : "write")
     target?.scrollIntoView({ block: "start", behavior: "smooth" })
@@ -489,6 +469,7 @@ export function DailyReportPage({
         day: "2-digit",
       }).format(new Date())
       if (nextDateKey !== currentDate) {
+        clearExpiredDrafts(nextDateKey)
         window.location.reload()
       }
     }, 60000)
@@ -508,15 +489,13 @@ export function DailyReportPage({
   async function commitReport(mode: "draft" | "submit" | "cancel") {
     if (blocked || !version || !selectedEntry || isSavingRef.current) return
     if (mode === "cancel" && isDraftDirty) return
-    if (selectedEntry.userId !== currentUser.id && selectedEntry.userId !== "daily-other-infobiz2" &&
-      !window.confirm(selectedEntry.userName + " 님의 일지를 대신 처리할까요? 처리자 이름이 기록됩니다.")) return
     isSavingRef.current = true
     setStatusMessage("")
     setIsSaving(true)
     try {
       await save({ date: currentDate, userId: selectedEntry.userId, version, action: mode,
         reportBody: draft.reportBody, plannedTasks: draft.plannedTasks })
-      setIsDraftDirty(false)
+      discard()
       const action = mode === "submit" ? "제출했습니다." : mode === "cancel" ? "제출 취소했습니다." : "저장했습니다."
       setStatusMessage(selectedEntry.userName + " 업무일지를 " + action)
     } catch (error) {
@@ -653,7 +632,7 @@ export function DailyReportPage({
                         key={entry.userId}
                         type="button"
                         onClick={() => {
-                          if (isSaving || (entry.userId !== selectedUserId && isDraftDirty &&
+                          if (isSaving || (entry.userId !== selectedUserId && unavailable && isDraftDirty &&
                             !window.confirm("저장하지 않은 내용을 버리고 다른 일지를 열까요?"))) return
                           setStatusMessage("")
                           setSelectedUserId(entry.userId)
@@ -707,7 +686,7 @@ export function DailyReportPage({
                 다른 곳에서 이 일지를 저장했습니다. 입력 내용은 유지됩니다.
                 <button type="button" className="ml-3 font-bold underline" onClick={() => {
                   if (window.confirm("현재 입력을 버리고 서버의 최신 내용으로 바꿀까요?")) {
-                    setIsDraftDirty(false)
+                    discard()
                     setStatusMessage("")
                   }
                 }}>최신본으로 바꾸기</button>
@@ -728,8 +707,11 @@ export function DailyReportPage({
                       <div className="mt-1 text-[12px] text-slate-500">{selectedDirectoryUser?.teamName || selectedEntry.teamName}</div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {live?.canRestore && <DailyHistory key={selectedEntry.userId} user={selectedEntry}
-                        today={currentDate} save={save} disabled={locked || isDraftDirty} />}
+                      {selectedEntry.userId !== currentUser.id && selectedEntry.userId !== "daily-other-infobiz2" &&
+                        <span className="text-xs font-semibold text-blue-700">대리 작성</span>}
+                      {isDraftDirty && <span role="status" className={unavailable ? "text-xs text-red-700" : "text-xs text-slate-600"}>
+                        {unavailable ? "이 기기에 임시 보관 불가" : "이 기기에 임시 보관 중"}
+                      </span>}
                       <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${getStatusTone(selectedEntryStatus)}`}>
                         {getStatusLabel(selectedEntryStatus)}
                       </span>
@@ -742,8 +724,8 @@ export function DailyReportPage({
                           value={draft.reportBody}
                           readOnly={locked}
                           onChange={(event) => {
-                            startEdit()
-                            setDraft((prev) => ({ ...prev, reportBody: event.target.value }))
+                            change("reportBody", event.target.value)
+                            setStatusMessage("")
                           }}
                           rows={12}
                           className="min-h-[380px] w-full rounded-[24px] border border-slate-200 bg-white px-5 py-5 text-[14px] leading-7 text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 sm:min-h-[320px]"
@@ -756,8 +738,8 @@ export function DailyReportPage({
                         value={draft.plannedTasks}
                         readOnly={locked}
                         onChange={(event) => {
-                          startEdit()
-                          setDraft((prev) => ({ ...prev, plannedTasks: event.target.value }))
+                          change("plannedTasks", event.target.value)
+                          setStatusMessage("")
                         }}
                         rows={1}
                         className="min-h-[56px] w-full rounded-[20px] border border-slate-200 bg-white px-4 py-3 text-[14px] leading-6 text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"

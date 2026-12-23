@@ -119,7 +119,7 @@ test("same report race, accidental clear, cancellation and lost response",async(
   assert.equal((await post(1,next,{action:"cancel",reportBody:""})).status,200)
   assert.equal(data().reports[0].reportBody,body)
   assert.equal(data().reports[0].submittedAt,null)
-  assert.equal(history().filter(e=>e.after).length,2)
+  assert.equal(history().filter(e=>!e.reason).length,2)
   assert.equal(history().filter(e=>e.reason).length,3)
 })
 
@@ -132,31 +132,25 @@ test("failed write is not reported as success and leaves saved contents intact",
   assert.match(history()[0].reason,/미확인/)
 })
 
-test("only admins can recover; recovery is guarded, auditable and reversible",async()=>{
+test("a team member can write a colleague's report, with only metadata in the journal",async()=>{
   const {db,get,post,data,history}=setup()
-  const version=(await (await get()).json()).versions.u1
-  const {version:next}=await (await post(1,version,{action:"draft"})).json()
-  const params="?history=1&userId=u1&date="+date
-  const backup=(await (await get(params)).json()).events[0]
-  assert.equal(backup.before.reportBody,"original1")
-  assert.equal(backup.after.reportBody,"new1")
-  const restore={action:"restore",backupId:backup.id,side:"before"}
   db.admin=false
-  assert.equal((await get(params)).status,403)
-  assert.equal((await post(1,next,restore)).status,403)
-  db.admin=true
-  assert.equal((await post(2,next,restore)).status,409)
-  assert.equal((await post(1,version,restore)).status,409)
-  assert.equal((await post(1,next,restore)).status,200)
-  assert.equal(data().reports[0].reportBody,"original1")
+  const version=(await (await get()).json()).versions.u1
+  const reply=await post(1,version,{action:"draft",reportBody:"proxy draft"})
+  assert.equal(reply.status,200)
+  assert.equal(data().reports[0].reportBody,"proxy draft")
   assert.deepEqual(data().reports[1],original[1])
-  assert.equal(history()[0].before.reportBody,"new1")
-  const v=(await (await get()).json()).versions.u1
-  assert.equal((await post(1,v,{...restore,backupId:history()[0].id})).status,200)
-  assert.equal(data().reports[0].reportBody,"new1")
+  assert.equal(history()[0].userId,"u1")
+  assert.equal(history()[0].actorId,"u3")
+  assert.doesNotMatch(JSON.stringify(history()),/original1|proxy draft|reportBody|plannedTasks/)
+  const next=(await reply.json()).version
+  assert.equal((await post(1,next,{date:"2000-01-01"})).status,409)
+  assert.equal((await get("?history=1")).status,400)
+  assert.equal((await post(1,next,{action:"restore"})).status,400)
+  assert.equal(data().reports[0].reportBody,"proxy draft")
 })
 
-test("admin export includes author, actor, before/after and failures without leaking contents to presence",async()=>{
+test("admin export includes author, actor and failures without report text",async()=>{
   const {get,post,deps,daily,history,db}=setup()
   const v=(await (await get()).json()).versions.u2
   await post(2,v)
@@ -173,17 +167,18 @@ test("admin export includes author, actor, before/after and failures without lea
   }
   const rows=await read()
   assert.equal(rows[1].actorName,"test3")
-  assert.match(rows[1].detail,/test2.*대리 처리.*original2/)
+  assert.match(rows[1].detail,/test2.*대리 처리/)
   const excel=load("lib/contract-activity-xlsx.ts",{})
   const xml=strFromU8(unzipSync(excel.buildContractActivityWorkbook(rows))["xl/worksheets/sheet1.xml"])
-  for (const part of ["test2","test3","original2","new2","같은 일지가 변경"]) assert.ok(xml.includes(part),part)
+  for (const part of ["test2","test3","대리 처리","같은 일지가 변경"]) assert.ok(xml.includes(part),part)
+  assert.doesNotMatch(xml,/original2|new2/)
   db.view=false
   assert.doesNotMatch(JSON.stringify(await read()),/original2/)
 })
 
-test("editor keeps draft on disconnect, retries, saves just one user and previews a recovery",async t=>{
+test("today's drafts survive disconnect and remount, isolated per writer and target",async t=>{
   const { JSDOM }=require("jsdom")
-  const dom=new JSDOM("<div id='root'></div>",{pretendToBeVisual:true})
+  const dom=new JSDOM("<div id='root'></div>",{pretendToBeVisual:true,url:"https://test.local/"})
   const {window}=dom, {document}=window
   Object.assign(globalThis,{window,document,IS_REACT_ACT_ENVIRONMENT:true})
   window.HTMLElement.prototype.scrollIntoView=()=>{}
@@ -202,41 +197,70 @@ test("editor keeps draft on disconnect, retries, saves just one user and preview
     }
     return get(url.slice("/api/daily-report".length))
   }}
-  const modules={...deps,react:React,"react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react"),
-    "@/components/ui/dialog":{Dialog:({open,children})=>open?children:children[0],DialogContent:"section",DialogTitle:"h2",DialogDescription:"p"}}
+  const modules={...deps,react:React,"react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react")}
   const component=file=>load("components/daily-report/"+file,modules,{},browser)
   modules["./use-daily-records"]=component("use-daily-records.ts")
-  modules["./daily-history"]=component("daily-history.tsx")
+  modules["./use-daily-draft"]=component("use-daily-draft.ts")
   const {DailyReportPage}=component("daily-report-page.tsx")
   const users=[1,2,3].map(i=>({...person(i),teamName:"인포Biz1팀",teamOrder:2,displayOrder:i}))
   const button=name=>Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()===name)
   const click=async name=>act(async()=>button(name).click())
   const refresh=()=>act(async()=>document.dispatchEvent(new window.Event("visibilitychange")))
-  db.readError=true
-  await act(async()=>root.render(h(DailyReportPage,{currentDate:date,currentUser:users[2],reportState:data(),
+  const render=(key,actor=users[2])=>act(async()=>root.render(h(DailyReportPage,{key,currentDate:date,currentUser:actor,reportState:data(),
     directoryUsers:users,pollInterval:60000,onExpired:()=>assert.fail()})))
+  const area=(i=0)=>document.querySelectorAll("textarea")[i]
+  const type=(text,i=0)=>act(async()=>{
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value").set.call(area(i),text)
+    area(i).dispatchEvent(new window.Event("input",{bubbles:true}))
+  })
+  const select=name=>act(async()=>Array.from(document.querySelectorAll("button")).find(b=>b.textContent.includes(name)).click())
+  const storage=window.localStorage
+  const key="infobiz:daily-draft:"+date+":u3:"
+  storage.setItem("infobiz:daily-draft:2000-01-01:u1:u1","expired")
+  storage.setItem("unrelated","keep")
+  db.readError=true
+  await render(1)
   assert.ok(button("임시저장").disabled)
+  assert.equal(storage.length,1)
+  assert.equal(storage.getItem("unrelated"),"keep")
   db.readError=false
   await click("다시 조회")
-  const textarea=document.querySelector("textarea")
-  await act(async()=>{
-    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value").set.call(textarea,"user typed")
-    textarea.dispatchEvent(new window.Event("input",{bubbles:true}))
-  })
+  await type("user typed")
   db.readError=true
   await refresh()
   assert.ok(button("임시저장").disabled)
-  assert.equal(textarea.value,"user typed")
+  assert.equal(area().value,"user typed")
+  assert.equal(area().readOnly,false)
+  await type("offline plan",1)
   db.readError=false
   await click("다시 조회")
+  await select("test1")
+  assert.equal(area().value,"original1")
+  await type("proxy unsaved")
+  assert.equal(calls.length,0)
+  await render(2,users[0])
+  assert.equal(area().value,"original1")
+  await render(3)
+  assert.equal(area().value,"user typed")
+  assert.equal(area(1).value,"offline plan")
   await click("임시저장")
   assert.equal(calls.length,1)
   assert.equal(calls[0].userId,"u3")
   assert.ok(!("reports" in calls[0]))
   assert.equal(data().reports[2].reportBody,"user typed")
+  assert.equal(data().reports[2].plannedTasks,"offline plan")
   assert.deepEqual(data().reports.slice(0,2),original)
-  await click("백업·복구")
-  assert.match(document.body.textContent,/복구할 내용/)
-  assert.ok(button("선택한 백업 복구"))
+  assert.equal(storage.getItem(key+"u3"),null)
+  assert.ok(storage.getItem(key+"u1"))
+  assert.equal(button("백업·복구"),undefined)
+  await select("test1")
+  assert.equal(area().value,"proxy unsaved")
+  await post(1,(await (await get()).json()).versions.u1)
+  await refresh()
+  assert.ok(button("임시저장").disabled)
+  assert.equal(area().value,"proxy unsaved")
+  await click("최신본으로 바꾸기")
+  assert.equal(area().value,"new1")
+  assert.equal(storage.getItem(key+"u1"),null)
   assert.equal(calls.length,1)
 })

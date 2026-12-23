@@ -784,7 +784,7 @@ export async function readDailyJournal(since = Date.now() - dailyRetention) {
 }
 
 // Never read, merge and blindly SET the team. Check the exact input and verify the
-// write and backup in the same Redis operation. A stale writer must re-read.
+// write and activity receipt in the same Redis operation. A stale writer must re-read.
 export async function commitDailyEvent(event: DailyEvent, change?: { expected: string; next: string }) {
   ensureWritableStoreConfigured()
   if (CENTRAL_DB_API_URL || SHARED_DB_READ_ONLY || shouldBlockRemoteWriteFromLocal()) throw new Error("Daily writes unavailable")

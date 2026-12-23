@@ -255,7 +255,7 @@ export async function POST(request: Request) {
     const action = String(body?.action || "upsert").trim()
     const key = String(body?.key || "").trim()
     if (key === "dashboard_daily_report" || key === "dashboard_daily_journal") {
-      return NextResponse.json({ error: "업무일지는 개인별 저장과 복구만 가능합니다." }, { status: 409 })
+      return NextResponse.json({ error: "업무일지는 개인별 저장만 가능합니다." }, { status: 409 })
     }
     const actor = String(body?.actor || "unknown-client")
 
@@ -297,7 +297,7 @@ export async function POST(request: Request) {
         const store = await loadStore()
         const target = store.kv_audit_log.find((row) => Number(row.id) === logId)
         if (target?.key === "dashboard_daily_report" || target?.key === "dashboard_daily_journal") {
-          throw new Error("업무일지에서 개별 복구해 주세요.")
+          throw new Error("업무일지 전체 복구는 지원하지 않습니다.")
         }
         if (!target?.key) throw new Error("target log not found")
 

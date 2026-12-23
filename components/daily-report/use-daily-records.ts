@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { DailyReportEntry } from "@/lib/daily-report"
 
 type Snapshot = {
-  date: string; canEdit: boolean; canRestore: boolean
+  date: string; canEdit: boolean
   reports: DailyReportEntry[]; versions: Record<string, string>
 }
 export type DailyRequest = {
-  date: string; userId: string; version: string; action: "submit" | "draft" | "cancel" | "restore"
-  reportBody?: string; plannedTasks?: string; backupId?: string; side?: "before" | "after"
+  date: string; userId: string; version: string; action: "submit" | "draft" | "cancel"
+  reportBody: string; plannedTasks: string
 }
 
 export function useDailyRecords(date: string, interval: number, onExpired: () => void) {
