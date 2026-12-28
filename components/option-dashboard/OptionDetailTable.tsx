@@ -14,7 +14,7 @@ type Props = {
   onDeleteRecord: (recordId: string) => Promise<void>
 }
 
-const tableBaseClass = "w-full table-fixed text-[14px]"
+const entryGridClass = "grid grid-cols-1 gap-2.5 @[19rem]:grid-cols-2 @lg:grid-cols-3 @[58rem]:grid-cols-6 [&>div]:min-w-0"
 const thClass =
   "border-b border-slate-200 bg-slate-50 px-2 py-2 text-center text-[13px] font-semibold text-slate-600 whitespace-nowrap"
 const tdClass = "border-t border-slate-200 px-2 py-2 text-center text-[14px] text-slate-800"
@@ -84,20 +84,14 @@ export function OptionDetailTable({
   onSaveRecord,
   onDeleteRecord,
 }: Props) {
-  type ColumnDef = {
-    key: string
-    label: string
-    headerClass?: string
-    cellClass?: string
-    valueClass?: string
-  }
+  type ColumnDef = { key: keyof OptionRecord | "row_no"; label: string; flexible?: boolean }
 
   const [sortKey, setSortKey] = React.useState<string>("category_name_ko")
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc")
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [draft, setDraft] = React.useState<OptionRecord | null>(null)
   const [newRecord, setNewRecord] = React.useState<OptionRecord | null>(null)
-  const [expandedNoteIds, setExpandedNoteIds] = React.useState<Set<string>>(new Set())
+  const [collapsedNoteIds, setCollapsedNoteIds] = React.useState<Set<string>>(new Set())
   const [createStatus, setCreateStatus] = React.useState<"idle" | "saving" | "success">("idle")
   const [createMessage, setCreateMessage] = React.useState<{ type: "success" | "error"; text: string } | null>(null)
   const [savingEditId, setSavingEditId] = React.useState<string | null>(null)
@@ -154,8 +148,7 @@ export function OptionDetailTable({
   const [limit, setLimit] = React.useState(60)
   React.useEffect(() => setLimit(60), [selectedCategoryCode, idKind, search])
   const isStockView = selectedCategoryCode === "STOCK"
-  const tableClass = `${tableBaseClass} ${isSingleIdView ? "min-w-[1080px]" : "min-w-[1180px]"}`
-  const actionColumnClass = "sticky right-0 w-[104px] border-l border-slate-200"
+  const actionColumnClass = "sticky right-0 w-px whitespace-nowrap border-l border-slate-200"
   const actionButtonClass =
     "inline-flex h-8 min-w-[32px] items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-[12px] font-semibold leading-none transition disabled:cursor-not-allowed disabled:opacity-50"
   const todayKoreaDate = React.useMemo(() => getTodayKoreaDate(), [])
@@ -207,102 +200,28 @@ export function OptionDetailTable({
     }
   }, [selectedCategoryCode, categoryOptions, idKind, newRecord])
 
-  const columns: Array<ColumnDef> = isBondView
-    ? [
-        { key: "row_no", label: "NO", headerClass: "w-[4%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "request_date", label: "등록일", headerClass: "w-[8%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "sub_type", label: "업종", headerClass: "w-[8%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "user_id", label: "아이디", headerClass: "w-[10%]", cellClass: "whitespace-nowrap" },
-        { key: "company_name", label: "기관", headerClass: "w-[14%]", cellClass: "whitespace-normal break-all leading-4" },
-        { key: "department", label: "부서", headerClass: "w-[12%]", cellClass: "whitespace-normal break-all leading-4" },
-        { key: "billing_month", label: "청구월", headerClass: "w-[7%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "dedicated", label: "전용여부", headerClass: "w-[7%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "quantity", label: "수량", headerClass: "w-[5%]", cellClass: "whitespace-nowrap text-center" },
-        { key: "recommender", label: "권유자", headerClass: "w-[7%]", cellClass: "whitespace-nowrap text-center" },
-        {
-          key: "note",
-          label: "비고",
-          headerClass: "w-[14%]",
-          cellClass: "whitespace-normal break-words align-middle",
-          valueClass: "leading-4",
-        },
-      ]
-    : isSignageView
-      ? [
-          { key: "row_no", label: "NO", headerClass: "w-[4%]", cellClass: "whitespace-nowrap text-center" },
-          { key: "request_date", label: "등록일", headerClass: "w-[8%]", cellClass: "whitespace-nowrap text-center" },
-          { key: "sub_type", label: "업종", headerClass: "w-[7%]", cellClass: "whitespace-normal break-all" },
-          { key: "company_name", label: "회사명", headerClass: "w-[12%]", cellClass: "whitespace-normal break-all" },
-          { key: "user_id", label: "사용자ID", headerClass: "w-[12%]", cellClass: "whitespace-normal break-all" },
-          { key: "department", label: "부서", headerClass: "w-[16%]", cellClass: "whitespace-normal break-all" },
-          { key: "billing_month", label: "청구월", headerClass: "w-[10%]", cellClass: "whitespace-normal break-all" },
-          { key: "status", label: "상태", headerClass: "w-[7%]", cellClass: "whitespace-nowrap text-center" },
-          {
-            key: "note",
-            label: "비고",
-            headerClass: "w-[13%]",
-            cellClass: "whitespace-normal break-all align-middle",
-            valueClass: "leading-4",
-          },
-        ]
-      : isSingleIdView
-        ? [
-            { key: "row_no", label: "NO", headerClass: "w-14", cellClass: "whitespace-nowrap text-center" },
-            { key: "request_date", label: "등록일", headerClass: "w-28", cellClass: "whitespace-nowrap text-center" },
-            { key: "sub_type", label: "업종", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-            {
-              key: "company_name",
-              label: "회사명",
-              headerClass: "w-[16%]",
-              cellClass: "whitespace-normal break-words text-left leading-5",
-              valueClass: "leading-5",
-            },
-            { key: "user_id", label: "사용자ID", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-            { key: "department", label: "부서", headerClass: "w-36", cellClass: "whitespace-normal break-words leading-5" },
-            { key: "billing_month", label: "청구월", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-            {
-              key: "note",
-              label: "비고",
-              headerClass: "min-w-[280px]",
-              cellClass: "whitespace-normal break-words align-middle",
-              valueClass: "leading-5",
-            },
-          ]
-        : isStockView
-          ? [
-              { key: "row_no", label: "NO", headerClass: "w-14", cellClass: "whitespace-nowrap text-center" },
-              { key: "request_date", label: "등록일", headerClass: "w-28", cellClass: "whitespace-nowrap text-center" },
-              { key: "sub_type", label: "업종", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-              { key: "company_name", label: "회사명", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-              { key: "user_id", label: "사용자ID", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-              { key: "department", label: "부서", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-              { key: "billing_month", label: "청구월", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-              { key: "status", label: "상태", headerClass: "w-24", cellClass: "whitespace-nowrap text-center" },
-              {
-                key: "note",
-                label: "상품명",
-                headerClass: "min-w-[280px]",
-                cellClass: "whitespace-normal break-words align-middle",
-                valueClass: "leading-5",
-              },
-            ]
-      : [
-          { key: "row_no", label: "NO", headerClass: "w-14", cellClass: "whitespace-nowrap text-center" },
-          { key: "request_date", label: "등록일", headerClass: "w-28", cellClass: "whitespace-nowrap text-center" },
-          { key: "sub_type", label: "업종", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-          { key: "company_name", label: "회사명", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-          { key: "user_id", label: "사용자ID", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-          { key: "department", label: "부서", headerClass: "w-36", cellClass: "whitespace-nowrap" },
-          { key: "billing_month", label: "청구월", headerClass: "w-28", cellClass: "whitespace-nowrap" },
-          { key: "status", label: "상태", headerClass: "w-24", cellClass: "whitespace-nowrap text-center" },
-          {
-            key: "note",
-            label: "비고",
-            headerClass: "min-w-[280px]",
-            cellClass: "whitespace-normal break-words align-middle",
-            valueClass: "leading-5",
-          },
-        ]
+  // Let names, departments and notes share the remaining width after compact fields.
+  const columns: ColumnDef[] = [
+    { key: "row_no", label: "NO" },
+    { key: "request_date", label: "등록일" },
+    { key: "sub_type", label: "업종" },
+  ]
+  if (isBondView) {
+    columns.push({ key: "user_id", label: "아이디" }, { key: "company_name", label: "기관", flexible: true })
+  } else {
+    columns.push({ key: "company_name", label: "회사명", flexible: true }, { key: "user_id", label: "사용자ID" })
+  }
+  columns.push({ key: "department", label: "부서", flexible: true }, { key: "billing_month", label: "청구월" })
+  if (isBondView) {
+    columns.push(
+      { key: "dedicated", label: "전용여부" },
+      { key: "quantity", label: "수량" },
+      { key: "recommender", label: "권유자" },
+    )
+  } else if (!isSingleIdView) {
+    columns.push({ key: "status", label: "상태" })
+  }
+  columns.push({ key: "note", label: isStockView ? "상품명" : "비고", flexible: true })
 
   const sortedRecords = React.useMemo(() => {
     const list = [...records]
@@ -390,10 +309,10 @@ export function OptionDetailTable({
   }, [getRecordRowKey, isSignageView, sortedRecords])
 
   const allSignageNotesExpanded =
-    visibleSignageNoteIds.length > 0 && visibleSignageNoteIds.every((id) => expandedNoteIds.has(id))
+    visibleSignageNoteIds.length > 0 && visibleSignageNoteIds.every((id) => !collapsedNoteIds.has(id))
 
   const toggleExpandedNote = React.useCallback((id: string) => {
-    setExpandedNoteIds((prev) => {
+    setCollapsedNoteIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -402,9 +321,9 @@ export function OptionDetailTable({
   }, [])
 
   const toggleAllSignageNotes = React.useCallback(() => {
-    setExpandedNoteIds((prev) => {
+    setCollapsedNoteIds((prev) => {
       const next = new Set(prev)
-      if (allSignageNotesExpanded) {
+      if (!allSignageNotesExpanded) {
         visibleSignageNoteIds.forEach((id) => next.delete(id))
       } else {
         visibleSignageNoteIds.forEach((id) => next.add(id))
@@ -675,11 +594,11 @@ export function OptionDetailTable({
           />
         </div>
       </div>
-      <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+      <div className="@container mb-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
         <div className="mb-3 text-[13px] font-semibold text-slate-700">{idKindLabel} 입력</div>
         {isBondView ? (
-          <div className="grid grid-cols-12 gap-2.5">
-            <div className="col-span-2">
+          <div className={entryGridClass}>
+            <div>
               <div className={labelClass}>등록일</div>
               <input
                 type="date"
@@ -688,7 +607,7 @@ export function OptionDetailTable({
                 className={inputClass}
               />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>업종 선택</div>
               <select value={newRecord?.sub_type || ""} onChange={(event) => handleNewChange("sub_type", event.target.value)} className={inputClass}>
                 <option value="">업종 선택</option>
@@ -699,7 +618,7 @@ export function OptionDetailTable({
                 ))}
               </select>
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>아이디</div>
               <input
                 value={newRecord?.user_id || ""}
@@ -711,35 +630,35 @@ export function OptionDetailTable({
                 <div className="mt-1 text-[11px] font-semibold text-rose-600">중복 ID {newRecordDuplicateUserId}</div>
               )}
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>기관</div>
               <input value={newRecord?.company_name || ""} onChange={(event) => handleNewChange("company_name", event.target.value)} placeholder="기관" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>부서</div>
               <input value={newRecord?.department || ""} onChange={(event) => handleNewChange("department", event.target.value)} placeholder="부서" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>청구월</div>
               <input value={newRecord?.billing_month || ""} onChange={(event) => handleNewChange("billing_month", event.target.value)} placeholder="청구월" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>전용여부</div>
               <input value={newRecord?.dedicated || ""} onChange={(event) => handleNewChange("dedicated", event.target.value)} placeholder="전용여부" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>수량</div>
               <input value={newRecord?.quantity || ""} onChange={(event) => handleNewChange("quantity", event.target.value)} placeholder="수량" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>권유자</div>
               <input value={newRecord?.recommender || ""} onChange={(event) => handleNewChange("recommender", event.target.value)} placeholder="권유자" className={inputClass} />
             </div>
-            <div className="col-span-6">
+            <div className="col-span-full @lg:col-span-2">
               <div className={labelClass}>비고</div>
               <input value={newRecord?.note || ""} onChange={(event) => handleNewChange("note", event.target.value)} placeholder="비고" className={inputClass} />
             </div>
-            <div className="col-span-2 flex items-end justify-end">
+            <div className="col-span-full flex items-end justify-end @lg:col-span-1">
               <button
                 type="button"
                 onClick={handleCreate}
@@ -751,8 +670,8 @@ export function OptionDetailTable({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-12 gap-2.5">
-            <div className="col-span-2">
+          <div className={entryGridClass}>
+            <div>
               <div className={labelClass}>등록일</div>
               <input
                 type="date"
@@ -761,7 +680,7 @@ export function OptionDetailTable({
                 className={inputClass}
               />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>업종</div>
               <select value={newRecord?.sub_type || ""} onChange={(event) => handleNewChange("sub_type", event.target.value)} className={inputClass}>
                 <option value="">업종 선택</option>
@@ -772,11 +691,11 @@ export function OptionDetailTable({
                 ))}
               </select>
             </div>
-            <div className={isSingleIdView ? "col-span-3" : "col-span-2"}>
+            <div>
               <div className={labelClass}>회사명</div>
               <input value={newRecord?.company_name || ""} onChange={(event) => handleNewChange("company_name", event.target.value)} placeholder="회사명" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>사용자ID</div>
               <input
                 value={newRecord?.user_id || ""}
@@ -788,25 +707,25 @@ export function OptionDetailTable({
                 <div className="mt-1 text-[11px] font-semibold text-rose-600">중복 ID {newRecordDuplicateUserId}</div>
               )}
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>부서</div>
               <input value={newRecord?.department || ""} onChange={(event) => handleNewChange("department", event.target.value)} placeholder="부서" className={inputClass} />
             </div>
-            <div className="col-span-2">
+            <div>
               <div className={labelClass}>청구월</div>
               <input value={newRecord?.billing_month || ""} onChange={(event) => handleNewChange("billing_month", event.target.value)} placeholder="청구월" className={inputClass} />
             </div>
             {!isSingleIdView && (
-              <div className="col-span-2">
+              <div>
                 <div className={labelClass}>상태</div>
                 <input value={newRecord?.status || ""} onChange={(event) => handleNewChange("status", event.target.value)} placeholder="상태" className={inputClass} />
               </div>
             )}
-            <div className="col-span-8">
+            <div className={isSingleIdView ? "col-span-full @lg:col-span-2 @[58rem]:col-span-5" : "col-span-full @lg:col-span-1 @[58rem]:col-span-4"}>
               <div className={labelClass}>{isStockView ? "상품명" : "비고"}</div>
               <input value={newRecord?.note || ""} onChange={(event) => handleNewChange("note", event.target.value)} placeholder={isStockView ? "상품명" : "비고"} className={inputClass} />
             </div>
-            <div className="col-span-2 flex items-end justify-end">
+            <div className="col-span-full flex items-end justify-end @lg:col-span-1">
               <button
                 type="button"
                 onClick={handleCreate}
@@ -895,19 +814,13 @@ export function OptionDetailTable({
         )}
       </Dialog>
       <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className={tableClass}>
+        <table className={`w-full table-auto text-[14px] ${isBondView ? "[&_th]:px-1.5 [&_td]:px-1.5" : ""}`}>
           <thead>
             <tr>
               {columns.map((column) => (
                 <th
                   key={column.key}
-                  className={`${thClass} ${column.headerClass || ""} ${
-                    isSignageView
-                      ? "px-2 py-2 text-[13px] whitespace-normal break-all text-center leading-tight"
-                      : isBondView
-                        ? "px-2 py-2 text-[13px] whitespace-normal break-all text-center leading-tight"
-                        : ""
-                  }`}
+                  className={`${thClass} ${column.flexible ? "" : "w-px"}`}
                 >
                   <button
                     type="button"
@@ -922,7 +835,7 @@ export function OptionDetailTable({
                     }}
                   >
                     {column.label}
-                    {sortKey === column.key && <span className="text-[10px]">{sortDir === "asc" ? "▲" : "▼"}</span>}
+                    <span aria-hidden="true" className="w-2 text-[10px]">{sortKey === column.key ? (sortDir === "asc" ? "▲" : "▼") : null}</span>
                   </button>
                 </th>
               ))}
@@ -954,9 +867,7 @@ export function OptionDetailTable({
                           : column.key === "sub_type"
                             ? normalizeIndustry((row as any)[column.key])
                             : (row as any)[column.key]
-                      const cellClass = `${tdClass} ${column.cellClass || "whitespace-nowrap"} ${
-                        isSignageView ? "px-2 py-2 text-[14px]" : isBondView ? "px-2 py-2 text-[14px]" : ""
-                      } ${
+                      const cellClass = `${tdClass} ${column.flexible ? "break-keep leading-5" : "whitespace-nowrap"} ${
                         isDuplicateTrackedUserId && column.key === "user_id"
                           ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
                           : ""
@@ -971,52 +882,34 @@ export function OptionDetailTable({
                       return (
                         <td key={column.key} className={cellClass}>
                           {column.key === "note" ? (
-                            (() => {
-                              const noteText = String(value ?? "")
-                              const isExpandableNote = isSignageView && noteText.trim().length > 0
-                              const isExpanded = isExpandableNote && expandedNoteIds.has(rowKey)
-                              return (
-                                <div
-                                  className={`flex flex-col justify-center gap-1 text-center ${
-                                    isSignageView ? "min-h-[44px]" : "min-h-0"
-                                  } ${
-                                    isExpanded ? "items-stretch" : "items-center"
-                                  }`}
+                            <div className={`mx-auto max-w-[38rem] ${value ? "min-w-32 text-left" : ""}`}>
+                              <div
+                                className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                                  isSignageView && collapsedNoteIds.has(rowKey) ? "line-clamp-2" : ""
+                                }`}
+                                title={String(value ?? "")}
+                              >
+                                {value}
+                              </div>
+                              {isSignageView && String(value ?? "").trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandedNote(rowKey)}
+                                  aria-expanded={!collapsedNoteIds.has(rowKey)}
+                                  className="mt-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-blue-50"
                                 >
-                                  <div
-                                    className={`${column.valueClass || ""} whitespace-pre-wrap break-all ${isExpanded ? "text-left" : ""}`}
-                                    title={noteText}
-                                    style={
-                                      isExpanded
-                                        ? undefined
-                                        : {
-                                            display: "-webkit-box",
-                                            WebkitLineClamp: 2,
-                                            WebkitBoxOrient: "vertical",
-                                            overflow: "hidden",
-                                          }
-                                    }
-                                  >
-                                    {noteText}
-                                  </div>
-                                  {isExpandableNote && (
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleExpandedNote(rowKey)}
-                                      className="mx-auto rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
-                                    >
-                                      {isExpanded ? "접기" : "펼치기"}
-                                    </button>
-                                  )}
-                                </div>
-                              )
-                            })()
-                          ) : (
-                            <div className={`${column.valueClass || ""} ${column.key === "company_name" ? "whitespace-normal break-words" : ""}`}>
-                              {value}
-                              {column.key === "company_name" && <OptionBadges labels={[row.category_name_ko]} />}
+                                  {collapsedNoteIds.has(rowKey) ? "펼치기" : "접기"}
+                                </button>
+                              )}
                             </div>
-                          )}
+                          ) : column.key === "company_name" ? (
+                            <div className="mx-auto flex w-max max-w-[21rem] items-center">
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+                              <OptionBadges labels={[row.category_name_ko]} />
+                            </div>
+                          ) : column.key === "department" ? (
+                            <div className="mx-auto w-max max-w-[19rem] [overflow-wrap:anywhere]">{value}</div>
+                          ) : value}
                         </td>
                       )
                     })}
