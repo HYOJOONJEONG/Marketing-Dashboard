@@ -455,6 +455,62 @@ test('dated tabs split the two lists and convert serial dates without merging pr
   assert.equal(parsed.hold[0].endDate, '2027-02-07')
 })
 
+test('combined ledger corrects names and moves one hold atomically, with separate optional removals', () => {
+  const first = {
+    items:[{id:'existing', customerId:'E1', companyName:'약칭', terminationDate:'2027.01.31', note:'keep'}],
+    holdItems:[{id:'move', customerId:' e 2 ', companyName:'테스트금융'}, {id:'rename',customerId:'E3',companyName:'오타'}, {id:'keep',customerId:'E4'}],
+    weeklyBillingHoldCount:3, weeklyTerminationCount:1, confirmedItems:[{id:'done',customerId:'E9'}],
+  }
+  const state={sheets:[first],deletedHoldIds:{previous:'date'}}
+  const original=JSON.stringify(state)
+  const upload={termination:[row('E1'),row('E2',{month:'2027-01-31'})],hold:[row('E3'),row('E5')]}
+  const missing=missingWorkbookRows({termination:state},upload,true)
+  assert.deepEqual(Array.from(missing,r=>r.code),['E4'])
+  const preview=planPendingLists(state,upload,'test')
+  assert.equal(preview.conflicts.length+preview.skipped.length,0)
+  assert.deepEqual(Array.from(preview.adjustments,r=>[r.code,r.move]),[['E1',false],['E2',true],['E3',false]])
+  assert.equal(preview.counts.hold.total,3)
+  assert.equal(preview.counts.termination.total,2)
+  const saved=planPendingLists(state,upload,'test',new Set(),new Set(['keep']))
+  const out=saved.termination.sheets[0]
+  assert.deepEqual(Array.from(out.holdItems,r=>r.customerId),['E5','E3'])
+  assert.deepEqual(Array.from(out.items,r=>r.customerId),['E2','E1'])
+  assert.equal(out.items[1].note,'keep')
+  assert.equal(out.items[1].companyName,'테스트금융')
+  assert.equal(out.holdItems[1].companyName,'테스트금융')
+  assert.equal(out.confirmedItems,first.confirmedItems)
+  assert.equal(out.weeklyBillingHoldCount,2)
+  assert.equal(out.weeklyTerminationCount,2)
+  assert.deepEqual(Object.keys(saved.termination.deletedHoldIds).sort(),['keep','move','previous'])
+  assert.throws(()=>planPendingLists(state,upload,'test',new Set(),new Set(['move'])))
+  const again=planPendingLists(saved.termination,upload,'repeat')
+  assert.equal(again.adjustments.length,0)
+  assert.equal(again.counts.termination.unchanged,2)
+  assert.equal(again.counts.hold.unchanged,2)
+  assert.equal(JSON.stringify(state),original)
+})
+
+test('ambiguous, invalid, partial or blocked transfers never remove a hold',()=>{
+  const held={id:'held',customerId:'E1',companyName:'테스트금융'}
+  const first={items:[],holdItems:[held]}
+  const upload={termination:[row('E1',{month:'2027-01-31'})],hold:[row('E2')]}
+  for(const [sheet,input] of [
+    [first,{...upload,hold:[]}],
+    [first,{...upload,hold:[row('E1')]}],
+    [first,{...upload,termination:[row('E1',{month:'2027-02-30'})]}],
+    [{...first,holdItems:[held,{...held,id:'other'}]},upload],
+    [{...first,holdItems:[held,{...held,customerId:'E3'}]},upload],
+    [{...first,confirmedItems:[held]},upload],
+  ]){
+    const p=planPendingLists({sheets:[sheet]},input,'test')
+    assert.ok(p.conflicts.length+p.skipped.length)
+    assert.equal(p.adjustments.length,0)
+    assert.equal(p.termination.sheets[0].items.length,0)
+    assert.ok(p.termination.sheets[0].holdItems.includes(held))
+    assert.equal(p.termination.deletedHoldIds,undefined)
+  }
+})
+
 test('pending list import keeps unrelated and confirmed records, skips cross-list IDs and preserves blank fields', () => {
   const keep = {customerId:'K'}
   const sheet = {items:[keep, {customerId:'e1',companyName:'테스트금융',id:'old',penalty:300,note:'memo'}],

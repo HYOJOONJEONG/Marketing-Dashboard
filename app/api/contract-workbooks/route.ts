@@ -223,19 +223,27 @@ export async function POST(request: Request) {
     if (removals.length) plan.snapshot.cancellations = removals
     if (pending) {
       const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled, cancelledHolds)
-      const { counts, skipped, conflicts, termination } = changes
+      const { counts, skipped, conflicts, termination, adjustments } = changes
+      const moved = new Set(adjustments.filter(a => a.move).map(a => a.code))
       const before = (current.state.termination as Record<string, any>).sheets[0]
       const next = termination.sheets[0]
       lines = (["termination", "hold"] as const).flatMap(kind => {
         const key = kind === "hold" ? "holdItems" : "items"
-        return upload[kind]?.length ? auditList(kind, before[key] ?? [], next[key] ?? [], changes.issues[kind]) : []
+        if (!upload[kind]?.length) return []
+        return auditList(kind, before[key] ?? [], next[key] ?? [], changes.issues[kind]).map(line =>
+          line.code && moved.has(line.code) && (line.action === "삭제" || line.action === "추가")
+            ? { ...line, action: kind === "hold" ? "해지로 이동" : "청구보류에서 이동" } : line)
       })
-      const summary = { ...plan.summary, counts, skipped, conflicts }
+      const summary = { ...plan.summary, counts, skipped, conflicts, adjustments }
       const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [],
         comparisons: pendingComparisons(current.snapshots, upload) }
       if (mode === "preview" && conflicts.length) await validationFailure(meta, lines)
       if (mode === "preview") return json({ ...result, candidates, canRemove })
       if (conflicts.length) return fail("충돌 항목을 먼저 확인해주세요.", 409)
+      if (moved.size && !canRemove) return fail("청구보류에서 해지로 이동하려면 삭제 권한이 필요합니다.", 403)
+      if (adjustments.length && form?.get("reviewedAdjustments") !== revision) {
+        return fail("회사명 정정과 해지 이동 내역을 미리보기에서 확인해주세요.", 409)
+      }
       if (form?.get("revision") !== revision || !await commitContractUpload(current, plan.snapshot, undefined, undefined, false, termination, { ...meta, lines })) {
         return fail("목록이 변경됐습니다. 파일을 다시 선택해주세요.", 409)
       }

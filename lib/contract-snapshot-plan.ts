@@ -112,6 +112,8 @@ function missingSheetRows(state: Record<string, any>, upload: ImportSheets, kind
   if (!incoming?.length) return []
   const rows = list(pending ? state.termination?.sheets?.[0]?.[kind === "hold" ? "holdItems" : "items"] : state.contracts)
   const present = new Set(incoming.map(r => contractCode(r.code)))
+  // Cross-list matches must never be offered as independent deletions.
+  if (pending) for (const row of upload[kind === "hold" ? "termination" : "hold"] ?? []) present.add(contractCode(row.code))
   const codeOf = (row: any) => contractCode(pending ? row.customerId || row.idCode : row.idCode || row.customerId)
   const seen = new Set<string>()
   const ambiguous = new Set<string>()
@@ -127,6 +129,11 @@ function missingSheetRows(state: Record<string, any>, upload: ImportSheets, kind
     return [{ kind, id, code, company: str(row.companyName), department: str(row.departmentName),
       owner: str(pending ? row.manager : row.recommender) }]
   })
+}
+
+export type PendingAdjustment = {
+  kind: "termination" | "hold"; code: string; previousCompany: string; company: string
+  department: string; move: boolean
 }
 
 export function planPendingLists(state: Record<string, any>, upload: ImportSheets, id: string, cancelled = new Set<string>(), cancelledHolds = new Set<string>()) {
@@ -145,13 +152,17 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
   const counts = { termination: stats(), hold: stats() }
   const codeOf = (item: any) => contractCode(item.customerId || item.idCode)
   const termCodes = new Set(upload.termination?.map(row => row.code))
+  const holdCodes = new Set(upload.hold?.map(row => row.code))
+  const adjustments: PendingAdjustment[] = []
+  const movedIds = new Set<string>()
+  const activeHolds = list(first.holdItems)
   for (const kind of ["termination", "hold"] as const) {
     const hold = kind === "hold"
     const key = hold ? "holdItems" : "items"
     const counter = hold ? "weeklyBillingHoldCount" : "weeklyTerminationCount"
     const current = list(first[key])
     const blocked = new Set(sheets.flatMap((sheet, index) => [
-      ...list(sheet.confirmedItems), ...list(sheet[hold ? "items" : "holdItems"]),
+      ...list(sheet.confirmedItems), ...(hold || index ? list(sheet[hold ? "items" : "holdItems"]) : []),
       ...list(index ? sheet[key] : []), ...list(hold ? sheet.releasedHoldItems : []),
     ]).map(codeOf))
     const additions: any[] = []
@@ -159,7 +170,8 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     const count = counts[kind]
     for (const row of upload[kind] ?? []) {
       const { code } = row
-      if (hold && termCodes.has(code)) {
+      if (termCodes.has(code) && holdCodes.has(code)) {
+        if (!hold) continue
         issues[kind].push(issue(kind, row, "해지·청구보류 두 목록 중복", "충돌"))
         conflicts.push(code + " 두 목록 중복"); continue
       }
@@ -172,10 +184,17 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
       }
       const matches = current.filter(item => codeOf(item) === code)
       const old = matches[0]
-      const company = (v: string) => str(v).replace(/\s|㈜|\(주\)/g, "")
-      if (matches.length > 1 || (old && company(old.companyName) !== company(row.company))) {
-        issues[kind].push(issue(kind, row, matches.length > 1 ? "고객번호 중복" : "기존 고객사와 불일치", "충돌"))
-        conflicts.push(code + " 고객사 또는 중복 확인"); continue
+      const held = hold ? [] : activeHolds.filter(item => codeOf(item) === code)
+      if (held.length && !upload.hold?.length) {
+        issues[kind].push(issue(kind, row, "청구보류 중 · 두 목록이 있는 원장 필요"))
+        skipped.push(code); continue
+      }
+      const moving = held[0]
+      const moveId = str(moving?.id)
+      if (matches.length > 1 || held.length > 1 || (moving && (old || !moveId ||
+          activeHolds.filter(item => str(item.id) === moveId).length !== 1))) {
+        issues[kind].push(issue(kind, row, "고객번호 중복 또는 이동 대상 불명확", "충돌"))
+        conflicts.push(code + " 고객번호 또는 이동 대상 확인"); continue
       }
       const receivedDate = dashboardDate(row.receivedDate)
       const start = dashboardDate(row.month, hold)
@@ -187,8 +206,15 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
           : start === null || (!start && !old?.terminationDate) ? "해지일 누락 또는 형식 오류" : "위약금 형식 오류", "충돌"))
         conflicts.push(code + " 날짜 또는 위약금 확인"); continue
       }
+      // Approve the transfer only after validating the destination, never on a skip or conflict.
+      const previous = moving ?? old
+      if (previous && (moving || str(previous.companyName) !== row.company)) {
+        adjustments.push({ kind, code, previousCompany: str(previous.companyName), company: row.company,
+          department: row.department || str(previous.departmentName), move: !!moving })
+        if (moving) movedIds.add(moveId)
+      }
       const fields = {
-        receivedDate, manager: row.owner, departmentName: row.department, reason: row.reason, note: row.memo,
+        companyName: row.company, receivedDate, manager: row.owner, departmentName: row.department, reason: row.reason, note: row.memo,
         ...(hold ? { startDate: start, endDate } : { terminationDate: start, penalty: fee ? Number(fee) : undefined }),
       }
       const populated = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null && v !== ""))
@@ -196,7 +222,7 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
         if (Object.entries(populated).some(([k, v]) => old[k] !== v)) updates.set(old, { ...old, ...populated })
         else count.unchanged++
       } else {
-        additions.push({ id: kind + "-" + id + "-" + code, no: "0", customerId: code, companyName: row.company,
+        additions.push({ id: kind + "-" + id + "-" + code, no: "0", customerId: code,
           ...fields, ...(hold ? {} : { selected: false, penalty: Number(fee || 0) }) })
       }
     }
@@ -213,15 +239,17 @@ export function planPendingLists(state: Record<string, any>, upload: ImportSheet
     ["termination", cancelled, "items", "weeklyTerminationCount", "deletedItemIds"],
     ["hold", cancelledHolds, "holdItems", "weeklyBillingHoldCount", "deletedHoldIds"],
   ] as const) {
-    if (!ids.size) continue
+    const moves = kind === "hold" ? movedIds : new Set<string>()
+    if (!ids.size && !moves.size) continue
     const removed = missingSheetRows({ termination: state }, upload, kind).filter(row => ids.has(row.id))
     if (removed.length !== ids.size) throw new Error("삭제 대상이 변경됐습니다.")
-    next[key] = next[key].filter((row: any) => !ids.has(str(row.id)))
+    const removedIds = new Set([...ids, ...moves])
+    next[key] = next[key].filter((row: any) => !removedIds.has(str(row.id)))
     counts[kind].total = next[key].length
-    next[counter] = Math.max(0, Number(next[counter] ?? counts[kind].total + removed.length) - removed.length)
-    termination[deleted] = { ...state[deleted], ...Object.fromEntries(removed.map(row => [row.id, new Date().toISOString()])) }
+    next[counter] = Math.max(0, Number(next[counter] ?? counts[kind].total + removedIds.size) - removedIds.size)
+    termination[deleted] = { ...state[deleted], ...Object.fromEntries([...removedIds].map(key => [key, new Date().toISOString()])) }
   }
-  return { termination, counts, skipped, conflicts, addedRows, addedHolds, issues }
+  return { termination, counts, skipped, conflicts, addedRows, addedHolds, issues, adjustments }
 }
 
 export function importRevision(raw: Record<string, string | null>) {
