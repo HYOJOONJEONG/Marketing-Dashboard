@@ -13,6 +13,15 @@ export type DailyRequest = {
 export function useDailyRecords(date: string, interval: number, onExpired: () => void) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [failed, setFailed] = useState(false)
+  const initialDeployment = useRef("")
+  const [newDeployment, setNewDeployment] = useState("")
+  const checkDeployment = useCallback((response: Response) => {
+    const deployment = response.headers.get("X-Daily-Deployment")
+    if (!deployment) return
+    // Compare with the first response for this open editor, not each successive poll.
+    initialDeployment.current ||= deployment
+    setNewDeployment(initialDeployment.current === deployment ? "" : deployment)
+  }, [])
   const expired = useRef(onExpired)
   expired.current = onExpired
   const reading = useRef<AbortController | null>(null)
@@ -27,6 +36,7 @@ export function useDailyRecords(date: string, interval: number, onExpired: () =>
       })
       if (controller.signal.aborted) return
       if (response.status === 401) { expired.current(); return }
+      checkDeployment(response)
       if (!response.ok) throw Error()
       const data = await response.json()
       if (controller.signal.aborted) return
@@ -38,7 +48,7 @@ export function useDailyRecords(date: string, interval: number, onExpired: () =>
     } finally {
       if (reading.current === controller) reading.current = null
     }
-  }, [date])
+  }, [date, checkDeployment])
 
   useEffect(() => {
     let stopped = false
@@ -70,6 +80,7 @@ export function useDailyRecords(date: string, interval: number, onExpired: () =>
         body: JSON.stringify(input), signal: AbortSignal.timeout(20000),
       })
       if (response.status === 401) expired.current()
+      checkDeployment(response)
       const result = await response.json()
       if (!response.ok || !result.saved || !result.version) {
         if (response.status >= 500 || response.ok) setFailed(true)
@@ -92,5 +103,5 @@ export function useDailyRecords(date: string, interval: number, onExpired: () =>
       void refresh()
     }
   }
-  return { live, failed, refresh, save }
+  return { live, failed, refresh, save, newDeployment }
 }

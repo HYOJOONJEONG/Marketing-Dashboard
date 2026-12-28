@@ -1,4 +1,5 @@
 import React from "react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { OptionBadges } from "./OptionBadges"
 import { OptionRecord, OptionCategory } from "../../hooks/use-option-dashboard-data"
 
@@ -153,12 +154,8 @@ export function OptionDetailTable({
   const [limit, setLimit] = React.useState(60)
   React.useEffect(() => setLimit(60), [selectedCategoryCode, idKind, search])
   const isStockView = selectedCategoryCode === "STOCK"
-  const tableClass = tableBaseClass
-  const actionColumnClass = isSignageView
-    ? "w-[176px] px-1.5 py-2 text-[12px] whitespace-nowrap text-center leading-tight"
-    : isBondView
-      ? "w-[176px] px-1.5 py-2 text-[12px] whitespace-nowrap text-center leading-tight"
-      : "w-[176px] px-1.5 py-2 text-[12px] whitespace-nowrap text-center leading-tight"
+  const tableClass = `${tableBaseClass} ${isSingleIdView ? "min-w-[1080px]" : "min-w-[1180px]"}`
+  const actionColumnClass = "sticky right-0 w-[104px] border-l border-slate-200"
   const actionButtonClass =
     "inline-flex h-8 min-w-[32px] items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-[12px] font-semibold leading-none transition disabled:cursor-not-allowed disabled:opacity-50"
   const todayKoreaDate = React.useMemo(() => getTodayKoreaDate(), [])
@@ -256,7 +253,7 @@ export function OptionDetailTable({
             {
               key: "company_name",
               label: "회사명",
-              headerClass: "w-[22%]",
+              headerClass: "w-[16%]",
               cellClass: "whitespace-normal break-words text-left leading-5",
               valueClass: "leading-5",
             },
@@ -633,8 +630,9 @@ export function OptionDetailTable({
       return (
         <textarea
           value={value}
+          rows={5}
           onChange={(event) => handleDraftChange(key, event.target.value)}
-          className="min-h-[72px] w-full resize-y rounded-lg border border-slate-200 bg-white px-2 py-2 text-[13px] leading-5"
+          className="block min-h-32 w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm leading-6 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
         />
       )
     }
@@ -833,7 +831,70 @@ export function OptionDetailTable({
           <div className="mt-2 text-[11px] text-slate-500">상단 카드에서 옵션을 먼저 선택해 주세요.</div>
         )}
       </div>
-      <div className="overflow-hidden rounded-xl border border-slate-200">
+      <Dialog
+        open={Boolean(editingId && draft)}
+        onOpenChange={(open) => {
+          if (!open && !savingEditId && !deletingId) {
+            setEditingId(null)
+            setDraft(null)
+          }
+        }}
+      >
+        {draft && (
+          <DialogContent
+            className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+            showCloseButton={!savingEditId && !deletingId}
+            onInteractOutside={(event) => event.preventDefault()}
+          >
+            <div className="border-b border-slate-200 px-5 py-4 pr-12">
+              <DialogTitle>옵션 정보 수정</DialogTitle>
+              <DialogDescription className="mt-1 break-words">
+                {[draft.category_name_ko, draft.company_name, draft.user_id].filter(Boolean).join(" · ")}
+              </DialogDescription>
+            </div>
+            <div className="min-h-0 overflow-y-auto p-5">
+              <fieldset disabled={Boolean(savingEditId || deletingId)} className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
+                {columns.filter(column => column.key !== "row_no").map(column => (
+                  <label key={column.key} className={column.key === "note" ? "col-span-full min-w-0" : "min-w-0"}>
+                    <span className={`block ${labelClass}`}>{column.label}</span>
+                    {renderInput(column.key as keyof OptionRecord)}
+                  </label>
+                ))}
+              </fieldset>
+            </div>
+            <div className="flex items-center gap-2 border-t border-slate-200 px-5 py-3 text-sm font-semibold">
+              <button
+                type="button"
+                className="mr-auto min-h-10 px-1 text-rose-600 disabled:opacity-50"
+                disabled={Boolean(savingEditId || deletingId)}
+                onClick={() => handleDelete(draft.record_id)}
+              >
+                {deletingId ? "삭제 중..." : "삭제"}
+              </button>
+              <button
+                type="button"
+                className="min-h-10 rounded-lg border border-slate-200 px-3 text-slate-700 disabled:opacity-50"
+                disabled={Boolean(savingEditId || deletingId)}
+                onClick={() => {
+                  setEditingId(null)
+                  setDraft(null)
+                }}
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                className="min-h-10 rounded-lg bg-blue-600 px-4 text-white hover:bg-blue-700 disabled:opacity-50"
+                disabled={Boolean(savingEditId || deletingId)}
+                onClick={handleSave}
+              >
+                {savingEditId ? "저장 중..." : "저장"}
+              </button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+      <div className="overflow-x-auto rounded-xl border border-slate-200">
         <table className={tableClass}>
           <thead>
             <tr>
@@ -879,7 +940,6 @@ export function OptionDetailTable({
               </tr>
             ) : (
               sortedRecords.slice(0, limit).map((row, index) => {
-                const isEditing = editingId && row.record_id === editingId
                 const rowKey = getRecordRowKey(row, index)
                 const rowUserId = normalizeUserId(row.user_id)
                 const isDuplicateTrackedUserId = duplicateTrackedUserIds.has(rowUserId)
@@ -901,21 +961,6 @@ export function OptionDetailTable({
                           ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
                           : ""
                       }`
-                      if (isEditing && draft) {
-                        const editKey = column.key as keyof OptionRecord
-                        if (column.key === "row_no") {
-                          return (
-                            <td key={column.key} className={cellClass}>
-                              {index + 1}
-                            </td>
-                          )
-                        }
-                        return (
-                          <td key={column.key} className={cellClass}>
-                            {renderInput(editKey)}
-                          </td>
-                        )
-                      }
                       if (column.key === "row_no") {
                         return (
                           <td key={column.key} className={cellClass}>
@@ -975,63 +1020,27 @@ export function OptionDetailTable({
                         </td>
                       )
                     })}
-                    <td
-                      className={`${tdClass} whitespace-nowrap px-1.5 py-2 text-center align-middle`}
-                    >
-                      {isEditing ? (
-                        <div
-                          className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
+                    <td className={`${tdClass} ${actionColumnClass} bg-white align-middle`}>
+                      <div
+                        className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
+                      >
+                        <button
+                          type="button"
+                          className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
+                          onClick={() => startEdit(row)}
+                          disabled={Boolean(deletingId || savingEditId)}
                         >
-                          <button
-                            type="button"
-                            className={`${actionButtonClass} border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}
-                            onClick={handleSave}
-                            disabled={Boolean(savingEditId || deletingId)}
-                          >
-                            {savingEditId ? "저장 중..." : "수정완료 및 저장"}
-                          </button>
-                          <button
-                            type="button"
-                            className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
-                            disabled={Boolean(savingEditId || deletingId)}
-                            onClick={() => {
-                              setEditingId(null)
-                              setDraft(null)
-                            }}
-                          >
-                            취소
-                          </button>
-                          <button
-                            type="button"
-                            className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
-                            onClick={() => handleDelete(row.record_id)}
-                            disabled={Boolean(deletingId || savingEditId)}
-                          >
-                            {deletingId === row.record_id ? "삭제 중..." : "삭제"}
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
+                          수정
+                        </button>
+                        <button
+                          type="button"
+                          className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
+                          onClick={() => handleDelete(row.record_id)}
+                          disabled={Boolean(deletingId || savingEditId)}
                         >
-                          <button
-                            type="button"
-                            className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
-                            onClick={() => startEdit(row)}
-                            disabled={Boolean(deletingId || savingEditId)}
-                          >
-                            수정
-                          </button>
-                          <button
-                            type="button"
-                            className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
-                            onClick={() => handleDelete(row.record_id)}
-                            disabled={Boolean(deletingId || savingEditId)}
-                          >
-                            {deletingId === row.record_id ? "삭제 중..." : "삭제"}
-                          </button>
-                        </div>
-                      )}
+                          {deletingId === row.record_id ? "삭제 중..." : "삭제"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )

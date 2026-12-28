@@ -65,7 +65,9 @@ function setup() {
     "@/lib/auth/permissions":{hasPermission:(_,key,action)=>action==="admin"?(key==="dailyReport" || db.admin):db.view},
     "@/lib/daily-save":daily,"@/lib/shared-db-store":store,"@/lib/daily-report":load("lib/daily-report.ts",{}),
   }
-  const api=load("app/api/daily-report/route.ts",deps)
+  let api
+  db.deploy=id=>{ api=load("app/api/daily-report/route.ts",deps,{VERCEL_DEPLOYMENT_ID:id}) }
+  db.deploy("release-a")
   const get=(qs="")=>api.GET(new Request("https://test.local/api/daily-report"+qs))
   const post=(i,version,patch={})=>api.POST(new Request("https://test.local/api/daily-report",{method:"POST",body:JSON.stringify({
     date, userId:person(i).id, action:"submit",version,reportBody:"new"+i,plannedTasks:"plan",...patch,
@@ -181,6 +183,9 @@ test("today's drafts survive disconnect and remount, isolated per writer and tar
   const dom=new JSDOM("<div id='root'></div>",{pretendToBeVisual:true,url:"https://test.local/"})
   const {window}=dom, {document}=window
   Object.assign(globalThis,{window,document,IS_REACT_ACT_ENVIRONMENT:true})
+  for(const key of ["MutationObserver","CustomEvent","Node","NodeFilter","HTMLElement","HTMLInputElement","Element","getComputedStyle"]) {
+    globalThis[key]=window[key]
+  }
   window.HTMLElement.prototype.scrollIntoView=()=>{}
   window.confirm=()=>true
   const React=require("react")
@@ -189,7 +194,13 @@ test("today's drafts survive disconnect and remount, isolated per writer and tar
   t.after(async()=>{await act(async()=>root.unmount());window.close()})
   const {db,get,post,data,deps}=setup()
   const calls=[]
-  const browser={window,document,AbortController,AbortSignal,URLSearchParams,fetch:async(url,options)=>{
+  let reloads=0
+  const testWindow=new Proxy({}, {get(_,key){
+    if(key==="location")return {reload(){reloads++}}
+    const value=window[key]
+    return typeof value==="function"?value.bind(window):value
+  }})
+  const browser={window:testWindow,document,AbortController,AbortSignal,URLSearchParams,fetch:async(url,options)=>{
     if(options.method==="POST"){
       const body=JSON.parse(options.body)
       calls.push(body)
@@ -199,6 +210,9 @@ test("today's drafts survive disconnect and remount, isolated per writer and tar
   }}
   const modules={...deps,react:React,"react/jsx-runtime":require("react/jsx-runtime"),"lucide-react":require("lucide-react")}
   const component=file=>load("components/daily-report/"+file,modules,{},browser)
+  modules["@/components/ui/dialog"]=load("components/ui/dialog.tsx",{
+    ...modules,"@radix-ui/react-dialog":require("@radix-ui/react-dialog"),"@/lib/utils":{cn:(...items)=>items.join(" ")}
+  },{},browser)
   modules["./use-daily-records"]=component("use-daily-records.ts")
   modules["./use-daily-draft"]=component("use-daily-draft.ts")
   const {DailyReportPage}=component("daily-report-page.tsx")
@@ -263,4 +277,57 @@ test("today's drafts survive disconnect and remount, isolated per writer and tar
   assert.equal(area().value,"new1")
   assert.equal(storage.getItem(key+"u1"),null)
   assert.equal(calls.length,1)
+
+  await t.test("deployment prompts once, verifies the local draft and resumes the same colleague",async()=>{
+    await type("대리 작성")
+    await type("다음 일정",1)
+    await refresh()
+    assert.equal(button("새로고침"),undefined)
+    db.deploy("release-b")
+    await act(async()=>area().dispatchEvent(new window.CompositionEvent("compositionstart",{bubbles:true})))
+    await refresh()
+    assert.equal(button("새로고침"),undefined)
+    await act(async()=>area().dispatchEvent(new window.CompositionEvent("compositionend",{bubbles:true})))
+    assert.ok(document.querySelector('[role="dialog"]'))
+    assert.equal(reloads,0)
+    await click("나중에")
+    await refresh()
+    assert.equal(button("새로고침"),undefined)
+    await type("계속 작성")
+    await click("새 버전 적용")
+    const saved=storage.getItem(key+"u1")
+    storage.removeItem(key+"u1")
+    await click("새로고침")
+    assert.match(document.body.textContent,/새로고침을 멈췄습니다/)
+    assert.equal(reloads,0)
+    assert.equal(area().value,"계속 작성")
+    storage.setItem(key+"u1",saved)
+    await click("새로고침")
+    assert.equal(reloads,1)
+    await render(4)
+    assert.equal(button("새로고침"),undefined)
+    assert.equal(area().value,"계속 작성")
+    assert.equal(area(1).value,"다음 일정")
+    assert.equal(calls.length,1)
+    assert.equal(data().reports[0].reportBody,"new1")
+  })
+
+  await t.test("storage failure blocks the reload and keeps input available",async()=>{
+    const set=window.Storage.prototype.setItem
+    window.Storage.prototype.setItem=()=>{throw Error("quota")}
+    try {
+      await type("기기에 저장되지 않은 글")
+      db.deploy("release-c")
+      await refresh()
+      assert.ok(button("새로고침").disabled)
+      assert.ok(button("내용 복사"))
+      await click("나중에")
+      assert.equal(area().value,"기기에 저장되지 않은 글")
+      db.deploy("release-d")
+      await refresh()
+      assert.ok(button("새로고침").disabled)
+      assert.equal(reloads,1)
+      assert.equal(calls.length,1)
+    } finally {window.Storage.prototype.setItem=set}
+  })
 })

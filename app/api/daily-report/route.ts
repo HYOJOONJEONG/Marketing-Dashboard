@@ -7,7 +7,13 @@ import { readDailySnapshot } from "@/lib/shared-db-store"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-const reply = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
+const deployment = process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA
+const reply = (body: object, status = 200) => Response.json(body, {
+  status, headers: {
+    "Cache-Control": "private, no-store",
+    ...(deployment ? { "X-Daily-Deployment": deployment } : {}),
+  },
+})
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" })
 
 async function handle(request: Request, write: boolean) {

@@ -4,6 +4,18 @@ import type { DailyReportEntry } from "@/lib/daily-report"
 const prefix = "infobiz:daily-draft:"
 type Content = Pick<DailyReportEntry, "reportBody" | "plannedTasks">
 type Draft = Content & { version: string; key: string; id: string }
+const resumeKey = "infobiz:daily-reload"
+
+// Only the tab that requested a reload should reopen the colleague's report.
+export function takeReloadTarget(date: string, actor: string) {
+  try {
+    const raw = window.sessionStorage.getItem(resumeKey)
+    if (!raw) return
+    window.sessionStorage.removeItem(resumeKey)
+    const item = JSON.parse(raw)
+    if (item?.date === date && item.actor === actor && typeof item.target === "string") return item.target as string
+  } catch { /* A fresh visit defaults to the signed-in user. */ }
+}
 
 export function clearExpiredDrafts(today: string) {
   try {
@@ -64,6 +76,30 @@ export function useDailyDraft(date: string, actor: string, target: string, entry
     setUnavailable(false)
   }
 
+  function prepareReload() {
+    if (pending) {
+      const stored = readDraft(key)
+      if (stored?.id !== pending.id || stored.version !== pending.version ||
+          stored.reportBody !== pending.reportBody || stored.plannedTasks !== pending.plannedTasks) return false
+    }
+    if (target !== actor) {
+      try {
+        window.sessionStorage.setItem(resumeKey, JSON.stringify({ date, actor, target }))
+      } catch { return false }
+    }
+    return true
+  }
+
+  useEffect(() => {
+    if (!pending || !unavailable) return
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [unavailable, pending])
+
   // A response can be lost after the server commits. Don't resurrect that draft.
   useEffect(() => {
     if (pending && version && pending.version !== version &&
@@ -74,7 +110,7 @@ export function useDailyDraft(date: string, actor: string, target: string, entry
     }
   }, [pending, version, server.reportBody, server.plannedTasks])
 
-  return { draft: pending ?? server, change, discard, unavailable, dirty: Boolean(pending),
+  return { draft: pending ?? server, change, discard, prepareReload, unavailable, dirty: Boolean(pending),
     changedElsewhere: Boolean(pending && version && pending.version !== version),
     editable: ready && loadedKey === key }
 }

@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Check, Copy, FileText, UsersRound } from "lucide-react"
-import { clearExpiredDrafts, useDailyDraft } from "./use-daily-draft"
+import { Check, Copy, FileText, RefreshCw, UsersRound } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { clearExpiredDrafts, takeReloadTarget, useDailyDraft } from "./use-daily-draft"
 import { useDailyRecords } from "./use-daily-records"
 import {
   countDailyReportStatus,
@@ -310,7 +311,7 @@ export function DailyReportPage({
     () => (Array.isArray(presenceUsers) ? presenceUsers : []),
     [presenceUsers],
   )
-  const { live, failed, refresh, save } = useDailyRecords(currentDate, pollInterval, onExpired)
+  const { live, failed, refresh, save, newDeployment } = useDailyRecords(currentDate, pollInterval, onExpired)
   const safeReportState = useMemo(() => normalizeClientDailyReportState(live
     ? { reports: live.reports, aiSummaries: [] } : reportState), [live, reportState])
   const currentDirectoryUser = useMemo(
@@ -326,6 +327,9 @@ export function DailyReportPage({
   const [selectedUserId, setSelectedUserId] = useState(fallbackUserId)
   const [statusMessage, setStatusMessage] = useState("")
   const [isSaving, setIsSaving] = useState(false)
+  const [composing, setComposing] = useState(false)
+  const [deferredDeployment, setDeferredDeployment] = useState("")
+  const [reloadError, setReloadError] = useState("")
   const [copiedTarget, setCopiedTarget] = useState<"team1" | "team2" | null>(null)
   const [mobileSection, setMobileSection] = useState<MobileDailySection>("write")
   const [timeUntilReset, setTimeUntilReset] = useState(() => getTimeUntilSeoulMidnight())
@@ -344,10 +348,40 @@ export function DailyReportPage({
     [todayEntries, selectedUserId],
   )
   const version = live?.versions[selectedUserId]
-  const { draft, change, discard, dirty: isDraftDirty, changedElsewhere, editable, unavailable } =
+  const { draft, change, discard, prepareReload, dirty: isDraftDirty, changedElsewhere, editable, unavailable } =
     useDailyDraft(currentDate, currentUser.id, selectedUserId, selectedEntry, version, Boolean(live?.canEdit))
   const locked = !editable || isSaving
   const blocked = locked || failed || changedElsewhere
+  const deferred = newDeployment !== "" && newDeployment === deferredDeployment
+  const showUpdate = Boolean(newDeployment) && !deferred && !composing && !isSaving
+
+  function deferUpdate() {
+    setDeferredDeployment(newDeployment)
+    setReloadError("")
+  }
+
+  useEffect(() => {
+    const target = takeReloadTarget(currentDate, currentUser.id)
+    if (target) setSelectedUserId(target)
+  }, [currentDate, currentUser.id])
+
+  function reloadEditor() {
+    if (isSavingRef.current || composing) return
+    if (!prepareReload()) {
+      setReloadError("초안 보관을 확인할 수 없어 새로고침을 멈췄습니다. 작성 내용을 복사하거나 임시저장해 주세요.")
+      return
+    }
+    window.location.reload()
+  }
+
+  async function copyDraft() {
+    try {
+      await navigator.clipboard.writeText([draft.reportBody, draft.plannedTasks].filter(Boolean).join("\n\n"))
+      setReloadError("작성 내용을 복사했습니다. 다른 곳에 붙여 넣어 보관해 주세요.")
+    } catch {
+      setReloadError("복사하지 못했습니다. 작성 화면으로 돌아가 본문과 예정사항을 직접 복사해 주세요.")
+    }
+  }
   const groupedEntries = useMemo(
     () => groupEntriesByTeam(todayEntries.filter((entry) => entry.userName !== "기타")),
     [todayEntries],
@@ -536,7 +570,29 @@ export function DailyReportPage({
   }
 
   return (
-    <div className="space-y-5 lg:space-y-6">
+    <div className="space-y-5 lg:space-y-6" onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}>
+      <Dialog open={showUpdate} onOpenChange={(open) => { if (!open) deferUpdate() }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogTitle>업무일지가 업데이트됐습니다</DialogTitle>
+          <DialogDescription className="text-sm leading-6 text-slate-700">
+            {unavailable ? "이 기기에 초안을 보관하지 못했습니다. 먼저 임시저장하거나 내용을 복사해 주세요."
+              : isDraftDirty ? `${selectedEntry?.userName} 님의 본문과 예정사항을 이 기기에 보관했습니다. 새로고침한 뒤 이어서 작성할 수 있습니다.`
+              : "새로고침하면 새 버전이 적용됩니다. 지금은 이 화면에서 계속 작성해도 됩니다."}
+          </DialogDescription>
+          {reloadError && <p role="status" className="text-sm text-amber-800">{reloadError}</p>}
+          <div className="flex flex-wrap justify-end gap-2 text-sm font-semibold">
+            <button type="button" className="min-h-10 rounded-md border px-4" onClick={deferUpdate}>나중에</button>
+            {isDraftDirty && (unavailable || reloadError) && (
+              <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md border px-3"
+                onClick={() => void copyDraft()}><Copy size={16} />내용 복사</button>
+            )}
+            <button type="button" disabled={unavailable || isSaving} onClick={reloadEditor}
+              className="inline-flex min-h-10 items-center gap-2 rounded-md bg-blue-700 px-4 text-white disabled:opacity-50">
+              <RefreshCw size={16} />새로고침
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <section className="rounded-[24px] border border-slate-200 bg-white px-5 py-4 shadow-sm lg:px-6 lg:py-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
@@ -672,6 +728,10 @@ export function DailyReportPage({
                 <div className="text-[18px] font-black tracking-[-0.04em] text-slate-950">업무일지 문서</div>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-500">
+                {deferred && (
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 font-semibold text-blue-700"
+                    onClick={() => setDeferredDeployment("")}><RefreshCw size={14} />새 버전 적용</button>
+                )}
                 <span className={`rounded-full border px-3 py-1.5 ${getStatusTone(selectedEntryStatus)}`}>{getStatusLabel(selectedEntryStatus)}</span>
               </div>
             </div>
