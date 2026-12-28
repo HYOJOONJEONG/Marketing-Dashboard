@@ -46,40 +46,99 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
   return buildWorksheetsXlsx(sheets)
 }
 
-type Worksheet = { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[] }
+type Worksheet = { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[]; history?: boolean }
 export type WorkbookHistoryEntry = {
   list: string
   label: string
-  comparison?: { title: string; details: { label: string; code?: string; company?: string; detail?: string }[] }
+  comparison?: {
+    title: string
+    baseline?: string
+    details: {
+      label: string; code?: string; company?: string; detail?: string
+      edits?: [string, string, string][]
+      currentStatus?: string
+    }[]
+  }
   cancellations?: { code: string; company: string; department: string }[]
 }
 
 export function buildArchiveWorkbook(sheets: Worksheet[], history: WorkbookHistoryEntry[]) {
   if (!history.length) return buildWorksheetsXlsx(sheets)
-  const values = [["업로드 시트", "목록", "변경 구분", "고객번호", "고객사", "부서 · 변경 전후"]]
+  const values = [["업로드 시트", "목록", "변경 구분", "고객번호", "고객사", "부서 · 변경 전후", "다운로드 시점 대조"]]
   for (const { list, label, comparison, cancellations } of history) {
     if (!comparison) throw new Error("변경 이력을 불러오지 못했습니다. 새로고침 후 다시 내려받아 주세요.")
-    values.push([label, list, "비교 요약", "", "", comparison.title])
+    values.push([label, list, "비교 요약", "", "", comparison.title, ""])
     for (const row of comparison.details) {
-      values.push([label, list, row.label, row.code ?? "", row.company ?? "", row.detail ?? ""])
+      const detail = row.edits?.length
+        ? row.edits.map(([field, from, to]) => `${field}: ${from || "(빈칸)"} → ${to || "(빈칸)"}`).join("\n")
+        : row.detail ?? ""
+      values.push([label, list, row.label, row.code ?? "", row.company ?? "", detail, row.currentStatus ?? ""])
     }
     for (const row of cancellations ?? []) {
-      values.push([label, list, "대시보드에서 제거", row.code, row.company, row.department])
+      values.push([label, list, "대시보드에서 제거", row.code, row.company, row.department, ""])
     }
   }
-  const log = { name: "변경 이력", values, widths: [22, 14, 24, 16, 30, 90], headers: [1] }
+  const log = { name: "변경 이력", values, widths: [22, 14, 23, 16, 28, 76, 24], headers: [1], history: true }
   return buildWorksheetsXlsx([sheets[0], log, ...sheets.slice(1)])
 }
 
+// The first three styles are shared by all exports (plain, red annotation, header).
+const cellStyles = [
+  { text: "", fill: "" },
+  { text: "CB1534", fill: "" },
+  { text: "FFFFFF", fill: "194968" },
+  { text: "194968", fill: "E4EFF6" },
+  { text: "065F46", fill: "D1FAE5" },
+  { text: "1E40AF", fill: "DBEAFE" },
+  { text: "9F1239", fill: "FFE4E6" },
+  { text: "92400E", fill: "FEF3C7" },
+  { text: "475569", fill: "F1F5F9" },
+  { text: "", fill: "FFFFFF" },
+]
+function workbookStyles() {
+  const fonts = cellStyles.map(({ text }) =>
+    `<font>${text ? `<b/><color rgb="FF${text}"/>` : ""}<sz val="11"/><name val="맑은 고딕"/></font>`)
+  const fills = cellStyles.map(({ fill }, i) => fill
+    ? `<fill><patternFill patternType="solid"><fgColor rgb="FF${fill}"/><bgColor indexed="64"/></patternFill></fill>`
+    : `<fill><patternFill patternType="${i ? "gray125" : "none"}"/></fill>`)
+  const formats = cellStyles.map((_, i) =>
+    `<xf numFmtId="0" fontId="${i}" fillId="${i === 1 ? 0 : i}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"${i === 3 || i === 9 ? ' wrapText="1"' : i >= 4 ? ' horizontal="center"' : ""}/></xf>`)
+  return `<styleSheet xmlns="${main}"><fonts count="${fonts.length}">${fonts.join("")}</fonts><fills count="${fills.length}">${fills.join("")}</fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${formats.length}">${formats.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
+}
+
+function historyStyle(row: string[], column: number) {
+  if (row[2] === "비교 요약") return 3
+  if (column === 2) {
+    if (row[2] === "추가") return 4
+    if (row[2] === "수정") return 5
+    if (row[2] === "파일에서 빠짐") return 6
+    if (row[2] === "대시보드에서 제거") return 8
+  }
+  if (column === 6 && row[6]) return row[6] === "현재 목록에 있음" ? 7 : 8
+  return 9
+}
+
+// Estimate wrapped lines using the wider cells occupied by Korean text.
+function historyRowHeight(row: string[], widths: number[]) {
+  const lines = row.map((value, i) => value.split("\n").reduce((total, line) => {
+    const width = line.replace(/[^\x00-\x7F]/g, "xx").length
+    return total + Math.max(1, Math.ceil(width / (widths[i] - 3)))
+  }, 0))
+  return Math.min(400, 8 + 18 * Math.max(1, ...lines))
+}
+
 export function buildWorksheetsXlsx(sheets: Worksheet[]) {
-  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [], headers = [] }, index) => {
+  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [], headers = [], history }, index) => {
     const alertColumn = String.fromCharCode(66 + widths.length)
     const sheetRows = Array.from({ length: Math.max(values.length, changes.length) }, (_, i) => {
       const n = i + 1
       const cell = (col: string, value: string, style: number) =>
         `<c r="${col}${n}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value || "")}</t></is></c>`
-      const normal = (values[i] || []).map((value, j) => cell(String.fromCharCode(65 + j), value, headers.includes(n) ? 2 : 0)).join("")
-      return `<row r="${n}">${normal}${changes[i] ? cell(alertColumn, changes[i], 1) : ""}</row>`
+      const row = values[i] || []
+      const normal = row.map((value, j) => cell(String.fromCharCode(65 + j), value,
+        headers.includes(n) ? 2 : history ? historyStyle(row, j) : 0)).join("")
+      const height = history ? ` ht="${historyRowHeight(row, widths)}" customHeight="1"` : ""
+      return `<row r="${n}"${height}>${normal}${changes[i] ? cell(alertColumn, changes[i], 1) : ""}</row>`
     }).join("")
     const layout = changes.length ? [...widths, 3, 68] : widths
     const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData>${headers.length > 1 ? "" : `<autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/>`}</worksheet>`
@@ -91,7 +150,7 @@ export function buildWorksheetsXlsx(sheets: Worksheet[]) {
     "_rels/.rels": `<Relationships xmlns="${packageRels}"><Relationship Id="rId1" Type="${officeRels}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${officeRels}"><sheets>${sheets.map(({ name }, i) => `<sheet name="${escapeXml(name).replace(/"/g, "&quot;")}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
     "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${packageRels}">${parts.map((part, i) => `<Relationship Id="rId${i + 1}" Type="${officeRels}/worksheet" Target="${part.slice(3)}"/>`).join("")}<Relationship Id="styles" Type="${officeRels}/styles" Target="styles.xml"/></Relationships>`,
-    "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="3"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><color rgb="FFCB1534"/><sz val="11"/><name val="맑은 고딕"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF194968"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+    "xl/styles.xml": workbookStyles(),
     ...worksheetParts,
   }
   return zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)])))

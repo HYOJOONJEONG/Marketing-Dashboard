@@ -234,7 +234,7 @@ export function contractChangeDetails(lines: AuditLine[], file = false) {
     const detail = action === "수정"
       ? changes.map(([name, from, to]) => `${name}: ${from || "(빈칸)"} → ${to || "(빈칸)"}`).join(" / ")
       : reason || changes.find(([name]) => name === "부서")?.slice(1).find(Boolean)
-    return { label, code, company, detail }
+    return { label, code, company, detail, edits: action === "수정" ? changes : undefined }
   })
 }
 
@@ -261,8 +261,8 @@ export function contractComparisons(items: ContractSnapshot[], kind: ArchiveKind
     const summary = added || updated || removed
       ? `추가 ${added}건 · 수정 ${updated}건 · 파일에서 빠짐 ${removed}건` : "변경 없음"
     const base = replacing ? "교체 전" : "직전 파일"
-    const title = `${base} ${labels.get(previous.id)} 대비${allowed ? " (조회 범위 내)" : ""} · ${summary}`
-    return { title, details: contractChangeDetails(lines, true) }
+    const baseline = `${base} ${labels.get(previous.id)} 대비${allowed ? " (조회 범위 내)" : ""}`
+    return { title: `${baseline} · ${summary}`, baseline, details: contractChangeDetails(lines, true) }
   }
 }
 

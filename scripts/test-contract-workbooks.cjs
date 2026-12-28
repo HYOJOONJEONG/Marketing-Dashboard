@@ -143,6 +143,7 @@ test('archive export keeps a filterable change log, dated sheets and a clean cur
   const current = {termination:[row('E2'),row('E3')],hold:[row('H1',{endDate:'2027-02'})]}
   const comparison = pendingComparisons([previous],current)
   const label = '2026.12.18 (2)'
+  comparison.termination.details.find(r => r.code === 'E1').currentStatus = '현재 목록에 있음'
   const file = buildArchiveWorkbook([
     pendingSheet('해지·청구보류',current.termination,current.hold),
     pendingSheet(label,current.termination,current.hold,['추가 · E3','파일에서 빠짐 · E1']),
@@ -158,6 +159,12 @@ test('archive export keeps a filterable change log, dated sheets and a clean cur
   const log = xml('worksheets/sheet2')
   assert.match(log,/추가.*E3.*파일에서 빠짐.*E1.*대시보드에서 제거.*E1/)
   assert.match(log,/청구보류.*수정.*H1.*종료일: 2027-01 → 2027-02.*첫 파일.*autoFilter/)
+  assert.match(log,/C2" s="3".*비교 요약/)
+  assert.match(log,/C3" s="4".*추가/)
+  assert.match(log,/C4" s="6".*파일에서 빠짐.*G4" s="7".*현재 목록에 있음/)
+  assert.match(log,/C5" s="8".*대시보드에서 제거/)
+  assert.match(log,/C7" s="5".*수정/)
+  assert.match(log,/autoFilter ref="A1:G8"/)
   assert.match(xml('worksheets/sheet3'),/추가 · E3.*파일에서 빠짐 · E1/)
   const parsed = parseContractWorkbook(file)
   assert.deepEqual(Array.from(parsed.termination,r=>r.code),['E2','E3'])
@@ -279,6 +286,13 @@ test('new contract file comparison uses the preceding Excel sheet and distinguis
   assert.deepEqual(Array.from(report.details,r=>[r.label,r.code]),[['수정','E1'],['추가','E3'],['파일에서 빠짐','E2']])
   assert.equal(report.details[0].company,'테스트금융')
   assert.equal(report.details[0].detail,'계약서회수: 미회수 → 회수 / 비고: 메모 → (빈칸)')
+  assert.deepEqual(Array.from(report.details[0].edits, change => Array.from(change)),
+    [['계약서회수','미회수','회수'],['비고','메모','']])
+  const exported = load('contract-activity-xlsx').buildArchiveWorkbook(
+    [{name:'신규계약',values:[['고객번호']],widths:[16]}],
+    [{label:'2026.12.12',list:'신규계약',comparison:report}])
+  const historyXml = Buffer.from(require('fflate').unzipSync(exported)['xl/worksheets/sheet2.xml']).toString()
+  assert.match(historyXml, /계약서회수: 미회수 → 회수\n비고: 메모 → \(빈칸\)/)
   assert.equal(report.details[1].detail,'전략팀')
   assert.equal(report.details[2].detail,'채권팀')
   assert.match(compare(old.sheets.contracts, old).title,/첫 파일/)

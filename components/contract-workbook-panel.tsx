@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
+import { ArrowRight, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
 import type { WorkbookHistoryEntry } from "@/lib/contract-activity-xlsx"
@@ -19,22 +19,65 @@ type FileComparison = NonNullable<WorkbookHistoryEntry["comparison"]>
 type ContractChange = FileComparison["details"][number]
 const changeText = ({ label, code, company, detail }: ContractChange) => [label, code, company, detail].filter(Boolean).join(" · ")
 
+type ListRows = Partial<Record<ArchiveKind, Record<string, unknown>[]>>
+const codeKey = (code: unknown) => String(code ?? "").replace(/\s/g, "").toUpperCase()
+
+// File changes are historical. Presence refers to the unfiltered, visible dashboard at lookup time.
+function withCurrentStatus(comparison: FileComparison | undefined, kind: ArchiveKind, lookup: ListRows) {
+  const rows = lookup[kind]
+  if (!rows || !comparison?.details.some(row => row.label === "파일에서 빠짐")) return comparison
+  const codes = new Set(rows.map(row => codeKey(kind === "contracts" ? row.idCode : row.customerId)))
+  return { ...comparison, details: comparison.details.map(row =>
+    row.label === "파일에서 빠짐" && codeKey(row.code)
+      ? { ...row, currentStatus: codes.has(codeKey(row.code)) ? "현재 목록에 있음" : "현재 목록에 없음" }
+      : row) }
+}
+
+const changeTypes = [
+  { label: "추가", icon: Plus, tone: "bg-emerald-50 text-emerald-800" },
+  { label: "수정", icon: Pencil, tone: "bg-blue-50 text-blue-800" },
+  { label: "파일에서 빠짐", icon: Minus, tone: "bg-rose-50 text-rose-800" },
+] as const
+
 function ComparisonPanel({ comparison, heading, kind = "contracts" }: { comparison: FileComparison; heading: string; kind?: ArchiveKind }) {
-  const pending = kind !== "contracts"
-  return <section aria-label={listName(kind) + " 파일 비교"} className="min-w-0 shrink-0 border-b border-slate-200 bg-white text-sm">
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-slate-50 px-4 py-2.5">
-      <h3 className="font-bold text-slate-900">{pending && listName(kind) + " · "}{heading}</h3>
-      <strong className={comparison.details.length ? "text-red-700" : "text-slate-600"}>{comparison.title}</strong>
+  const [filter, setFilter] = useState("")
+  const { details, baseline } = comparison
+  const selected = details.some(row => row.label === filter) ? filter : ""
+  const visible = selected ? details.filter(row => row.label === selected) : details
+  const name = listName(kind)
+  return <section aria-label={name + " 파일 비교"} className="min-w-0 shrink-0 border-b border-slate-200 bg-white text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h3 className="font-bold text-slate-950">{name} 변경 이력</h3>
+        <span className="text-xs text-slate-600">{heading}{baseline && " · " + baseline}</span>
+      </div>
+      {details.length ? <div role="group" aria-label={name + " 변경 유형"} className="flex flex-wrap items-center gap-1.5">
+        {[{ label: "", icon: null, tone: "bg-slate-100 text-slate-800" }, ...changeTypes].map(({ label, icon: Icon, tone }) => {
+          const count = label ? details.filter(row => row.label === label).length : details.length
+          return <button key={label} type="button" aria-pressed={selected === label} disabled={!count}
+            onClick={() => setFilter(selected === label ? "" : label)}
+            className={"inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-semibold tabular-nums enabled:hover:underline aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-current " + (count ? tone : "bg-slate-50 text-slate-500")}>
+            {Icon && <Icon size={13} aria-hidden/>}{label || "전체"} <b className="text-sm">{count}</b>
+          </button>
+        })}
+      </div> : <span className="text-sm font-semibold text-slate-600">{baseline ? "변경 없음" : comparison.title}</span>}
     </div>
-    {!!comparison.details.length && <ul className={`divide-y divide-slate-100 overflow-y-auto overscroll-contain ${pending ? "max-h-28 lg:max-h-36" : "max-h-40"}`}>
-      {comparison.details.map(({ label, code, company, detail }, index) =>
-        <li key={index} className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 break-words px-4 py-1.5 ${pending
-          ? "sm:grid-cols-[6.5rem_6rem_minmax(0,1fr)]"
-          : "md:grid-cols-[6.5rem_7rem_minmax(9rem,1fr)_3fr]"}`}>
-          <span className={"rounded px-2 py-0.5 text-center text-xs font-bold " + (label === "추가" ? "bg-emerald-50 text-emerald-800" : label === "수정" ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>{label}</span>
-          <strong className="text-slate-900">{code}</strong>
-          <span className={`col-span-2 font-medium ${pending ? "sm:col-span-1" : "md:col-span-1"}`}>{company}</span>
-          {detail && <span className={`col-span-2 whitespace-pre-wrap text-slate-700 ${pending ? "sm:col-start-2" : "md:col-span-1"}`}>{detail}</span>}
+    {!!details.length && <ul key={selected} aria-label={name + " " + (selected || "전체") + " 변경 내역"}
+      className="max-h-44 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+      {visible.map(({ label, code, company, detail, edits, currentStatus }, i) =>
+        <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 [overflow-wrap:anywhere] hover:bg-slate-50">
+          <span className={"w-24 shrink-0 rounded py-1 text-center text-xs font-bold " + (changeTypes.find(t => t.label === label)?.tone ?? "bg-slate-100")}>{label}</span>
+          <span className="font-mono text-[13px] font-semibold text-slate-600">{code}</span>
+          <strong className="text-slate-900">{company}</strong>
+          {edits?.length ? <div className="min-w-0 flex-[1_1_16rem] space-y-1">
+            {edits.map(([field, before, after], j) => <div key={j} className="flex flex-wrap items-center gap-x-2 whitespace-pre-wrap">
+              <span className="text-xs font-semibold text-slate-600">{field}</span>
+              <span className="text-slate-500"><span className="sr-only">변경 전 </span>{before || "(빈칸)"}</span>
+              <ArrowRight size={15} aria-hidden className="text-slate-400"/>
+              <strong className="text-blue-800"><span className="sr-only">변경 후 </span>{after || "(빈칸)"}</strong>
+            </div>)}
+          </div> : detail && <span className="whitespace-pre-wrap text-slate-600">{detail}</span>}
+          {currentStatus && <span className={"ml-auto whitespace-nowrap text-xs font-semibold " + (currentStatus === "현재 목록에 있음" ? "text-amber-800" : "text-slate-600")}>{currentStatus}</span>}
         </li>)}
     </ul>}
   </section>
@@ -51,7 +94,7 @@ function PendingChanges({ comparisons, heading }: {
   return <div className="grid shrink-0 gap-px bg-slate-200 lg:grid-flow-col lg:auto-cols-fr">
     {pendingKinds.map(kind => {
       const comparison = comparisons[kind]
-      return comparison && <ComparisonPanel key={kind} kind={kind} heading={heading(kind)} comparison={comparison}/>
+      return comparison && <ComparisonPanel key={kind + heading(kind)} kind={kind} heading={heading(kind)} comparison={comparison}/>
     })}
   </div>
 }
@@ -152,7 +195,7 @@ function matchesRow(row: ArchiveRow, kind: ArchiveKind, owner: string, term: str
   return (!owner || owner === row.owner) && (!term || sheetColumns[kind].some(([key]) => asText(row[key]).toLowerCase().includes(term)))
 }
 
-async function pendingDownload(current: Partial<Record<ArchiveKind, Record<string, unknown>[]>>, ids?: string[], single = false, owner = "", term = "") {
+async function pendingDownload(current: Partial<Record<ArchiveKind, Record<string, unknown>[]>>, ids?: string[], single = false, owner = "", term = "", lookup: ListRows = {}) {
   const { pendingSheet } = await import("@/lib/contract-workbook")
   const { buildWorksheetsXlsx, buildArchiveWorkbook } = await import("@/lib/contract-activity-xlsx")
   const log: WorkbookHistoryEntry[] = []
@@ -181,8 +224,8 @@ async function pendingDownload(current: Partial<Record<ArchiveKind, Record<strin
       const t = await read("termination", a.get(item.id))
       const h = await read("hold", b.get(item.id))
       if (t && h && (t.updatedAt !== h.updatedAt || t.label !== h.label)) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
-      if (t) log.push({ list: listName("termination"), ...t })
-      if (h) log.push({ list: listName("hold"), ...h })
+      if (t) log.push({ list: listName("termination"), ...t, comparison: withCurrentStatus(t.comparison, "termination", lookup) })
+      if (h) log.push({ list: listName("hold"), ...h, comparison: withCurrentStatus(h.comparison, "hold", lookup) })
       sheets.push(pendingSheet(single ? "해지·청구보류" : item.label,
         t?.rows?.filter(row => matchesRow(row, "termination", owner, term)),
         h?.rows?.filter(row => matchesRow(row, "hold", owner, term)),
@@ -193,8 +236,8 @@ async function pendingDownload(current: Partial<Record<ArchiveKind, Record<strin
   saveWorkbook(buildArchiveWorkbook(sheets, log), single ? "해지_청구보류_현재목록.xlsx" : "해지_청구보류_통합.xlsx")
 }
 
-function HistoryGrid({ kind, currentRows, onDelete, busy, onDownloadAll }: {
-  kind: ArchiveKind; currentRows: Partial<Record<ArchiveKind, Record<string, unknown>[]>>
+function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownloadAll }: {
+  kind: ArchiveKind; currentRows: ListRows; lookupRows: ListRows
   onDelete?: (sheet: HistorySheet, list: ArchiveKind) => Promise<void>; busy: boolean
   onDownloadAll: () => Promise<void>
 }) {
@@ -295,6 +338,7 @@ function HistoryGrid({ kind, currentRows, onDelete, busy, onDownloadAll }: {
     </section>
   }
   const compared = kind === "contracts" ? (id ? active : history[0]) : undefined
+  const contractComparison = withCurrentStatus(compared?.comparison, "contracts", lookupRows)
   // The most recent saved sheet can differ by list after a partial upload or sheet removal.
   const pendingSheets = kind === "termination" ? {
     termination: id ? (active?.holdOnly ? undefined : active) : history.find(s => !s.holdOnly),
@@ -322,11 +366,12 @@ function HistoryGrid({ kind, currentRows, onDelete, busy, onDownloadAll }: {
       {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
       {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
       : <>
-        {compared?.comparison && <ComparisonPanel key={compared.id} comparison={compared.comparison}
-          heading={`${id ? "선택한 시트" : "최근 업로드"} ${compared.label} 변경 내역`}/>}
-        {pendingSheets && <PendingChanges
-          comparisons={{ termination: pendingSheets.termination?.comparison, hold: pendingSheets.hold?.comparison }}
-          heading={key => `${id ? "선택한 시트" : "최근 업로드"} ${pendingSheets[key]?.label} 변경 내역`}/>}
+        {compared && contractComparison && <ComparisonPanel key={compared.id} comparison={contractComparison}
+          heading={`${id ? "선택한 시트" : "최근 업로드"} ${compared.label}`}/>}
+        {pendingSheets && <PendingChanges comparisons={{
+          termination: withCurrentStatus(pendingSheets.termination?.comparison, "termination", lookupRows),
+          hold: withCurrentStatus(pendingSheets.hold?.comparison, "hold", lookupRows),
+        }} heading={key => `${id ? "선택한 시트" : "최근 업로드"} ${pendingSheets[key]?.label}`}/>}
         {section(kind, rows.length, visible, id && !active?.holdOnly ? active : undefined)}
         {kind === "termination" && section("hold", holds.length, holdVisible, id ? active?.hold : undefined)}
       </>}
@@ -363,13 +408,14 @@ const workbookActions = [
 ] as const
 
 
-export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows, onPendingSaved, saving }: {
+export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind, currentRows, lookupRows, onPendingSaved, saving }: {
   onPendingSaved: (termination: Record<string, unknown>) => void
   saving: boolean
   canUpload: boolean
   canViewArchives: boolean
   initialKind: "contracts" | "termination"
-  currentRows: Partial<Record<ArchiveKind, Record<string, unknown>[]>>
+  currentRows: ListRows
+  lookupRows: ListRows
 }) {
   const contextTabs = tabs.filter(([key]) => initialKind === "contracts" ? key === "contracts" : key !== "contracts")
   const input = useRef<HTMLInputElement>(null)
@@ -555,7 +601,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     setBusy(true)
     setError("")
     try {
-      if (list !== "contracts") return await pendingDownload(currentRows, ids)
+      if (list !== "contracts") return await pendingDownload(currentRows, ids, false, "", "", lookupRows)
       const { buildArchiveWorkbook } = await import("@/lib/contract-activity-xlsx")
       const log: WorkbookHistoryEntry[] = []
       const title = tabs.find(([key]) => key === list)![1]
@@ -572,7 +618,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
       for (const item of chosen) {
         const sheet = item.rows ? item : (await get(item.id)).sheets[0]
         if (!sheet?.rows || sheet.updatedAt !== item.updatedAt || sheet.label !== item.label) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
-        log.push({ list: title, ...sheet })
+        log.push({ list: title, ...sheet, comparison: withCurrentStatus(sheet.comparison, list, lookupRows) })
         sheets.push(makeSheet(sheet.label, sheet.rows, changesFor(list, sheet)))
       }
       saveWorkbook(buildArchiveWorkbook(sheets, log), title + "_통합.xlsx")
@@ -618,7 +664,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
       {mode === "history" ? <>
         {error && <p role="alert" className="px-4 py-2 text-sm text-rose-700">{error}</p>}
         {notice && <p role="status" className="px-4 py-2 text-sm text-emerald-800">{notice}</p>}
-        <HistoryGrid kind={initialKind} key={initialKind + historyVersion} currentRows={currentRows}
+        <HistoryGrid kind={initialKind} key={initialKind + historyVersion} currentRows={currentRows} lookupRows={lookupRows}
             busy={busy} onDownloadAll={() => download(initialKind)} onDelete={canUpload ? deleteSnapshot : undefined}/>
       </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
@@ -635,10 +681,10 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               <strong>엑셀 파일을 끌어 놓거나 클릭하여 선택</strong>
               <span className="break-all text-slate-600">{file?.name ?? ".xlsx, .xlsm · 최대 3MB · 1개"}</span>
             </button>
-            {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 변경 내역" : "저장한 파일 변경 내역"}/>}
+            {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 미리보기" : "저장한 파일"}/>}
           </div>
           {preview?.comparisons && <PendingChanges comparisons={preview.comparisons}
-            heading={() => file ? "업로드 변경 내역" : "저장한 파일 변경 내역"}/>}
+            heading={() => file ? "업로드 미리보기" : "저장한 파일"}/>}
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview?.dashboardChanges && <section className="border-t border-slate-200 pt-3 text-sm">

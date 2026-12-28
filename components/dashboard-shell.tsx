@@ -10011,6 +10011,7 @@ export function DashboardShell({
                 setHoldReceivedDateFilter("all")
                 setHoldEndDateFilter("all")
               }}
+              lookupRows={view === "contracts" ? { contracts } : { termination: selectedSheet?.items, hold: selectedSheet?.holdItems }}
               currentRows={view === "contracts" ? { contracts: sortedContracts } : { termination: terminationItems, hold: filteredHoldItems }} />
           )}
           {view === "contracts" && (
