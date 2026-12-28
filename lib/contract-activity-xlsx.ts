@@ -46,7 +46,32 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
   return buildWorksheetsXlsx(sheets)
 }
 
-export function buildWorksheetsXlsx(sheets: { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[] }[]) {
+type Worksheet = { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[] }
+export type WorkbookHistoryEntry = {
+  list: string
+  label: string
+  comparison?: { title: string; details: { label: string; code?: string; company?: string; detail?: string }[] }
+  cancellations?: { code: string; company: string; department: string }[]
+}
+
+export function buildArchiveWorkbook(sheets: Worksheet[], history: WorkbookHistoryEntry[]) {
+  if (!history.length) return buildWorksheetsXlsx(sheets)
+  const values = [["업로드 시트", "목록", "변경 구분", "고객번호", "고객사", "부서 · 변경 전후"]]
+  for (const { list, label, comparison, cancellations } of history) {
+    if (!comparison) throw new Error("변경 이력을 불러오지 못했습니다. 새로고침 후 다시 내려받아 주세요.")
+    values.push([label, list, "비교 요약", "", "", comparison.title])
+    for (const row of comparison.details) {
+      values.push([label, list, row.label, row.code ?? "", row.company ?? "", row.detail ?? ""])
+    }
+    for (const row of cancellations ?? []) {
+      values.push([label, list, "대시보드에서 제거", row.code, row.company, row.department])
+    }
+  }
+  const log = { name: "변경 이력", values, widths: [22, 14, 24, 16, 30, 90], headers: [1] }
+  return buildWorksheetsXlsx([sheets[0], log, ...sheets.slice(1)])
+}
+
+export function buildWorksheetsXlsx(sheets: Worksheet[]) {
   const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [], headers = [] }, index) => {
     const alertColumn = String.fromCharCode(66 + widths.length)
     const sheetRows = Array.from({ length: Math.max(values.length, changes.length) }, (_, i) => {
@@ -57,7 +82,7 @@ export function buildWorksheetsXlsx(sheets: { name: string; values: string[][]; 
       return `<row r="${n}">${normal}${changes[i] ? cell(alertColumn, changes[i], 1) : ""}</row>`
     }).join("")
     const layout = changes.length ? [...widths, 3, 68] : widths
-    const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData>${headers.length ? "" : `<autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/>`}</worksheet>`
+    const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData>${headers.length > 1 ? "" : `<autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/>`}</worksheet>`
     return [`xl/worksheets/sheet${index + 1}.xml`, xml]
   }))
   const parts = Object.keys(worksheetParts)

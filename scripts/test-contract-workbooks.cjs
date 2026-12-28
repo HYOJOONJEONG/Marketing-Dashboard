@@ -133,6 +133,37 @@ test('multi-sheet download keeps red notices outside the current import range', 
   assert.equal(parseContractWorkbook(data).termination.length, 1)
 })
 
+test('archive export keeps a filterable change log, dated sheets and a clean current import', () => {
+  const { buildArchiveWorkbook } = load('contract-activity-xlsx')
+  const { pendingSheet } = load('contract-workbook')
+  const { pendingComparisons } = load('contract-snapshot-plan')
+  const previous = buildContractSnapshotPlan({}, {
+    termination:[row('E1'),row('E2')],hold:[row('H1',{endDate:'2027-01'})],
+  },meta,user,[]).snapshot
+  const current = {termination:[row('E2'),row('E3')],hold:[row('H1',{endDate:'2027-02'})]}
+  const comparison = pendingComparisons([previous],current)
+  const label = '2026.12.18 (2)'
+  const file = buildArchiveWorkbook([
+    pendingSheet('해지·청구보류',current.termination,current.hold),
+    pendingSheet(label,current.termination,current.hold,['추가 · E3','파일에서 빠짐 · E1']),
+    pendingSheet('2026.12.18 (1)',previous.sheets.termination,previous.sheets.hold),
+  ],[
+    {list:'해지',label,comparison:comparison.termination,cancellations:[row('E1')]},
+    {list:'청구보류',label,comparison:comparison.hold},
+    {list:'해지',label:'2026.12.18 (1)',comparison:{title:'첫 파일',details:[]}},
+  ])
+  const files = require('fflate').unzipSync(file)
+  const xml = key => Buffer.from(files['xl/'+key+'.xml']).toString()
+  assert.match(xml('workbook'),/해지·청구보류.*변경 이력.*2026\.12\.18 \(2\).*2026\.12\.18 \(1\)/)
+  const log = xml('worksheets/sheet2')
+  assert.match(log,/추가.*E3.*파일에서 빠짐.*E1.*대시보드에서 제거.*E1/)
+  assert.match(log,/청구보류.*수정.*H1.*종료일: 2027-01 → 2027-02.*첫 파일.*autoFilter/)
+  assert.match(xml('worksheets/sheet3'),/추가 · E3.*파일에서 빠짐 · E1/)
+  const parsed = parseContractWorkbook(file)
+  assert.deepEqual(Array.from(parsed.termination,r=>r.code),['E2','E3'])
+  assert.deepEqual(Array.from(parsed.hold,r=>r.code),['H1'])
+})
+
 test('snapshot weeks use Korean Monday boundaries and the correct week-year', () => {
   assert.equal(snapshotWeek('2026-12-06T14:59:59Z').key, '2026-11-30')
   assert.equal(snapshotWeek('2026-12-06T15:00:00Z').label, '2026년 50주차 (12.7 ~ 12.13)')
