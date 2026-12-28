@@ -232,6 +232,54 @@ test('Seoul dates number repeated uploads and stacked tables import only current
   assert.equal(parsed.hold[0].endDate, '2027-02-28')
 })
 
+test('new contract file comparison uses the preceding Excel sheet and distinguishes actual dashboard changes', () => {
+  const { contractComparisons, contractChangeDetails } = load('contract-snapshot-plan')
+  const make = (id, hour, contracts) => buildContractSnapshotPlan({}, { contracts },
+    { ...meta, id, at: '2026-12-11T0'+hour+':00:00Z' }, user, []).snapshot
+  const old = make('old', 1, [row('E1',{status:'미회수',note:'메모'}), row('E2',{department:'채권팀'}), row('E4')])
+  const incoming = [row('E4'), row('E1',{status:'회수'}), row('E3',{department:'전략팀'})]
+  const next = make('new', 4, incoming)
+  const history = [old, { ...make('deleted', 3, [row('X')]), deletedAt:meta.at }, next,
+    buildContractSnapshotPlan({}, {hold:[row('Y')]}, { ...meta, at:'2026-12-11T02:00:00Z' }, user, []).snapshot]
+  const before = JSON.stringify(history)
+  const compare = contractComparisons(history)
+  const report = compare(incoming, next)
+  assert.match(report.title,/2026\.12\.11 \(1\).*추가 1건 · 수정 1건 · 파일에서 빠짐 1건/)
+  assert.deepEqual(Array.from(report.details,r=>[r.label,r.code]),[['수정','E1'],['추가','E3'],['파일에서 빠짐','E2']])
+  assert.equal(report.details[0].company,'테스트금융')
+  assert.equal(report.details[0].detail,'계약서회수: 미회수 → 회수 / 비고: 메모 → (빈칸)')
+  assert.equal(report.details[1].detail,'전략팀')
+  assert.equal(report.details[2].detail,'채권팀')
+  assert.match(compare(old.sheets.contracts, old).title,/첫 파일/)
+  assert.match(compare([row(' e 3 ',{department:'전략팀'}), incoming[1], incoming[0]]).title,/\(2\).*변경 없음/)
+  assert.match(compare(incoming, old, true).title,/교체 전/)
+  const live = [{id:'1',idCode:'E1',companyName:'테스트금융',documentStatus:'미회수',note:'메모'}]
+  const plan = buildContractSnapshotPlan({contracts:live}, {contracts:incoming}, meta, user, [])
+  const applied = contractChangeDetails(auditList('contracts',live,plan.contracts))
+  assert.ok(applied.some(s=>s.detail?.includes('미회수 → 회수')))
+  assert.ok(!applied.some(s=>s.detail?.includes('비고')))
+  assert.equal(JSON.stringify(history),before)
+  const {unzipSync,strFromU8}=require('fflate')
+  const data = buildWorksheetsXlsx([{name:'신규',widths:[18],values:[['ID']],changes:[report.title,...report.details.map(r=>[r.label,r.code,r.company,r.detail].join(" · "))]}])
+  const xml = strFromU8(unzipSync(data)['xl/worksheets/sheet1.xml'])
+  assert.match(xml,/r="C2"[^>]*s="1"[^>]*>.*미회수 → 회수/)
+})
+
+test('new contract comparison restricts both versions to visible owners', () => {
+  const { contractComparisons } = load('contract-snapshot-plan')
+  const contracts = [row('E1',{owner:'가'}),row('E2',{owner:'나',note:'비공개'})]
+  const old = buildContractSnapshotPlan({}, {contracts}, meta, user, []).snapshot
+  const compare = contractComparisons([old],new Set(['가']))
+  const result = compare([row('E1',{owner:'가',note:'공개'}),row('E3',{owner:'나'})])
+  assert.equal(result.details.length,1)
+  assert.equal(result.details[0].code,'E1')
+  assert.equal(result.details[0].detail,'비고: (빈칸) → 공개')
+  assert.doesNotMatch(JSON.stringify(result),/비공개|E2|E3/)
+  const transfer = compare([row('E1',{owner:'나'}),row('E2',{owner:'가'})])
+  assert.equal(transfer.details.length,0)
+  assert.match(transfer.title,/변경 없음/)
+})
+
 test('compare adjacent visible sheets once, excluding approvals and owner transfers', () => {
   const { archiveDifferences } = load('contract-snapshot-plan')
   const make = (day, codes) => buildContractSnapshotPlan({}, { termination: codes.map(code => row(code, { owner: day })) },

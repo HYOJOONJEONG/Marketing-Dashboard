@@ -6,7 +6,7 @@ import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { sheetLabels } from "@/lib/contract-snapshot-weeks"
 import { archiveKinds, WorkbookRowError, parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
 import { auditList, failedBatch, listNames, type AuditLine, type AuditMeta } from "@/lib/workbook-audit"
-import { archiveDifferences, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
+import { archiveDifferences, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, recordWorkbookFailure, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -67,6 +67,7 @@ export async function GET(request: Request) {
       const id = params.get("id")
       const snapshots = await readContractUploadSnapshots()
       const changes = archiveDifferences(snapshots, kind)
+      const compare = kind === "contracts" ? contractComparisons(snapshots, scope === "all" ? undefined : allowed) : null
       const labels = sheetLabels(snapshots.filter(s => !s.deletedAt && (kind === "contracts"
         ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")))
       const history = snapshots.filter(item =>
@@ -78,12 +79,13 @@ export async function GET(request: Request) {
       const sheets = history.map((item, index) => {
         const rows = scope === "all" ? item.sheets[kind] : item.sheets[kind].filter(row => allowed.has(row.owner.trim()))
         const cancellations = item.cancellations?.filter(row => row.kind === kind && (scope === "all" || allowed.has(row.owner.trim())))
-        const bytes = budget > 0 ? Buffer.byteLength(JSON.stringify(rows)) : Infinity
+        const comparison = compare && (index === 0 || budget > 0) ? compare(item.sheets.contracts, item) : undefined
+        const bytes = budget > 0 ? Buffer.byteLength(JSON.stringify({ rows, comparison })) : Infinity
         const include = index === 0 || bytes <= budget
         if (include) budget -= bytes
         const differences = changes.get(item.id)?.filter(row => scope === "all" || allowed.has(row.owner.trim()))
         const paired = kind !== "contracts" && item.sources.termination === "excel" && item.sources.hold === "excel"
-        return { id: item.id, paired, label: labels.get(item.id), at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
+        return { id: item.id, paired, comparison: include ? comparison : undefined, label: labels.get(item.id), at: item.at, updatedAt: item.updatedAt, cancellations, differences, count: rows.length, rows: include ? rows : undefined }
       })
       return json({ sheets, scope })
     } catch {
@@ -199,11 +201,13 @@ export async function POST(request: Request) {
       const replacement = replaceArchiveSnapshot(existing, upload, { at: new Date().toISOString(), actor: user.name, filename: file.name.slice(0, 160) })
       lines = archiveKinds.flatMap(key => upload[key]?.length ? auditList(key,
         existing.sources[key] === "excel" ? existing.sheets[key] : [], replacement.sheets[key]) : [])
-      if (mode === "replace-preview") return json({ revision, snapshot: snapshotSummary(replacement) })
+      const comparison = upload.contracts?.length && existing.sources.contracts === "excel"
+        ? contractComparisons(current.snapshots)(replacement.sheets.contracts, existing, true) : undefined
+      if (mode === "replace-preview") return json({ revision, snapshot: snapshotSummary(replacement), comparison })
       if (form?.get("revision") !== revision || !await commitContractUpload(current, replacement, undefined, undefined, true, undefined, { ...meta, lines })) {
         return fail("미리보기 이후 목록이 바뀌었습니다. 다시 확인해주세요.", 409)
       }
-      return json({ snapshot: snapshotSummary(replacement) })
+      return json({ snapshot: snapshotSummary(replacement), comparison })
     }
     const id = randomUUID()
     const plan = buildContractSnapshotPlan(current.state, upload, {
@@ -242,7 +246,11 @@ export async function POST(request: Request) {
     if (removals.length) plan.contracts = plan.contracts.filter(row => !cancelled.has(String(row.id).trim()))
     lines = auditList("contracts", Array.isArray(current.state.contracts) ? current.state.contracts : [], plan.contracts, plan.issues)
     if (mode === "preview" && plan.summary.conflicts.length) await validationFailure(meta, lines)
-    if (mode === "preview") return json({ revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
+    const report = {
+      comparison: contractComparisons(current.snapshots)(plan.snapshot.sheets.contracts),
+      dashboardChanges: contractChangeDetails(lines),
+    }
+    if (mode === "preview") return json({ ...report, revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return fail("미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요.", 409)
     if (plan.summary.conflicts.length) return fail("서로 다른 회사의 같은 고객번호를 먼저 확인해주세요.", 409)
     const changed = plan.summary.added + plan.summary.updated + removals.length > 0
@@ -252,7 +260,7 @@ export async function POST(request: Request) {
     const annual = carryRows.length && current.annual ? appendCarryovers(current.annual, carryRows, plan.snapshot.at) : undefined
     const written = await commitContractUpload(current, plan.snapshot, changed ? plan.contracts : undefined, annual, false, undefined, { ...meta, lines })
     if (!written) return fail("다른 사용자가 목록을 저장했습니다. 다시 미리보기로 확인해주세요.", 409)
-    return json({ summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carried: carryRows.length })
+    return json({ ...report, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), carried: carryRows.length })
   } catch (error) {
     const detail = error instanceof Error ? error.message : ""
     console.error("contract_workbook_save_failed", detail)

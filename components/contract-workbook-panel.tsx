@@ -14,7 +14,31 @@ const date = new Intl.DateTimeFormat("ko-KR", { dateStyle: "short", timeZone: "A
 const fields = ["고객번호", "회사명", "부서", "업종", "계약월·일자", "담당자", "상태", "대체여부", "비고"]
 const extraFields = { contracts: [], termination: ["접수일", "위약금"], hold: ["접수일", "종료월"] }
 const button = "inline-flex min-h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+type ContractChange = { label: string; code?: string; company?: string; detail?: string }
+type FileComparison = { title: string; details: ContractChange[] }
+const changeText = ({ label, code, company, detail }: ContractChange) => [label, code, company, detail].filter(Boolean).join(" · ")
+
+function ComparisonPanel({ comparison, heading }: { comparison: FileComparison; heading: string }) {
+  return <section aria-label="신규계약 파일 비교" className="min-w-0 border-b border-slate-200 bg-white text-sm">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-slate-50 px-4 py-2.5">
+      <h3 className="font-bold text-slate-900">{heading}</h3>
+      <strong className={comparison.details.length ? "text-red-700" : "text-slate-600"}>{comparison.title}</strong>
+    </div>
+    {!!comparison.details.length && <ul className="max-h-40 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+      {comparison.details.map(({ label, code, company, detail }, index) =>
+        <li key={index} className="grid grid-cols-[6.5rem_1fr] items-baseline gap-x-3 gap-y-1 break-words px-4 py-1.5 md:grid-cols-[6.5rem_7rem_minmax(9rem,1fr)_3fr]">
+          <span className={"rounded px-2 py-0.5 text-center text-xs font-bold " + (label === "추가" ? "bg-emerald-50 text-emerald-800" : label === "수정" ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>{label}</span>
+          <strong className="text-slate-900">{code}</strong>
+          <span className="col-span-2 font-medium md:col-span-1">{company}</span>
+          <span className="col-span-2 whitespace-pre-wrap text-slate-700 md:col-span-1">{detail}</span>
+        </li>)}
+    </ul>}
+  </section>
+}
+
 type Preview = {
+  comparison?: FileComparison
+  dashboardChanges?: ContractChange[]
   revision: string
   candidates?: ContractSnapshot["cancellations"]
   canRemove?: boolean
@@ -27,12 +51,16 @@ type Preview = {
   carried?: number
 }
 
-function changesFor(kind: ArchiveKind, sheet: Pick<SnapshotSummary, "cancellations" | "differences">) {
+function changesFor(kind: ArchiveKind, sheet: Pick<SnapshotSummary, "cancellations" | "differences"> & { comparison?: FileComparison }) {
   const label = kind === "contracts" ? "신규취소" : kind === "termination" ? "해지취소" : "청구보류 해제"
   const section = (title: string, rows: SnapshotSummary["differences"]) => {
     const matches = rows?.filter(row => row.kind === kind) ?? []
     return matches.length ? [`변경사항 (${title}) · ${matches.length}건`,
       ...matches.map(r => [r.code, r.company, r.department].filter(Boolean).join(" · "))] : []
+  }
+  const { comparison } = sheet
+  if (kind === "contracts" && comparison) {
+    return [comparison.title, ...comparison.details.map(changeText), ...section("대시보드에서 제거", sheet.cancellations)]
   }
   return [...section(label + "건", sheet.cancellations), ...section(label + " 후보", sheet.differences)]
 }
@@ -63,7 +91,7 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
 
 const rowKey = (row: { kind: ArchiveKind; id: string }) => row.kind + ":" + row.id
 const listName = (kind: ArchiveKind) => tabs.find(([key]) => key === kind)![1]
-type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { paired: boolean; label: string; count: number; rows?: ArchiveRow[] }
+type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { comparison?: FileComparison; paired: boolean; label: string; count: number; rows?: ArchiveRow[] }
 type GridSheet = HistorySheet & { hold?: HistorySheet; holdOnly?: boolean }
 
 function combineHistory(terminations: HistorySheet[], holds: HistorySheet[]): GridSheet[] {
@@ -212,13 +240,13 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
   function section(list: ArchiveKind, total: number, visible: typeof holdVisible, sheet?: HistorySheet) {
     const columns = sheetColumns[list]
     const missing = !!id && !sheet
-    const changes = sheet ? changesFor(list, sheet) : []
+    const changes = sheet ? changesFor(list, sheet.comparison ? { cancellations: sheet.cancellations } : sheet) : []
     return <section aria-label={listName(list)} className={missing ? "shrink-0" : "flex min-h-40 flex-1 flex-col"}>
       <div className="flex shrink-0 items-center gap-3 border-y bg-slate-50 px-4 py-2 text-sm">
         <strong>{listName(list)}</strong>
         <span className="text-slate-600">{id && (scope === "own" ? "본인 담당 · " : scope === "team" ? "팀 담당 · " : "")}
           {missing ? "저장된 시트 없음" : `${visible.length} / ${total}건`}</span>
-        <div className="ml-auto max-h-16 overflow-auto text-right font-semibold text-red-700">
+        <div className="ml-auto max-h-24 min-w-0 overflow-auto whitespace-pre-wrap break-words text-right font-semibold text-red-700">
           {changes.map((line,i) => <div key={i}>{line}</div>)}
         </div>
         {sheet && onDelete && <button type="button" aria-label={listName(list)+" 시트 삭제"}
@@ -240,6 +268,7 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
       </div>}
     </section>
   }
+  const compared = kind === "contracts" ? (id ? active : history[0]) : undefined
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
       <strong>{!id ? "현재 목록" : active?.id === id && active.label}</strong>
@@ -259,6 +288,8 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
       {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
       {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
       : <>
+        {compared?.comparison && <ComparisonPanel key={compared.id} comparison={compared.comparison}
+          heading={`${id ? "선택한 시트" : "최근 업로드"} ${compared.label} 변경 내역`}/>}
         {section(kind, rows.length, visible, id && !active?.holdOnly ? active : undefined)}
         {kind === "termination" && section("hold", holds.length, holdVisible, id ? active?.hold : undefined)}
       </>}
@@ -418,16 +449,15 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     }
     try {
       const result = await responseData<Preview>(await fetch(endpoint, { method: "POST", body: form }))
-      if (mode === "preview") setPreview(result)
-      else {
+      setPreview(result)
+      if (mode === "commit") {
         setSnapshots(prev => [result.snapshot, ...prev.filter(item => item.id !== result.snapshot.id)])
         setSelected(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== result.snapshot.id)))
-        setPreview(null)
         setFile(null)
         if (result.termination) onPendingSaved(result.termination)
         setNotice(result.summary?.counts ? `반영 완료 · 해지 ${result.summary.counts.termination.total}건 · 청구보류 ${result.summary.counts.hold.total}건 · 제외 ${result.summary.skipped?.length ?? 0}건`
           : replacement ? "스냅샷을 교체했습니다. 기존 계약과 유형분석은 변경되지 않았습니다."
-          : `신규 ${result.summary.added}건 추가, ${result.summary.updated}건 갱신 · 유형분석 이월 ${result.carried ?? 0}건 · 스냅샷 저장 완료`)
+          : `대시보드 반영 완료 · 추가 ${result.summary.added}건 · 수정 ${result.summary.updated}건 · 제거 ${result.snapshot.cancellations?.length ?? 0}건 · 유형분석 이월 ${result.carried ?? 0}건 · 스냅샷 저장 완료`)
         setReplacement(null)
       }
     } catch (reason) {
@@ -538,7 +568,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 text-sm font-medium text-slate-600 hover:text-slate-950 disabled:opacity-50 aria-pressed:bg-white aria-pressed:text-emerald-800 aria-pressed:shadow-sm sm:flex-none sm:gap-2 sm:px-5"
               onClick={() => {
                 if (mode === action) return
-                if (action === "upload") { setReplacement(null); setPreview(null); setFile(null) }
+                if (action === "upload") { setNotice(""); setReplacement(null); setPreview(null); setFile(null) }
                 setError("")
                 setMode(action)
               }}>
@@ -556,7 +586,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
           {replacement && <p className="break-all text-sm font-medium">스냅샷 교체: {replacement.filename}</p>}
-          <div className="flex flex-wrap items-center gap-3 text-sm">
+          <div className={preview?.comparison ? "grid gap-3 text-sm lg:grid-cols-[minmax(16rem,1fr)_2fr]" : "text-sm"}>
             <input ref={input} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={event => {
               const files = Array.from(event.target.files ?? [])
               event.target.value = ""
@@ -567,12 +597,20 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               <strong>엑셀 파일을 끌어 놓거나 클릭하여 선택</strong>
               <span className="break-all text-slate-600">{file?.name ?? ".xlsx, .xlsm · 최대 3MB · 1개"}</span>
             </button>
+            {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 변경 내역" : "저장한 파일 변경 내역"}/>}
           </div>
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
+          {preview?.dashboardChanges && <section className="border-t border-slate-200 pt-3 text-sm">
+            <h3 className="font-bold">{file ? "대시보드 반영 예정" : "대시보드 반영 결과"} · 추가 {preview.summary.added}건 · 수정 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</h3>
+            {!!preview.dashboardChanges.length && <ul className="mt-1 max-h-36 divide-y divide-slate-100 overflow-y-auto overscroll-contain text-slate-700">
+              {preview.dashboardChanges.map((detail, i) => <li className="whitespace-pre-wrap break-words py-1" key={i}>{changeText(detail)}</li>)}
+            </ul>}
+            {file && <p className="mt-1 text-slate-600">기존 계약의 권유자와 엑셀에서 비운 항목은 대시보드에서 그대로 유지됩니다.</p>}
+          </section>}
           {preview && file && <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
             {!!preview.candidates?.length && <fieldset className="rounded-md border border-rose-200 bg-rose-50 p-3" disabled={busy || !preview.canRemove}>
-              <legend className="font-bold text-rose-800">엑셀에서 빠진 {preview.candidates.length}건 · 대시보드에서도 제거할까요?</legend>
+              <legend className="font-bold text-rose-800">현재 목록에만 있는 {preview.candidates.length}건 · 대시보드에서도 제거할까요?</legend>
               <p>{preview.canRemove ? "선택한 건만 제거합니다. 수동으로 등록한 건도 포함될 수 있습니다." : "삭제 권한이 없어 모두 유지됩니다."}</p>
               <div className="mt-2 max-h-52 overflow-y-auto">
                 {preview.candidates.map(row => <label key={rowKey(row)} className="flex min-h-9 items-center gap-2 border-t border-rose-100">
@@ -585,7 +623,6 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
               </div>
               <strong className="text-rose-700">제거 {cancelIds.length}건 · 유지 {preview.candidates.length - cancelIds.length}건</strong>
             </fieldset>}
-            {!replacement && !preview.summary.counts && <p className="font-semibold">신규 추가 {preview.summary.added}건 · 갱신 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</p>}
             <p>{contextTabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
             {replacement && <p>스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>}
             {preview.summary?.counts && <>
