@@ -269,7 +269,7 @@ test('new contract comparison restricts both versions to visible owners', () => 
   const { contractComparisons } = load('contract-snapshot-plan')
   const contracts = [row('E1',{owner:'가'}),row('E2',{owner:'나',note:'비공개'})]
   const old = buildContractSnapshotPlan({}, {contracts}, meta, user, []).snapshot
-  const compare = contractComparisons([old],new Set(['가']))
+  const compare = contractComparisons([old],'contracts',new Set(['가']))
   const result = compare([row('E1',{owner:'가',note:'공개'}),row('E3',{owner:'나'})])
   assert.equal(result.details.length,1)
   assert.equal(result.details[0].code,'E1')
@@ -278,6 +278,41 @@ test('new contract comparison restricts both versions to visible owners', () => 
   const transfer = compare([row('E1',{owner:'나'}),row('E2',{owner:'가'})])
   assert.equal(transfer.details.length,0)
   assert.match(transfer.title,/변경 없음/)
+})
+
+test('pending files compare by list with shared date labels, even across single-list and deleted sheets', () => {
+  const { contractComparisons, pendingComparisons } = load('contract-snapshot-plan')
+  const make = (hour, upload) => buildContractSnapshotPlan({}, upload,
+    {...meta,id:'s'+hour,at:'2026-12-11T0'+hour+':00:00Z'},user,[]).snapshot
+  const t = row('E1',{owner:'가',month:'2027-01-31',penalty:'1000',reason:'만료',memo:'확인'})
+  const h = row('E2',{month:'2027-01',endDate:'2027-02',memo:'메모'})
+  const base = make(1,{termination:[t,row('E3')],hold:[row('E8')]})
+  const onlyHold = make(2,{hold:[h,row('E4')]})
+  const removed = removeArchiveSheet(make(3,{termination:[row('E7')]}),'termination',meta.at,meta.actor)
+  const history = [removed,onlyHold,base,make(4,{contracts:[row('E9')]})]
+  const incoming = {
+    termination:[{...t,month:'2027-02-28',penalty:'0',reason:'퇴사',memo:''},row('E5')],
+    hold:[{...h,month:'2027-02',endDate:'2027-03',memo:'연장'},row('E6')],
+  }
+  const before = JSON.stringify(history)
+  const changes = pendingComparisons(history,incoming)
+  assert.match(changes.termination.title,/2026\.12\.11 \(1\).*추가 1건 · 수정 1건 · 파일에서 빠짐 1건/)
+  assert.match(changes.hold.title,/2026\.12\.11 \(2\).*추가 1건 · 수정 1건 · 파일에서 빠짐 1건/)
+  assert.deepEqual(Array.from(changes.termination.details,v=>v.code),['E1','E5','E3'])
+  assert.deepEqual(Array.from(changes.hold.details,v=>v.code),['E2','E6','E4'])
+  assert.match(changes.termination.details[0].detail,/해지일: 2027-01-31 → 2027-02-28.*위약금: 1000 → 0.*사유: 만료 → 퇴사.*비고: 확인 → \(빈칸\)/)
+  assert.match(changes.hold.details[0].detail,/시작일: 2027-01 → 2027-02.*종료일: 2027-02 → 2027-03.*비고: 메모 → 연장/)
+  const next = make(5,incoming)
+  for (const kind of ['termination','hold']) {
+    const compare = contractComparisons([next,...history],kind)
+    assert.deepEqual(compare(next.sheets[kind],next),changes[kind])
+    assert.match(compare([...incoming[kind]].reverse()).title,/변경 없음/)
+    assert.match(compare(base.sheets[kind],base).title,/첫 파일/)
+  }
+  const partial = pendingComparisons(history,{termination:[t]},base)
+  assert.equal(partial.hold,undefined)
+  assert.match(partial.termination.title,/교체 전/)
+  assert.equal(JSON.stringify(history),before)
 })
 
 test('compare adjacent visible sheets once, excluding approvals and owner transfers', () => {

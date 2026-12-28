@@ -18,25 +18,45 @@ type ContractChange = { label: string; code?: string; company?: string; detail?:
 type FileComparison = { title: string; details: ContractChange[] }
 const changeText = ({ label, code, company, detail }: ContractChange) => [label, code, company, detail].filter(Boolean).join(" · ")
 
-function ComparisonPanel({ comparison, heading }: { comparison: FileComparison; heading: string }) {
-  return <section aria-label="신규계약 파일 비교" className="min-w-0 border-b border-slate-200 bg-white text-sm">
+function ComparisonPanel({ comparison, heading, kind = "contracts" }: { comparison: FileComparison; heading: string; kind?: ArchiveKind }) {
+  const pending = kind !== "contracts"
+  return <section aria-label={listName(kind) + " 파일 비교"} className="min-w-0 shrink-0 border-b border-slate-200 bg-white text-sm">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-slate-50 px-4 py-2.5">
-      <h3 className="font-bold text-slate-900">{heading}</h3>
+      <h3 className="font-bold text-slate-900">{pending && listName(kind) + " · "}{heading}</h3>
       <strong className={comparison.details.length ? "text-red-700" : "text-slate-600"}>{comparison.title}</strong>
     </div>
-    {!!comparison.details.length && <ul className="max-h-40 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+    {!!comparison.details.length && <ul className={`divide-y divide-slate-100 overflow-y-auto overscroll-contain ${pending ? "max-h-28 lg:max-h-36" : "max-h-40"}`}>
       {comparison.details.map(({ label, code, company, detail }, index) =>
-        <li key={index} className="grid grid-cols-[6.5rem_1fr] items-baseline gap-x-3 gap-y-1 break-words px-4 py-1.5 md:grid-cols-[6.5rem_7rem_minmax(9rem,1fr)_3fr]">
+        <li key={index} className={`grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 break-words px-4 py-1.5 ${pending
+          ? "sm:grid-cols-[6.5rem_6rem_minmax(0,1fr)]"
+          : "md:grid-cols-[6.5rem_7rem_minmax(9rem,1fr)_3fr]"}`}>
           <span className={"rounded px-2 py-0.5 text-center text-xs font-bold " + (label === "추가" ? "bg-emerald-50 text-emerald-800" : label === "수정" ? "bg-blue-50 text-blue-800" : "bg-red-50 text-red-800")}>{label}</span>
           <strong className="text-slate-900">{code}</strong>
-          <span className="col-span-2 font-medium md:col-span-1">{company}</span>
-          <span className="col-span-2 whitespace-pre-wrap text-slate-700 md:col-span-1">{detail}</span>
+          <span className={`col-span-2 font-medium ${pending ? "sm:col-span-1" : "md:col-span-1"}`}>{company}</span>
+          {detail && <span className={`col-span-2 whitespace-pre-wrap text-slate-700 ${pending ? "sm:col-start-2" : "md:col-span-1"}`}>{detail}</span>}
         </li>)}
     </ul>}
   </section>
 }
 
+const pendingKinds = ["termination", "hold"] as const
+type PendingComparisons = Partial<Record<typeof pendingKinds[number], FileComparison>>
+
+function PendingChanges({ comparisons, heading }: {
+  comparisons: PendingComparisons
+  heading: (kind: typeof pendingKinds[number]) => string
+}) {
+  if (!comparisons.termination && !comparisons.hold) return null
+  return <div className="grid shrink-0 gap-px bg-slate-200 lg:grid-flow-col lg:auto-cols-fr">
+    {pendingKinds.map(kind => {
+      const comparison = comparisons[kind]
+      return comparison && <ComparisonPanel key={kind} kind={kind} heading={heading(kind)} comparison={comparison}/>
+    })}
+  </div>
+}
+
 type Preview = {
+  comparisons?: PendingComparisons
   comparison?: FileComparison
   dashboardChanges?: ContractChange[]
   revision: string
@@ -59,8 +79,9 @@ function changesFor(kind: ArchiveKind, sheet: Pick<SnapshotSummary, "cancellatio
       ...matches.map(r => [r.code, r.company, r.department].filter(Boolean).join(" · "))] : []
   }
   const { comparison } = sheet
-  if (kind === "contracts" && comparison) {
-    return [comparison.title, ...comparison.details.map(changeText), ...section("대시보드에서 제거", sheet.cancellations)]
+  if (comparison) {
+    const title = kind === "contracts" ? comparison.title : `[${listName(kind)}] ${comparison.title}`
+    return [title, ...comparison.details.map(changeText), ...section(listName(kind) + " 대시보드에서 제거", sheet.cancellations)]
   }
   return [...section(label + "건", sheet.cancellations), ...section(label + " 후보", sheet.differences)]
 }
@@ -269,6 +290,11 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
     </section>
   }
   const compared = kind === "contracts" ? (id ? active : history[0]) : undefined
+  // The most recent saved sheet can differ by list after a partial upload or sheet removal.
+  const pendingSheets = kind === "termination" ? {
+    termination: id ? (active?.holdOnly ? undefined : active) : history.find(s => !s.holdOnly),
+    hold: id ? active?.hold : history.find(s => s.hold)?.hold,
+  } : undefined
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
       <strong>{!id ? "현재 목록" : active?.id === id && active.label}</strong>
@@ -290,6 +316,9 @@ function HistoryGrid({ kind, currentRows, onDelete, busy }: {
       : <>
         {compared?.comparison && <ComparisonPanel key={compared.id} comparison={compared.comparison}
           heading={`${id ? "선택한 시트" : "최근 업로드"} ${compared.label} 변경 내역`}/>}
+        {pendingSheets && <PendingChanges
+          comparisons={{ termination: pendingSheets.termination?.comparison, hold: pendingSheets.hold?.comparison }}
+          heading={key => `${id ? "선택한 시트" : "최근 업로드"} ${pendingSheets[key]?.label} 변경 내역`}/>}
         {section(kind, rows.length, visible, id && !active?.holdOnly ? active : undefined)}
         {kind === "termination" && section("hold", holds.length, holdVisible, id ? active?.hold : undefined)}
       </>}
@@ -599,6 +628,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             </button>
             {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 변경 내역" : "저장한 파일 변경 내역"}/>}
           </div>
+          {preview?.comparisons && <PendingChanges comparisons={preview.comparisons}
+            heading={() => file ? "업로드 변경 내역" : "저장한 파일 변경 내역"}/>}
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview?.dashboardChanges && <section className="border-t border-slate-200 pt-3 text-sm">
@@ -626,12 +657,13 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             <p>{contextTabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>
             {replacement && <p>스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>}
             {preview.summary?.counts && <>
-              {(["termination", "hold"] as const).map(key => {
+              <h3 className="font-bold">대시보드 반영 예정</h3>
+              {pendingKinds.map(key => {
                 const count = preview.summary.counts![key]
                 const removed = preview.candidates?.filter(row => row.kind === key && cancelIds.includes(rowKey(row))).length ?? 0
-                return <p key={key}>{listName(key)} 추가 {count.added} · 갱신 {count.updated} · 동일 {count.unchanged} · 제거 {removed} · 반영 후 총 {count.total - removed}건</p>
+                return <p key={key}>{listName(key)} 추가 {count.added} · 수정 {count.updated} · 동일 {count.unchanged} · 제거 {removed} · 반영 후 총 {count.total - removed}건</p>
               })}
-              <p>기존 행은 삭제하지 않습니다. 해지확정은 별도 처리합니다.</p>
+              <p>선택한 건만 제거합니다. 해지확정은 별도 처리합니다.</p>
               {!!preview.summary.skipped?.length && <p className="text-amber-800">타 목록·확정·보류 해제 이력으로 제외: {preview.summary.skipped.join(", ")}</p>}
               {saving && <p>현재 입력 내용을 먼저 저장해주세요.</p>}
             </>}

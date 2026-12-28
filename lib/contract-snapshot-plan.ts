@@ -238,20 +238,25 @@ export function contractChangeDetails(lines: AuditLine[], file = false) {
   })
 }
 
+// Termination and hold share tab numbers, even when only one list was uploaded.
+export function archiveSheetLabels(items: ContractSnapshot[], kind: ArchiveKind) {
+  return sheetLabels(items.filter(s => !s.deletedAt && (kind === "contracts"
+    ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")))
+}
+
 // Compare uploaded rows, not the merged dashboard (which retains blanks and unapproved removals).
-export function contractComparisons(items: ContractSnapshot[], allowed?: Set<string>) {
-  const history = items.filter(s => !s.deletedAt && s.sources.contracts === "excel")
+export function contractComparisons(items: ContractSnapshot[], kind: ArchiveKind = "contracts", allowed?: Set<string>, labels = archiveSheetLabels(items, kind)) {
+  const history = items.filter(s => !s.deletedAt && s.sources[kind] === "excel")
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-  const labels = sheetLabels(history)
   const prior = new Map(history.map((s, i) => [s.id, history[i + 1]]))
   return (rows: ArchiveRow[], sheet?: ContractSnapshot, replacing = false) => {
     const previous = replacing ? sheet : sheet ? prior.get(sheet.id) : history[0]
-    if (!previous || previous.sources.contracts !== "excel") return { title: "첫 파일 · 비교할 이전 시트 없음", details: [] }
+    if (!previous || previous.sources[kind] !== "excel") return { title: "첫 파일 · 비교할 이전 시트 없음", details: [] }
     // A transfer across the viewer's scope is neither a file addition nor a removal.
-    const before = previous.sheets.contracts
+    const before = previous.sheets[kind]
     const hidden = allowed ? new Set([...before, ...rows].filter(r => !allowed.has(r.owner.trim())).map(r => contractCode(r.code))) : null
     const visible = (items: ArchiveRow[]) => hidden ? items.filter(r => !hidden.has(contractCode(r.code))) : items
-    const lines = auditList("contracts", visible(before), visible(rows))
+    const lines = auditList(kind, visible(before), visible(rows))
     const { added, updated, removed } = lines[0].counts!
     const summary = added || updated || removed
       ? `추가 ${added}건 · 수정 ${updated}건 · 파일에서 빠짐 ${removed}건` : "변경 없음"
@@ -259,6 +264,16 @@ export function contractComparisons(items: ContractSnapshot[], allowed?: Set<str
     const title = `${base} ${labels.get(previous.id)} 대비${allowed ? " (조회 범위 내)" : ""} · ${summary}`
     return { title, details: contractChangeDetails(lines, true) }
   }
+}
+
+export function pendingComparisons(items: ContractSnapshot[], upload: ImportSheets, replacing?: ContractSnapshot) {
+  const labels = archiveSheetLabels(items, "termination")
+  const compare = (kind: "termination" | "hold") => {
+    const rows = upload[kind]
+    if (!rows?.length || replacing?.sources[kind] === "deleted") return undefined
+    return contractComparisons(items, kind, undefined, labels)(rows, replacing, !!replacing)
+  }
+  return { termination: compare("termination"), hold: compare("hold") }
 }
 
 // Compare the full sheets before restricting results by owner. A reassignment isn't a removal.

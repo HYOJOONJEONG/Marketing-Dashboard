@@ -3,10 +3,9 @@ import { after, NextResponse } from "next/server"
 import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
-import { sheetLabels } from "@/lib/contract-snapshot-weeks"
 import { archiveKinds, WorkbookRowError, parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
 import { auditList, failedBatch, listNames, type AuditLine, type AuditMeta } from "@/lib/workbook-audit"
-import { archiveDifferences, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
+import { archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, recordWorkbookFailure, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -67,9 +66,8 @@ export async function GET(request: Request) {
       const id = params.get("id")
       const snapshots = await readContractUploadSnapshots()
       const changes = archiveDifferences(snapshots, kind)
-      const compare = kind === "contracts" ? contractComparisons(snapshots, scope === "all" ? undefined : allowed) : null
-      const labels = sheetLabels(snapshots.filter(s => !s.deletedAt && (kind === "contracts"
-        ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")))
+      const labels = archiveSheetLabels(snapshots, kind)
+      const compare = contractComparisons(snapshots, kind, scope === "all" ? undefined : allowed, labels)
       const history = snapshots.filter(item =>
         !item.deletedAt && item.sources[kind] === "excel" && (!id || item.id === id))
       history.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))
@@ -79,7 +77,7 @@ export async function GET(request: Request) {
       const sheets = history.map((item, index) => {
         const rows = scope === "all" ? item.sheets[kind] : item.sheets[kind].filter(row => allowed.has(row.owner.trim()))
         const cancellations = item.cancellations?.filter(row => row.kind === kind && (scope === "all" || allowed.has(row.owner.trim())))
-        const comparison = compare && (index === 0 || budget > 0) ? compare(item.sheets.contracts, item) : undefined
+        const comparison = index === 0 || budget > 0 ? compare(item.sheets[kind], item) : undefined
         const bytes = budget > 0 ? Buffer.byteLength(JSON.stringify({ rows, comparison })) : Infinity
         const include = index === 0 || bytes <= budget
         if (include) budget -= bytes
@@ -203,11 +201,12 @@ export async function POST(request: Request) {
         existing.sources[key] === "excel" ? existing.sheets[key] : [], replacement.sheets[key]) : [])
       const comparison = upload.contracts?.length && existing.sources.contracts === "excel"
         ? contractComparisons(current.snapshots)(replacement.sheets.contracts, existing, true) : undefined
-      if (mode === "replace-preview") return json({ revision, snapshot: snapshotSummary(replacement), comparison })
+      const comparisons = pendingComparisons(current.snapshots, upload, existing)
+      if (mode === "replace-preview") return json({ revision, snapshot: snapshotSummary(replacement), comparison, comparisons })
       if (form?.get("revision") !== revision || !await commitContractUpload(current, replacement, undefined, undefined, true, undefined, { ...meta, lines })) {
         return fail("미리보기 이후 목록이 바뀌었습니다. 다시 확인해주세요.", 409)
       }
-      return json({ snapshot: snapshotSummary(replacement), comparison })
+      return json({ snapshot: snapshotSummary(replacement), comparison, comparisons })
     }
     const id = randomUUID()
     const plan = buildContractSnapshotPlan(current.state, upload, {
@@ -232,7 +231,8 @@ export async function POST(request: Request) {
         return upload[kind]?.length ? auditList(kind, before[key] ?? [], next[key] ?? [], changes.issues[kind]) : []
       })
       const summary = { ...plan.summary, counts, skipped, conflicts }
-      const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [] }
+      const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [],
+        comparisons: pendingComparisons(current.snapshots, upload) }
       if (mode === "preview" && conflicts.length) await validationFailure(meta, lines)
       if (mode === "preview") return json({ ...result, candidates, canRemove })
       if (conflicts.length) return fail("충돌 항목을 먼저 확인해주세요.", 409)
