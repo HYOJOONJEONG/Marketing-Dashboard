@@ -32,6 +32,7 @@ require.extensions[".ts"] = require.extensions[".tsx"] = (m, filename) =>
   }).outputText, filename)
 
 const { OptionDashboardPage } = require("../components/option-dashboard/OptionDashboardPage")
+const { parseSignageBilling } = require("../components/option-dashboard/signage-billing")
 const { ContractListOverview } = require("../components/contract-list-overview")
 const { MobileTableEnhancer } = require("../components/mobile-table-enhancer")
 const { GET } = require("../app/api/presence/snapshot/route")
@@ -101,13 +102,31 @@ test("one read per option visit, local tabs/search, full duplicate checks, refre
   }
 })
 
+test("signage distinguishes months, unit prices and descriptions without inventing totals", () => {
+  for (const [raw, expected] of [
+    ["26년 4월", 202604], ["2026.04", 202604], ["202604", 202604], ["2026-4", 202604],
+    ["202604원", null], ["26년 13월", null], ["2대 : 110,000원/월", null], ["월별 협의", null],
+  ]) assert.equal(parseSignageBilling(raw).monthKey, expected)
+  const mixed = parseSignageBilling("청구월: 2027년 1월 / 월납: 55,000원 (VAT 포함) 2대: 110,000원")
+  assert.equal(mixed.monthLabel, "27년 1월")
+  assert.equal(mixed.firstPrice, 55000)
+  assert.deepEqual(mixed.charges, [
+    { before: "월납", amount: "55,000원", after: "(VAT 포함)", value: 55000 },
+    { before: "2대", amount: "110,000원", after: "", value: 110000 },
+  ])
+  assert.equal(parseSignageBilling("30만원/월").firstPrice, 300000)
+  assert.equal(parseSignageBilling("1,200,000/년 (별도)").firstPrice, 1200000)
+  assert.equal(parseSignageBilling("추후 협의").firstPrice, null)
+  assert.equal(parseSignageBilling("추후 협의").charges[0].before, "추후 협의")
+})
+
 test("signage groups by company, sorts billing months, searches and expands details without writes", async () => {
   const category = { category_code: "SIGNAGE", category_name_ko: "전광판", count_value: 3 }
   const note = "시험 문구 ".repeat(65) + "마지막 메모"
   const billing = "2027년 2월부터 청구 / " + "기타 내역 ".repeat(10)
   const records = [
-    { company_name: "다사", billing_month: "", note: "" },
-    { company_name: "가사", billing_month: "27년 10월", note },
+    { company_name: "다사", billing_month: "월납 : 55,000원/월 (VAT 포함)", note: "" },
+    { company_name: "가사", billing_month: "27년 10월 / 110,000원", note },
     { company_name: "나사", billing_month: billing, note: "" },
   ].map((r, i) => ({ ...category, ...r, record_id: "sign-" + i, user_id: "test-" + i }))
   const calls = []
@@ -122,6 +141,10 @@ test("signage groups by company, sorts billing months, searches and expands deta
     await React.act(async () => root.render(React.createElement(OptionDashboardPage)))
     assert.doesNotMatch(document.querySelector("thead").textContent, /등록일|업종/)
     assert.deepEqual(names(), ["가사", "나사", "다사"])
+    const cells = document.querySelector("tbody tr:last-child").cells
+    assert.equal(cells[4].textContent, "미기재")
+    assert.equal(cells[5].querySelector("strong").textContent, "55,000원/월")
+    assert.match(cells[5].textContent, /VAT 포함/)
     assert.equal(details().length, 0)
     await click(document.querySelector("tbody button[aria-expanded]"))
     assert.equal(details()[0].querySelector("dd:last-child").textContent, note)
@@ -131,11 +154,28 @@ test("signage groups by company, sorts billing months, searches and expands deta
     await click(button("청구월"))
     assert.deepEqual(names(), ["가사", "나사", "다사"])
     await click(button("비고 전체 펼치기"))
-    assert.equal(details().length, 2)
+    assert.equal(details().length, 3)
     assert.equal(details()[1].querySelector("dd").textContent, billing)
+    assert.equal(details()[2].querySelector("dd").textContent, records[0].billing_month)
     await click(button("비고 전체 접기"))
     assert.equal(details().length, 0)
+    const order = document.querySelector("select[aria-label='정렬 기준']")
+    const select = key => React.act(async () => {
+      order.value = key
+      order.dispatchEvent(new window.Event("change", { bubbles: true }))
+    })
+    assert.equal(order.value, "billing_month")
+    await click(button("오름차순"))
+    assert.deepEqual(names(), ["나사", "가사", "다사"])
+    await select("billing_details")
+    assert.deepEqual(names(), ["다사", "가사", "나사"])
+    await click(button("내림차순"))
+    assert.deepEqual(names(), ["가사", "다사", "나사"])
+    await select("billing_month")
+    assert.deepEqual(names(), ["가사", "나사", "다사"])
     const input = document.querySelector("input[aria-label*='검색']")
+    await change(input, "55000")
+    assert.deepEqual(names(), ["다사"])
     await change(input, "마지막 메모")
     assert.deepEqual(names(), ["가사"])
     await change(input, "기타 내역")
