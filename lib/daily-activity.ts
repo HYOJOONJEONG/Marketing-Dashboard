@@ -103,7 +103,7 @@ export function activityView(row: ActivityLogRecord) {
 }
 
 export type ActivityView = ReturnType<typeof activityView> & {
-  workbook?: Pick<import("./workbook-audit").AuditMeta, "batch" | "filename" | "task"> & import("./workbook-audit").AuditLine
+  workbook?: Pick<import("./workbook-audit").AuditMeta, "batch" | "filename" | "task" | "sheetLabel"> & import("./workbook-audit").AuditLine
 }
 
 export function dailyActivityRows(rows: ActivityLogRecord[], userId: string, canViewAll: boolean, now = new Date()) {

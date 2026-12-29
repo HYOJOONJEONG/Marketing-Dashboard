@@ -293,7 +293,7 @@ test('renamed tabs survive reload, stay scoped, and leave the live workbook impo
   assert.deepEqual(Array.from(parseContractWorkbook(data).contracts,r=>r.code),['LIVE'])
 })
 
-test('rename endpoint requires edit access and an unchanged target; only archive metadata and audit are written', async () => {
+test('archive endpoints guard access, version and whole-tab scope without writing current lists', async () => {
   const snapshot = buildContractSnapshotPlan({}, {termination:[row('A')],hold:[row('B')]},meta,user,[]).snapshot
   const current = {snapshots:[snapshot]}
   let allowPending = false
@@ -310,13 +310,14 @@ test('rename endpoint requires edit access and an unchanged target; only archive
     '@/lib/shared-db-store':{readContractUploadState:async()=>current,recordWorkbookFailure:async()=>{},
       commitContractUpload:async(...args)=>{ commits.push(args);return true }},
     '@/lib/contract-snapshot-weeks':load('contract-snapshot-weeks'),
+    '@/lib/contract-workbook':load('contract-workbook'),
     '@/lib/contract-snapshot-plan':load('contract-snapshot-plan'),
     '@/lib/workbook-audit':load('workbook-audit')
   }
   const route = {}
   const source = fs.readFileSync(path.join(__dirname,'../app/api/contract-workbooks/route.ts'),'utf8')
   vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-    {exports:route,require:key=>deps[key]||{}})
+    {exports:route,URL,require:key=>deps[key]||{}})
   const put = async patch => (await route.PUT({json:async()=>({id:meta.id,sheet:'hold',label:'2026.12.11',version:meta.at,name:'마감',...patch})})).status
   assert.equal(await put(),403)
   allowPending = true
@@ -333,6 +334,30 @@ test('rename endpoint requires edit access and an unchanged target; only archive
   assert.equal(next.at,snapshot.at)
   assert.equal(next.tabNames.pending,'마감')
   assert.equal(audit.lines[0].changes[0].join('|'),'시트명|2026.12.11|마감')
+  current.snapshots = [next]
+  const remove = async patch => (await route.DELETE({url:'https://test.invalid/?'+new URLSearchParams({
+    id:meta.id, sheet:'termination', version:next.updatedAt, label:'마감', ...patch
+  })})).status
+  assert.equal(await remove({}),409)
+  assert.equal(await remove({together:'1',label:'예전 이름'}),409)
+  assert.equal(commits.length,1)
+  assert.equal(await remove({together:'1'}),200)
+  assert.equal(commits.length,2)
+  const [,removed,newContracts,year,replaced,pending,log] = commits[1]
+  assert.equal(replaced,true)
+  assert.deepEqual([newContracts,year,pending],[undefined,undefined,undefined])
+  assert.equal(removed.sources.termination,'deleted')
+  assert.equal(removed.sources.hold,'deleted')
+  assert.equal(log.sheetLabel,'마감')
+  assert.equal(log.lines.filter(line=>line.counts).length,2)
+  const entries = workbookViews(log)
+  assert.ok(entries.every(entry=>entry.operation.includes('마감') && entry.workbook.batch===log.batch))
+  const file = load('contract-activity-xlsx').buildContractActivityWorkbook(entries)
+  const sheets = require('fflate').unzipSync(file)
+  for (const n of [1,2,3]) assert.match(Buffer.from(sheets['xl/worksheets/sheet'+n+'.xml']).toString(),/마감/)
+  current.snapshots = [{...next,sources:{...next.sources,termination:'deleted'}}]
+  assert.equal(await remove({sheet:'hold',together:'1'}),409)
+  assert.equal(await remove({sheet:'hold'}),200)
 })
 
 test('snapshot weeks use Korean Monday boundaries and the correct week-year', () => {

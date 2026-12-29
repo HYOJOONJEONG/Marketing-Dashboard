@@ -361,11 +361,14 @@ export async function DELETE(request: Request) {
     const snapshot = current.snapshots.find(item => item.id === id && !item.deletedAt)
     if (!snapshot) return fail("삭제할 스냅샷을 찾을 수 없습니다.", 404)
     meta.filename = snapshot.filename
-    if (snapshot.sources[kind] !== "excel" || params.get("version") !== (snapshot.updatedAt || snapshot.at))
+    const label = archiveSheetLabels(current.snapshots, kind).get(snapshot.id)
+    if (!label || params.get("label") !== label || snapshot.sources[kind] !== "excel" || params.get("version") !== (snapshot.updatedAt || snapshot.at))
       return fail("시트가 변경되었습니다. 창을 다시 열어주세요.", 409)
     const together = params.get("together") === "1"
-    if (together && (kind === "contracts" || snapshot.sources.termination !== "excel" || snapshot.sources.hold !== "excel"))
-      return fail("같은 업로드에 두 시트가 모두 남아 있지 않습니다.", 409)
+    const paired = kind !== "contracts" && snapshot.sources.termination === "excel" && snapshot.sources.hold === "excel"
+    // Never expand a single-list request from an older client into a whole-tab deletion.
+    if (together !== paired) return fail("삭제 범위가 다릅니다. 새로고침 후 시트를 다시 확인해주세요.", 409)
+    meta.sheetLabel = label
     const next = removeArchiveSheet(snapshot, kind, new Date().toISOString(), auth.context.user.name, together)
     lines = archiveKinds.filter(key => key === kind || (together && key !== "contracts"))
       .flatMap(key => auditList(key, snapshot.sheets[key], []))

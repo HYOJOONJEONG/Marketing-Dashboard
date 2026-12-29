@@ -30,7 +30,8 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
   rows.forEach((row, index) => {
     const audit = row.workbook
     if (!audit) return
-    const base = [values[index + 1][0], row.actorName, audit.filename, audit.task, audit.list, row.outcome]
+    const operation = audit.sheetLabel ? `${audit.task} · ${audit.sheetLabel}` : audit.task
+    const base = [values[index + 1][0], row.actorName, audit.filename, operation, audit.list, row.outcome]
     const c = audit.counts
     if (c || !audit.list) {
       const counts = c ? [c.before, c.added, c.updated, c.removed, c.skipped, c.after].map(String) : Array(6).fill("")

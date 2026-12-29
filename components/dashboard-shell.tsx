@@ -11285,7 +11285,7 @@ export function DashboardShell({
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "hidden" : ""}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <div className="text-[17px] font-bold text-slate-900">해지 리스트</div>
+                      <div className="shrink-0 whitespace-nowrap text-[17px] font-bold text-slate-900">해지 리스트</div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
@@ -11332,7 +11332,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full`}>
+                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>No.</th>
@@ -11379,9 +11379,9 @@ export function DashboardShell({
                             />
                           </td>
                           <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.receivedDate)}</td>
-                          <td className={tdClass}>{row.manager}</td>
-                          <td className={tdClass}>{row.customerId}</td>
-                          <td className={`${tdClass} whitespace-normal`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.manager}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.customerId}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
                           <td className={`${tdClass} whitespace-nowrap`}>{row.departmentName}</td>
                           <td className={tdClass}>{row.reason}</td>
                           <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.terminationDate)}</td>
@@ -11492,7 +11492,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full`}>
+                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>
@@ -11570,7 +11570,7 @@ export function DashboardShell({
                             </td>
                             <td className={`${tdClass} text-center tabular-nums`}>{index + 1}</td>
                             <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.receivedDate)}</td>
-                            <td className={tdClass}>{getTerminationManagerFallback(row) || "-"}</td>
+                            <td className={`${tdClass} whitespace-nowrap`}>{getTerminationManagerFallback(row) || "-"}</td>
                             <td className={tdClass}>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className={isDuplicateConfirmed ? "rounded-md bg-rose-100 px-1.5 py-0.5 font-bold text-rose-700" : ""}>
@@ -11583,7 +11583,7 @@ export function DashboardShell({
                                 ) : null}
                               </div>
                             </td>
-                            <td className={`${tdClass} whitespace-normal`}>{row.companyName}{renderTerminationOptionLabel(row, true)}</td>
+                            <td className={`${tdClass} whitespace-nowrap`}>{row.companyName}{renderTerminationOptionLabel(row, true)}</td>
                             <td className={`${tdClass} whitespace-nowrap`}>{row.departmentName}</td>
                             <td className={tdClass}>{row.reason}</td>
                             <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.terminationDate)}</td>
@@ -11616,8 +11616,8 @@ export function DashboardShell({
                   </div>
                 </div>
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "hidden" : ""}`}>
-                  <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                    <div className="text-[17px] font-bold text-slate-900">청구보류 리스트</div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+                    <div className="shrink-0 whitespace-nowrap text-[17px] font-bold text-slate-900">청구보류 리스트</div>
                     <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600">
                       <input
                         className="h-9 w-56 rounded-xl border border-slate-200 bg-white px-3 text-[12px]"
@@ -11683,7 +11683,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full`}>
+                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>
@@ -11733,9 +11733,9 @@ export function DashboardShell({
                           </td>
                           <td className={`${tdClass} text-center tabular-nums`}>{index + 1}</td>
                           <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.receivedDate)}</td>
-                          <td className={tdClass}>{row.manager}</td>
-                          <td className={tdClass}>{row.customerId}</td>
-                          <td className={`${tdClass} whitespace-normal`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.manager}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.customerId}</td>
+                          <td className={`${tdClass} whitespace-nowrap`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
                           <td className={`${tdClass} whitespace-nowrap`}>{row.departmentName}</td>
                           <td className={tdClass}>{row.reason}</td>
                           <td className={`${tdClass} whitespace-nowrap tabular-nums`}>
@@ -11851,7 +11851,7 @@ export function DashboardShell({
                     </button>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full`}>
+                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>
@@ -11905,9 +11905,9 @@ export function DashboardShell({
                             </td>
                             <td className={`${tdClass} text-center tabular-nums`}>{index + 1}</td>
                             <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{normalizeDate(row.receivedDate)}</td>
-                            <td className={tdClass}>{row.manager}</td>
-                            <td className={tdClass}>{row.customerId}</td>
-                            <td className={`${tdClass} whitespace-normal`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
+                            <td className={`${tdClass} whitespace-nowrap`}>{row.manager}</td>
+                            <td className={`${tdClass} whitespace-nowrap`}>{row.customerId}</td>
+                            <td className={`${tdClass} whitespace-nowrap`}>{row.companyName}{renderTerminationOptionLabel(row)}</td>
                             <td className={`${tdClass} whitespace-nowrap`}>{row.departmentName}</td>
                             <td className={tdClass}>{row.reason}</td>
                             <td className={`${tdClass} whitespace-nowrap tabular-nums`}>{formatMonthLabel(row.startDate)}</td>

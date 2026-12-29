@@ -3,6 +3,7 @@ import type { ActivityView } from "./daily-activity"
 
 export const listNames = { contracts: "신규계약", termination: "해지", hold: "청구보류" }
 export type AuditMeta = {
+  sheetLabel?: string
   batch: string; filename: string; actorName: string; actorId: string; createdAt: string
   task: "엑셀 반영" | "시트 교체" | "시트 삭제" | "시트 이름 변경" | "미리보기"
 }
@@ -77,7 +78,7 @@ export function workbookViews(batch: AuditBatch): ActivityView[] {
   return batch.lines.map((line, index) => {
     const { list, action, changes, counts: c } = line
     const archive = batch.task === "시트 교체" || batch.task === "시트 삭제"
-    const operation = [list, archive && list ? batch.task : "", c ? (archive ? "집계" : batch.task) : action].filter(Boolean).join(" ")
+    const operation = [batch.sheetLabel, list, archive && list ? batch.task : "", c ? (archive ? "집계" : batch.task) : action].filter(Boolean).join(" ")
     const title = [line.code, operation].filter(Boolean).join(" ")
     const outcome = batch.uncertain ? "저장 결과 미확인" : batch.error ? "실패" : action === "제외" ? "제외" : "성공"
     const summary = c ? `${c.before} → ${c.after}건 · 추가 ${c.added} · 수정 ${c.updated} · 삭제 ${c.removed} · 제외 ${c.skipped}` : ""
@@ -87,6 +88,6 @@ export function workbookViews(batch: AuditBatch): ActivityView[] {
     return { id: batch.batch + ":" + index, actorName: batch.actorName, createdAt: batch.createdAt,
       success: !batch.error, operation, title, outcome, label: title + " · " + outcome,
       detail, reason: reason || summary, idCode: line.code || "", companyName: line.company || "",
-      workbook: { batch: batch.batch, filename: batch.filename, task: batch.task, ...line } }
+      workbook: { batch: batch.batch, filename: batch.filename, task: batch.task, sheetLabel: batch.sheetLabel, ...line } }
   })
 }
