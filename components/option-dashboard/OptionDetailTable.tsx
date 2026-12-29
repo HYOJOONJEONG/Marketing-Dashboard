@@ -1,5 +1,5 @@
 import React from "react"
-import { Search, X } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { OptionBadges } from "./OptionBadges"
 import { OptionRecord, OptionCategory } from "../../hooks/use-option-dashboard-data"
@@ -17,8 +17,8 @@ type Props = {
 
 const entryGridClass = "grid grid-cols-1 gap-2.5 @[19rem]:grid-cols-2 @lg:grid-cols-3 @[58rem]:grid-cols-6 [&>div]:min-w-0"
 const thClass =
-  "border-b border-slate-200 bg-slate-50 px-2 py-2 text-center text-[13px] font-semibold text-slate-600 whitespace-nowrap"
-const tdClass = "border-t border-slate-200 px-2 py-2 text-center text-[14px] text-slate-800"
+  "border-b border-slate-200 bg-slate-50 px-2 py-2 text-[13px] font-semibold text-slate-600 whitespace-nowrap"
+const tdClass = "border-t border-slate-200 px-2 py-2 align-middle text-[13px] tabular-nums text-slate-800"
 const inputClass = "h-9 w-full rounded-md border border-slate-200/80 bg-white/90 px-2 text-[13px]"
 const labelClass = "mb-1 text-[12px] font-semibold text-slate-600"
 
@@ -75,6 +75,39 @@ function getDateSortValue(value: unknown) {
   return parts.year * 10000 + parts.month * 100 + parts.day
 }
 
+const optionCollator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" })
+
+function billingMonthKey(text: string) {
+  const parts = text.match(/^(\d{4}|\d{2})[-./년\s]+(\d{1,2})(?!\d)/) ?? text.match(/^(\d{4})(\d{2})$/)
+  if (!parts || +parts[2] < 1 || +parts[2] > 12) return null
+  return (+parts[1] + (parts[1].length === 2 ? 2000 : 0)) * 100 + +parts[2]
+}
+
+function hasSignageDetails(row: OptionRecord) {
+  return Boolean(String(row.note ?? "").trim()) || /[\r\n]|.{12}/.test(row.billing_month ?? "")
+}
+
+function columnAlign(key: string) {
+  if (key === "quantity") return "text-right"
+  if (key === "company_name" || key === "department" || key === "note") return "text-left"
+  return "text-center"
+}
+
+function statusClass(value: string) {
+  switch (value.replace(/\s/g, "")) {
+    case "계약완료":
+    case "재계약완료":
+    case "사용중":
+    case "청구중":
+      return "bg-emerald-50 text-emerald-800"
+    case "진행중":
+    case "중지":
+      return "bg-amber-50 text-amber-800"
+    default:
+      return "bg-slate-100 text-slate-700"
+  }
+}
+
 export function OptionDetailTable({
   records,
   categories,
@@ -87,12 +120,11 @@ export function OptionDetailTable({
 }: Props) {
   type ColumnDef = { key: keyof OptionRecord | "row_no"; label: string; flexible?: boolean }
 
-  const [sortKey, setSortKey] = React.useState<string>("category_name_ko")
-  const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc")
+  const [sort, setSort] = React.useState<{ category: string; key: keyof OptionRecord; dir: "asc" | "desc" } | null>(null)
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [draft, setDraft] = React.useState<OptionRecord | null>(null)
   const [newRecord, setNewRecord] = React.useState<OptionRecord | null>(null)
-  const [collapsedNoteIds, setCollapsedNoteIds] = React.useState<Set<string>>(new Set())
+  const [expandedNoteIds, setExpandedNoteIds] = React.useState<Set<string>>(new Set())
   const [createStatus, setCreateStatus] = React.useState<"idle" | "saving" | "success">("idle")
   const [createMessage, setCreateMessage] = React.useState<{ type: "success" | "error"; text: string } | null>(null)
   const [savingEditId, setSavingEditId] = React.useState<string | null>(null)
@@ -145,6 +177,10 @@ export function OptionDetailTable({
 
   const isBondView = selectedCategoryCode === "BOND"
   const isSignageView = selectedCategoryCode === "SIGNAGE"
+  const currentSort = sort?.category === selectedCategoryCode ? sort : null
+  const sortKey = currentSort?.key ?? (isSignageView ? "company_name" : null)
+  const sortDir = currentSort?.dir ?? "asc"
+  const searchLabel = isSignageView ? "회사명, ID, 부서, 청구월, 비고 검색" : "회사명, 사용자 ID, 부서 검색"
   const isSingleIdView = selectedCategoryCode === "SOFR" || selectedCategoryCode === "M365"
   const [limit, setLimit] = React.useState(60)
   const query = React.useDeferredValue(search.trim().toLowerCase())
@@ -214,7 +250,7 @@ export function OptionDetailTable({
     } else {
       columns.push({ key: "company_name", label: "회사명", flexible: true }, { key: "user_id", label: "사용자ID" })
     }
-    columns.push({ key: "department", label: "부서", flexible: true }, { key: "billing_month", label: "청구월" })
+    columns.push({ key: "department", label: "부서", flexible: true }, { key: "billing_month", label: "청구월", flexible: isSignageView })
     if (isBondView) {
       columns.push(
         { key: "dedicated", label: "전용여부" },
@@ -226,31 +262,38 @@ export function OptionDetailTable({
     }
     columns.push({ key: "note", label: isStockView ? "상품명" : "비고", flexible: true })
     return columns
-  }, [isBondView, isSingleIdView, isStockView])
+  }, [isBondView, isSingleIdView, isStockView, isSignageView])
+
+  const listColumns = React.useMemo(() => {
+    if (!isSignageView) return columns
+    return columns.filter(({ key }) => {
+      if (key === "request_date" || key === "sub_type") {
+        return records.some(row => String(row[key] ?? "").trim())
+      }
+      return true
+    })
+  }, [columns, isSignageView, records])
 
   const orderedRecords = React.useMemo(() => {
+    if (!sortKey) return records
     const list = [...records]
+    const direction = sortDir === "asc" ? 1 : -1
     list.sort((a, b) => {
-      const left = (a as any)[sortKey] ?? ""
-      const right = (b as any)[sortKey] ?? ""
-      if (sortKey === "request_date") {
-        const leftDate = getDateSortValue(left)
-        const rightDate = getDateSortValue(right)
-        if (leftDate !== null && rightDate !== null) {
-          return sortDir === "asc" ? leftDate - rightDate : rightDate - leftDate
-        }
-        if (leftDate === null && rightDate === null) return 0
-        return leftDate === null ? 1 : -1
+      const left = String(a[sortKey] ?? "").trim()
+      const right = String(b[sortKey] ?? "").trim()
+      if (!left || !right) return Number(!left) - Number(!right)
+      if (sortKey === "request_date" || sortKey === "billing_month") {
+        const key = sortKey === "request_date" ? getDateSortValue : billingMonthKey
+        const leftDate = key(left)
+        const rightDate = key(right)
+        if (leftDate !== null && rightDate !== null) return direction * (leftDate - rightDate)
+        if (leftDate !== rightDate) return leftDate === null ? 1 : -1
       }
-      const leftRaw = String(left).trim()
-      const rightRaw = String(right).trim()
-      const leftNum = Number(leftRaw.replace(/[^0-9.-]/g, ""))
-      const rightNum = Number(rightRaw.replace(/[^0-9.-]/g, ""))
-      if (/^-?[\d,.]+$/.test(leftRaw) && /^-?[\d,.]+$/.test(rightRaw) && !Number.isNaN(leftNum) && !Number.isNaN(rightNum)) {
-        return sortDir === "asc" ? leftNum - rightNum : rightNum - leftNum
+      if (sortKey === "quantity") {
+        const diff = Number(left.replace(/,/g, "")) - Number(right.replace(/,/g, ""))
+        if (Number.isFinite(diff)) return direction * diff
       }
-      const text = String(left).localeCompare(String(right))
-      return sortDir === "asc" ? text : -text
+      return direction * optionCollator.compare(left, right)
     })
     return list
   }, [records, sortKey, sortDir])
@@ -262,7 +305,8 @@ export function OptionDetailTable({
 
   const sortedRecords = React.useMemo(() => !query ? orderedRecords : orderedRecords.filter(row =>
     `${row.company_name || ""} ${row.user_id || ""} ${row.department || ""}`.toLowerCase().includes(query)
-  ), [orderedRecords, query])
+    || (isSignageView && [row.billing_month, row.note].some(value => String(value ?? "").toLowerCase().includes(query)))
+  ), [orderedRecords, query, isSignageView])
 
   // Search must not hide duplicates when validating a new or edited ID.
   const userIndex = React.useMemo(() => {
@@ -309,20 +353,14 @@ export function OptionDetailTable({
 
   const visibleSignageNoteIds = React.useMemo(() => {
     if (!isSignageView) return []
-    return sortedRecords
-      .map((record, index) => ({
-        id: getRecordRowKey(record, index),
-        note: String(record.note ?? "").trim(),
-      }))
-      .filter((item) => item.note.length > 0)
-      .map((item) => item.id)
+    return sortedRecords.flatMap((row, index) => hasSignageDetails(row) ? [getRecordRowKey(row, index)] : [])
   }, [getRecordRowKey, isSignageView, sortedRecords])
 
   const allSignageNotesExpanded =
-    visibleSignageNoteIds.length > 0 && visibleSignageNoteIds.every((id) => !collapsedNoteIds.has(id))
+    visibleSignageNoteIds.length > 0 && visibleSignageNoteIds.every((id) => expandedNoteIds.has(id))
 
   const toggleExpandedNote = React.useCallback((id: string) => {
-    setCollapsedNoteIds((prev) => {
+    setExpandedNoteIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -331,9 +369,9 @@ export function OptionDetailTable({
   }, [])
 
   const toggleAllSignageNotes = React.useCallback(() => {
-    setCollapsedNoteIds((prev) => {
+    setExpandedNoteIds((prev) => {
       const next = new Set(prev)
-      if (!allSignageNotesExpanded) {
+      if (allSignageNotesExpanded) {
         visibleSignageNoteIds.forEach((id) => next.delete(id))
       } else {
         visibleSignageNoteIds.forEach((id) => next.add(id))
@@ -579,7 +617,7 @@ export function OptionDetailTable({
     <tbody>
       {sortedRecords.length === 0 ? (
         <tr>
-          <td colSpan={columns.length + 1} className="px-4 py-6 text-center text-[14px] text-slate-500">
+          <td colSpan={listColumns.length + 1} className="px-4 py-6 text-center text-[14px] text-slate-500">
             표시할 {idKindLabel} 데이터가 없습니다.
           </td>
         </tr>
@@ -588,92 +626,95 @@ export function OptionDetailTable({
           const rowKey = getRecordRowKey(row, index)
           const rowUserId = normalizeUserId(row.user_id)
           const isDuplicateTrackedUserId = duplicateTrackedUserIds.has(rowUserId)
+          const expandable = isSignageView && hasSignageDetails(row)
+          const expanded = expandable && expandedNoteIds.has(rowKey)
           return (
-            <tr key={row.record_id || `${row.user_id}-${index}`} className={isDuplicateTrackedUserId ? "bg-rose-50/70" : "hover:bg-blue-50/50"}>
-              {columns.map((column) => {
-                const value =
-                  column.key === "row_no"
-                    ? index + 1
-                    : column.key === "request_date"
-                      ? formatDisplayDate((row as any)[column.key])
-                    : column.key === "sub_type"
-                      ? normalizeIndustry((row as any)[column.key])
-                      : (row as any)[column.key]
-                const cellClass = `${tdClass} ${column.flexible ? "break-keep leading-5" : "whitespace-nowrap"} ${
-                  isDuplicateTrackedUserId && column.key === "user_id"
-                    ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
-                    : ""
-                }`
-                if (column.key === "row_no") {
+            <React.Fragment key={rowKey}>
+              <tr className={isDuplicateTrackedUserId ? "bg-rose-50/70" : expanded ? "bg-blue-50/60" : "hover:bg-blue-50/50"}>
+                {listColumns.map(({ key, flexible }) => {
+                  const value = key === "row_no" ? index + 1
+                    : key === "request_date" ? formatDisplayDate(row.request_date) || row.request_date
+                    : key === "sub_type" ? normalizeIndustry(row.sub_type)
+                    : row[key]
+                  const cellClass = `${tdClass} ${columnAlign(key)} ${flexible ? "break-keep leading-5" : "whitespace-nowrap"} ${
+                    isDuplicateTrackedUserId && key === "user_id"
+                      ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
+                      : ""
+                  }`
                   return (
-                    <td key={column.key} className={cellClass}>
-                      {index + 1}
+                    <td key={key} className={cellClass}>
+                      {key === "note" && expandable ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandedNote(rowKey)}
+                          aria-expanded={expanded}
+                          aria-label={`${row.company_name} ${row.user_id} 청구월 및 비고 ${expanded ? "접기" : "펼치기"}`}
+                          className="group flex min-h-9 w-full min-w-32 max-w-[22rem] items-center gap-2 rounded-md px-1 text-left hover:bg-blue-50"
+                        >
+                          <span className="line-clamp-2 min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">{value || "청구 상세"}</span>
+                          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-blue-700 group-aria-expanded:rotate-180" />
+                        </button>
+                      ) : key === "note" ? (
+                        <div className={`max-w-[38rem] whitespace-pre-wrap [overflow-wrap:anywhere] ${value ? "min-w-32" : ""}`}>{value}</div>
+                      ) : key === "billing_month" && isSignageView ? (
+                        <div className={`mx-auto min-w-20 max-w-44 [overflow-wrap:anywhere] ${expandable ? "line-clamp-2" : ""}`}>{value}</div>
+                      ) : key === "company_name" ? (
+                        <div className="flex w-max max-w-[21rem] items-center">
+                          <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{value}</span>
+                          {!isSignageView && <OptionBadges labels={[row.category_name_ko]} />}
+                        </div>
+                      ) : key === "department" ? (
+                        <div className="w-max max-w-[19rem] [overflow-wrap:anywhere]">{value}</div>
+                      ) : key === "user_id" && isSignageView ? (
+                        <div className="mx-auto w-max max-w-36 whitespace-normal break-keep [overflow-wrap:anywhere]">{value}</div>
+                      ) : key === "status" && value ? (
+                        <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${statusClass(String(value))}`}>{value}</span>
+                      ) : value}
                     </td>
                   )
-                }
-                return (
-                  <td key={column.key} className={cellClass}>
-                    {column.key === "note" ? (
-                      <div className={`mx-auto max-w-[38rem] ${value ? "min-w-32 text-left" : ""}`}>
-                        <div
-                          className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${
-                            isSignageView && collapsedNoteIds.has(rowKey) ? "line-clamp-2" : ""
-                          }`}
-                          title={String(value ?? "")}
-                        >
-                          {value}
-                        </div>
-                        {isSignageView && String(value ?? "").trim() && (
-                          <button
-                            type="button"
-                            onClick={() => toggleExpandedNote(rowKey)}
-                            aria-expanded={!collapsedNoteIds.has(rowKey)}
-                            className="mt-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-blue-50"
-                          >
-                            {collapsedNoteIds.has(rowKey) ? "펼치기" : "접기"}
-                          </button>
-                        )}
-                      </div>
-                    ) : column.key === "company_name" ? (
-                      <div className="mx-auto flex w-max max-w-[21rem] items-center">
-                        <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
-                        <OptionBadges labels={[row.category_name_ko]} />
-                      </div>
-                    ) : column.key === "department" ? (
-                      <div className="mx-auto w-max max-w-[19rem] [overflow-wrap:anywhere]">{value}</div>
-                    ) : value}
+                })}
+                <td className={`${tdClass} ${actionColumnClass} bg-white align-middle`}>
+                  <div
+                    className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
+                  >
+                    <button
+                      type="button"
+                      className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
+                      onClick={() => startEdit(row)}
+                      disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
+                    >
+                      수정
+                    </button>
+                    <button
+                      type="button"
+                      className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
+                      onClick={() => handleDelete(row.record_id)}
+                      disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
+                    >
+                      {deletingId === row.record_id ? "삭제 중..." : "삭제"}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              {expanded && (
+                <tr data-option-details="true">
+                  <td colSpan={listColumns.length + 1} className="border-t border-blue-100 bg-blue-50/40 px-4 py-3 text-left">
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px] leading-6 text-slate-800">
+                      <dt className="font-semibold text-slate-600">청구월</dt>
+                      <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.billing_month || "미입력"}</dd>
+                      <dt className="font-semibold text-slate-600">비고</dt>
+                      <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.note || "미입력"}</dd>
+                    </dl>
                   </td>
-                )
-              })}
-              <td className={`${tdClass} ${actionColumnClass} bg-white align-middle`}>
-                <div
-                  className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
-                >
-                  <button
-                    type="button"
-                    className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
-                    onClick={() => startEdit(row)}
-                    disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
-                  >
-                    수정
-                  </button>
-                  <button
-                    type="button"
-                    className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
-                    onClick={() => handleDelete(row.record_id)}
-                    disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
-                  >
-                    {deletingId === row.record_id ? "삭제 중..." : "삭제"}
-                  </button>
-                </div>
-              </td>
-            </tr>
+                </tr>
+              )}
+            </React.Fragment>
           )
         })
       )}
     </tbody>
-  ), [sortedRecords, columns, limit, idKindLabel, getRecordRowKey, normalizeUserId, duplicateTrackedUserIds,
-    normalizeIndustry, isSignageView, collapsedNoteIds, toggleExpandedNote, actionColumnClass, actionButtonClass,
+  ), [sortedRecords, listColumns, limit, idKindLabel, getRecordRowKey, normalizeUserId, duplicateTrackedUserIds,
+    normalizeIndustry, isSignageView, expandedNoteIds, toggleExpandedNote, actionColumnClass, actionButtonClass,
     startEdit, deletingId, savingEditId, createStatus, handleDelete])
 
   return (
@@ -700,13 +741,13 @@ export function OptionDetailTable({
               {allSignageNotesExpanded ? "비고 전체 접기" : "비고 전체 펼치기"}
             </button>
           )}
-          <div className="relative min-w-0 flex-1 sm:w-64">
+          <div className="relative min-w-0 flex-1 basis-60 sm:w-72 sm:flex-none">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" />
             <input
               value={search}
               onChange={event => onSearchChange(event.target.value)}
-              placeholder="회사명, 사용자 ID, 부서 검색"
-              aria-label="회사명, 사용자 ID, 부서 검색"
+              placeholder={searchLabel}
+              aria-label={searchLabel}
               className="h-10 w-full rounded-lg border border-slate-200 bg-white px-9 text-[13px] text-slate-800 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
             />
             {search && <button type="button" onClick={() => onSearchChange("")} title="검색 지우기" aria-label="검색 지우기"
@@ -939,29 +980,30 @@ export function OptionDetailTable({
         <table className={`w-full table-auto text-[14px] ${isBondView ? "[&_th]:px-1.5 [&_td]:px-1.5" : ""}`}>
           <thead>
             <tr>
-              {columns.map((column) => (
-                <th
-                  key={column.key}
-                  className={`${thClass} ${column.flexible ? "" : "w-px"}`}
-                >
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1"
-                    onClick={() => {
-                      if (sortKey === column.key) {
-                        setSortDir(sortDir === "asc" ? "desc" : "asc")
-                      } else {
-                        setSortKey(column.key)
-                        setSortDir("asc")
-                      }
-                    }}
+              {listColumns.map(({ key, flexible, label }) => {
+                const active = sortKey === key
+                const Icon = !active ? ArrowUpDown : sortDir === "asc" ? ArrowUp : ArrowDown
+                return (
+                  <th
+                    key={key}
+                    scope="col"
+                    aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+                    className={`${thClass} ${columnAlign(key)} ${flexible ? "" : "w-px"}`}
                   >
-                    {column.label}
-                    <span aria-hidden="true" className="w-2 text-[10px]">{sortKey === column.key ? (sortDir === "asc" ? "▲" : "▼") : null}</span>
-                  </button>
-                </th>
-              ))}
-              <th className={`${thClass} ${actionColumnClass}`}>
+                    {key === "row_no" ? label : (
+                      <button
+                        type="button"
+                        className={`inline-flex items-center gap-1 hover:text-blue-700 ${active ? "text-blue-700" : ""}`}
+                        onClick={() => setSort({ key, category: selectedCategoryCode, dir: active && sortDir === "asc" ? "desc" : "asc" })}
+                      >
+                        {label}
+                        <Icon aria-hidden="true" className={`size-3 ${active ? "" : "text-slate-400"}`} />
+                      </button>
+                    )}
+                  </th>
+                )
+              })}
+              <th className={`${thClass} ${actionColumnClass} text-center`}>
                 작업
               </th>
             </tr>

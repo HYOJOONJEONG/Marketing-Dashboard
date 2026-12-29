@@ -32,6 +32,7 @@ require.extensions[".ts"] = require.extensions[".tsx"] = (m, filename) =>
   }).outputText, filename)
 
 const { OptionDashboardPage } = require("../components/option-dashboard/OptionDashboardPage")
+const { ContractListOverview } = require("../components/contract-list-overview")
 const { MobileTableEnhancer } = require("../components/mobile-table-enhancer")
 const { GET } = require("../app/api/presence/snapshot/route")
 const click = el => React.act(async () => el.click())
@@ -95,6 +96,88 @@ test("one read per option visit, local tabs/search, full duplicate checks, refre
     fail = false
     await click(button("다시 조회"))
     assert.equal(document.querySelector("[role=alert]"), null)
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+})
+
+test("signage groups by company, sorts billing months, searches and expands details without writes", async () => {
+  const category = { category_code: "SIGNAGE", category_name_ko: "전광판", count_value: 3 }
+  const note = "시험 문구 ".repeat(65) + "마지막 메모"
+  const billing = "2027년 2월부터 청구 / " + "기타 내역 ".repeat(10)
+  const records = [
+    { company_name: "다사", billing_month: "", note: "" },
+    { company_name: "가사", billing_month: "27년 10월", note },
+    { company_name: "나사", billing_month: billing, note: "" },
+  ].map((r, i) => ({ ...category, ...r, record_id: "sign-" + i, user_id: "test-" + i }))
+  const calls = []
+  global.fetch = async (_, init) => {
+    calls.push(init.method || "GET")
+    return Response.json({ cards: [category], categories: [category], records })
+  }
+  const root = createRoot(document.querySelector("#root"))
+  const details = () => [...document.querySelectorAll("tr[data-option-details]")]
+  const names = () => [...document.querySelectorAll("tbody tr:not([data-option-details])")].map(row => row.cells[1].textContent)
+  try {
+    await React.act(async () => root.render(React.createElement(OptionDashboardPage)))
+    assert.doesNotMatch(document.querySelector("thead").textContent, /등록일|업종/)
+    assert.deepEqual(names(), ["가사", "나사", "다사"])
+    assert.equal(details().length, 0)
+    await click(document.querySelector("tbody button[aria-expanded]"))
+    assert.equal(details()[0].querySelector("dd:last-child").textContent, note)
+    await click(button("청구월"))
+    assert.deepEqual(names(), ["나사", "가사", "다사"])
+    assert.equal(details()[0].previousElementSibling.cells[1].textContent, "가사")
+    await click(button("청구월"))
+    assert.deepEqual(names(), ["가사", "나사", "다사"])
+    await click(button("비고 전체 펼치기"))
+    assert.equal(details().length, 2)
+    assert.equal(details()[1].querySelector("dd").textContent, billing)
+    await click(button("비고 전체 접기"))
+    assert.equal(details().length, 0)
+    const input = document.querySelector("input[aria-label*='검색']")
+    await change(input, "마지막 메모")
+    assert.deepEqual(names(), ["가사"])
+    await change(input, "기타 내역")
+    assert.deepEqual(names(), ["나사"])
+    assert.deepEqual(calls, ["GET"])
+    records[0].sub_type = "일반기업"
+    records[0].request_date = "2027-01-03"
+    await click(document.querySelector("button[aria-label='옵션 새로고침']"))
+    assert.match(document.querySelector("thead").textContent, /등록일업종/)
+    assert.deepEqual(calls, ["GET", "GET"])
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+})
+
+test("contract overview toggles empty months and exact recommender selection", async () => {
+  function Overview() {
+    const [selected, setSelected] = React.useState(null)
+    return React.createElement(ContractListOverview, {
+      total: 3, selected: 1,
+      statuses: [{ label: "회수", count: 2 }, { label: "미회수", count: 1 }],
+      months: [{ label: "26년", sortKey: 202600, count: 1 }, { label: "27년 1월", sortKey: 202701, count: 2 },
+        { label: "27년 2월", sortKey: 202702, count: 0 }],
+      currentMonth: 202701,
+      recommenders: [{ label: "담당A", count: 1 }, { label: "담당B", count: 2 }],
+      selectedRecommender: selected, onRecommenderChange: setSelected,
+    })
+  }
+  const root = createRoot(document.querySelector("#root"))
+  try {
+    await React.act(async () => root.render(React.createElement(Overview)))
+    assert.match(document.body.textContent, /26년1건/)
+    assert.doesNotMatch(document.body.textContent, /27년 2월/)
+    await click(document.querySelector("input[type=checkbox]"))
+    assert.match(document.body.textContent, /27년 2월0건/)
+    await click(button("담당A"))
+    assert.equal(button("담당A").getAttribute("aria-pressed"), "true")
+    await click(button("담당B"))
+    assert.equal(button("담당A").getAttribute("aria-pressed"), "false")
+    assert.equal(button("담당B").getAttribute("aria-pressed"), "true")
+    await click(button("담당B"))
+    assert.equal(document.querySelector("button[aria-pressed=true]"), null)
   } finally {
     await React.act(async () => root.unmount())
   }

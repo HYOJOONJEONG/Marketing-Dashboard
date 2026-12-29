@@ -452,6 +452,16 @@ tr.recent-row-flash > td {
     text-align: left;
   }
 
+  .mobile-card-table tr[data-option-details] td {
+    display: block !important;
+    text-align: left !important;
+    font-weight: 400;
+  }
+
+  .mobile-card-table tr[data-option-details] td::before {
+    display: none;
+  }
+
   .mobile-card-table td[data-mobile-empty="true"] {
     display: none !important;
   }

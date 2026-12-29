@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState, useTransition } from "reac
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
 import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
+import { ContractListOverview } from "./contract-list-overview"
 import { analysisReasons, classifyTermination, summarizeTerminationReasons, terminationCounts, terminationReasons, terminationWarning, weeklyTerminationCounts } from "@/lib/termination-reasons"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
@@ -3412,15 +3413,6 @@ function chunkIntoRows<T>(items: T[], targetRows: number) {
   return chunkArray(items, chunkSize)
 }
 
-function buildFixedRowMatrix<T>(items: T[], rowCount: number, columnCount: number) {
-  const safeRows = Math.max(1, rowCount)
-  const safeColumns = Math.max(1, columnCount)
-  const matrix = Array.from({ length: safeRows }, (_, rowIndex) =>
-    items.slice(rowIndex * safeColumns, rowIndex * safeColumns + safeColumns),
-  )
-  return matrix
-}
-
 function renderChip(text: string, tone: "blue" | "green" | "red" | "gray" = "blue") {
   const className =
     tone === "green"
@@ -3495,18 +3487,14 @@ function ContractExcelNotice({ kind }: { kind: "contracts" | "termination" }) {
     }
   }
   return (
-    <aside className={isNew
-      ? "min-w-0 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm text-slate-800"
-      : "mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 rounded-md bg-emerald-50/60 px-2.5 py-1.5 text-xs leading-5 text-slate-800"}>
+    <aside className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 rounded-md bg-emerald-50/60 px-2.5 py-1.5 text-xs leading-5 text-slate-800">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <FileSpreadsheet size={17} className="text-emerald-700" aria-hidden="true" />
         <strong>{isNew ? "신규계약은" : "해지·청구보류는"} 엑셀 업로드로만 등록합니다.</strong>
         <span>공유폴더의 <b className="text-emerald-800">{isNew ? "신규 계약 리스트" : "단말기 해지 진행사항"}</b>에 입력해 주세요.</span>
       </div>
-      <p className={isNew ? "mt-1" : "break-keep"}>이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
-      <div className={isNew
-        ? "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-emerald-100 pt-2 text-xs"
-        : "flex w-full flex-wrap items-center gap-x-2"}>
+      <p className="break-keep">이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
+      <div className="flex w-full flex-wrap items-center gap-x-2">
         <span className="select-all break-all text-slate-600">{contractFolder}</span>
         <button type="button" onClick={copyFolder} className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
           <Copy size={14} aria-hidden="true" /><span aria-live="polite">{copied ? "복사 완료" : "경로 복사"}</span>
@@ -3627,6 +3615,7 @@ export function DashboardShell({
   const [contractStatusFilter, setContractStatusFilter] = useState("all")
   const [contractReplacementFilter, setContractReplacementFilter] = useState("all")
   const [contractMonthFilter, setContractMonthFilter] = useState("all")
+  const [contractRecommenderFilter, setContractRecommenderFilter] = useState<string | null>(null)
   const [contractSort, setContractSort] = useState<{
     key: ContractSortKey
     dir: "asc" | "desc"
@@ -4256,13 +4245,14 @@ export function DashboardShell({
     nextSummary.terminationTypeTotal = toNumber(nextSummary.contractTermination) + toNumber(nextSummary.competitorTermination)
     return nextSummary
   }
-  const contractStatusOptions = useMemo(() => {
+  const contractStatusStats = useMemo(() => {
     if (!isContractsView) return []
-    const values = new Set<string>()
+    const counts = new Map<string, number>([["회수", 0], ["미회수", 0]])
     contracts.forEach((row: any) => {
-      if (row?.documentStatus) values.add(String(row.documentStatus))
+      const label = String(row.documentStatus || "").trim() || "상태 미입력"
+      counts.set(label, (counts.get(label) ?? 0) + 1)
     })
-    return ["all", ...Array.from(values)]
+    return [...counts].map(([label, count]) => ({ label, count }))
   }, [contracts, isContractsView])
   const contractReplacementOptions = useMemo(() => {
     if (!isContractsView) return []
@@ -4286,7 +4276,8 @@ export function DashboardShell({
     const query = rawQuery.toLowerCase()
     const identifierQuery = normalizeSearchIdentifier(rawQuery)
     return contracts.filter((row: any) => {
-      if (contractStatusFilter !== "all" && row.documentStatus !== contractStatusFilter) return false
+      if (contractRecommenderFilter !== null && (String(row.recommender || "").trim() || "미입력") !== contractRecommenderFilter) return false
+      if (contractStatusFilter !== "all" && (String(row.documentStatus || "").trim() || "상태 미입력") !== contractStatusFilter) return false
       if (contractReplacementFilter !== "all" && (row.replacementType || "신규") !== contractReplacementFilter) return false
       if (contractMonthFilter !== "all" && row.contractMonth !== contractMonthFilter) return false
       if (!query && !identifierQuery) return true
@@ -4294,7 +4285,7 @@ export function DashboardShell({
         .filter(Boolean)
         .some((value) => matchesSearchQuery(value, query, identifierQuery))
     })
-  }, [contracts, contractQuery, contractStatusFilter, contractReplacementFilter, contractMonthFilter, isContractsView])
+  }, [contracts, contractQuery, contractStatusFilter, contractReplacementFilter, contractMonthFilter, contractRecommenderFilter, isContractsView])
   const sortedContracts = useMemo(
     () => sortContractsByKey(filteredContracts, contractSort.key, contractSort.dir),
     [filteredContracts, contractSort],
@@ -4367,6 +4358,7 @@ export function DashboardShell({
     const currentYearNumber = Number(currentYear) || 2026
     const monthCounts = new Map<number, number>()
     const priorYearCounts = new Map<number, number>()
+    let unclassified = 0
     const years = new Set<number>([currentYearNumber])
     contracts.forEach((row: any) => {
       const month = String(row.contractMonth || "").trim() || "미입력"
@@ -4377,6 +4369,8 @@ export function DashboardShell({
         years.add(parsed.year)
         const key = parsed.year * 100 + parsed.month
         monthCounts.set(key, (monthCounts.get(key) || 0) + 1)
+      } else {
+        unclassified++
       }
     })
     const priorYears = [...priorYearCounts].sort(([a], [b]) => a - b).map(([year, count]) => ({
@@ -4395,9 +4389,9 @@ export function DashboardShell({
           }
         }),
       )
-      .filter((row) => row.count > 0 || row.sortKey >= currentMonthKey)
+    if (unclassified) currentMonths.push({ label: "월 미확인", sortKey: 0, count: unclassified })
     return [...priorYears, ...currentMonths]
-  }, [contracts, currentYear, currentMonthKey, isContractsView])
+  }, [contracts, currentYear, isContractsView])
   const contractRecommenderStats = useMemo(() => {
     if (!isContractsView) return []
     const map = new Map<string, number>()
@@ -4426,21 +4420,6 @@ export function DashboardShell({
         return a.label.localeCompare(b.label, "ko")
       })
   }, [contracts, isContractsView])
-  const contractMonthColumns = contractMonthStats.length > 12 ? 8 : 6
-  const contractStatsRowCount = Math.max(1, Math.ceil(contractMonthStats.length / contractMonthColumns))
-  const contractRecommenderColumns = contractStatsRowCount >= 3 ? 3 : 4
-  const contractMonthRows = useMemo(
-    () => buildFixedRowMatrix(contractMonthStats, contractStatsRowCount, contractMonthColumns),
-    [contractMonthStats, contractStatsRowCount, contractMonthColumns],
-  )
-  const contractRecommenderRows = useMemo(
-    () => buildFixedRowMatrix(
-      contractRecommenderStats,
-      Math.max(contractStatsRowCount, Math.ceil(contractRecommenderStats.length / contractRecommenderColumns)),
-      contractRecommenderColumns,
-    ),
-    [contractRecommenderStats, contractStatsRowCount, contractRecommenderColumns],
-  )
   const collectionRows = useMemo(
     () => (collectionTab === "long-term" ? collection.longTerm || [] : collectionTab === "delivery" ? [] : collection.integrated || []),
     [collection, collectionTab],
@@ -9554,6 +9533,7 @@ export function DashboardShell({
                 clearDirtyViews(["contracts"])
                 scheduleLocalDashboardCache(mergedData)
                 setContractQuery(String(createdContract?.idCode || ""))
+                setContractRecommenderFilter(null)
                 setContractStatusFilter("all")
                 setContractReplacementFilter("all")
                 setContractMonthFilter("all")
@@ -9926,346 +9906,259 @@ export function DashboardShell({
               currentRows={view === "contracts" ? { contracts: sortedContracts } : { termination: terminationItems, hold: filteredHoldItems }} />
           )}
           {view === "contracts" && (
-            <div className={`${cardClass} p-5`}>
-              <div className="mb-3 flex items-center justify-between">
-                <div className="text-[18px] font-bold">신규계약 리스트</div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3.5 py-1.5 text-[13px] font-semibold text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
-                  <span>총</span>
-                  <span className="text-[16px] font-extrabold text-blue-600">
-                    {formatNumber(contracts.length)}
-                  </span>
-                  <span>건</span>
-                </div>
-              </div>
-              <div className="mb-4 grid items-stretch gap-3 xl:grid-cols-2">
-                <div className="flex h-full flex-col rounded-2xl border border-slate-200 bg-slate-50 p-2.5">
-                  <div className="mb-1.5 text-[13px] font-bold text-slate-900">월별 실적 통계</div>
-                  <div className="h-full overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    <table className="w-full table-fixed text-[13px]">
-                      {contractMonthRows.map((chunk, rowIndex) => (
-                        <tbody key={`contract-month-block-${rowIndex}`}>
-                          <tr>
-                            {chunk.map((row) => {
-                              const isCurrent = row.sortKey === currentMonthKey
-                              return (
-                                <th
-                                  key={`contract-month-label-${row.label}`}
-                                  className={`border-b border-slate-200 px-2 py-2 text-center text-[12px] font-semibold ${
-                                    isCurrent ? "bg-blue-50 text-blue-700" : "bg-slate-50 text-slate-600"
-                                  }`}
-                                >
-                                  {row.label}
-                                </th>
-                              )
-                            })}
-                            {chunk.length < contractMonthColumns &&
-                              Array.from({ length: contractMonthColumns - chunk.length }).map((_, index) => (
-                                <th
-                                  key={`contract-month-empty-h-${rowIndex}-${index}`}
-                                  className="border-b border-slate-200 bg-slate-50 px-2 py-2 text-center text-[12px] font-semibold text-slate-300"
-                                >
-                                  -
-                                </th>
-                              ))}
-                          </tr>
-                          <tr>
-                            {chunk.map((row) => {
-                              const isCurrent = row.sortKey === currentMonthKey
-                              return (
-                                <td
-                                  key={`contract-month-value-${row.label}`}
-                                  className={`border-b border-slate-200 px-2 py-2 text-center text-[14px] font-bold ${
-                                    isCurrent ? "bg-blue-50 text-blue-900" : "text-slate-900"
-                                  }`}
-                                >
-                                  {formatNumber(row.count)}
-                                </td>
-                              )
-                            })}
-                            {chunk.length < contractMonthColumns &&
-                              Array.from({ length: contractMonthColumns - chunk.length }).map((_, index) => (
-                                <td
-                                  key={`contract-month-empty-v-${rowIndex}-${index}`}
-                                  className="border-b border-slate-200 px-2 py-2 text-center text-[14px] font-bold text-slate-300"
-                                >
-                                  0
-                                </td>
-                              ))}
-                          </tr>
-                        </tbody>
-                      ))}
-                    </table>
-                  </div>
-                </div>
-                <div className="flex h-full flex-col rounded-2xl border border-slate-200 bg-slate-50 p-2.5">
-                  <div className="mb-1.5 text-[13px] font-bold text-slate-900">권유자별 실적 통계</div>
-                  <div className="h-full overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    <table className="w-full table-fixed text-[13px]">
-                      {contractRecommenderRows.map((chunk, rowIndex) => (
-                        <tbody key={`contract-recommender-block-${rowIndex}`}>
-                          <tr>
-                            {chunk.map((row) => (
-                              <th
-                                key={`contract-recommender-label-${row.label}`}
-                                className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-center text-[12px] font-semibold text-slate-600"
-                              >
-                                {row.label}
-                              </th>
-                            ))}
-                            {chunk.length < contractRecommenderColumns &&
-                              Array.from({ length: contractRecommenderColumns - chunk.length }).map((_, index) => (
-                                <th
-                                  key={`contract-recommender-empty-h-${rowIndex}-${index}`}
-                                  className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-center text-[12px] font-semibold text-slate-300"
-                                >
-                                  -
-                                </th>
-                              ))}
-                          </tr>
-                          <tr>
-                            {chunk.map((row) => (
-                              <td
-                                key={`contract-recommender-value-${row.label}`}
-                                className="border-b border-slate-200 px-3 py-2 text-center text-[14px] font-bold text-slate-900"
-                              >
-                                {formatNumber(row.count)}
-                              </td>
-                            ))}
-                            {chunk.length < contractRecommenderColumns &&
-                              Array.from({ length: contractRecommenderColumns - chunk.length }).map((_, index) => (
-                                <td
-                                  key={`contract-recommender-empty-v-${rowIndex}-${index}`}
-                                  className="border-b border-slate-200 px-3 py-2 text-center text-[14px] font-bold text-slate-300"
-                                >
-                                  0
-                                </td>
-                              ))}
-                          </tr>
-                        </tbody>
-                      ))}
-                    </table>
-                  </div>
-                </div>
-              </div>
-              <div className="mb-4">
+            <div className="space-y-4">
+              <ContractListOverview
+                total={contracts.length}
+                selected={includedContracts.length}
+                statuses={contractStatusStats}
+                months={contractMonthStats}
+                currentMonth={currentMonthKey}
+                recommenders={contractRecommenderStats}
+                selectedRecommender={contractRecommenderFilter}
+                onRecommenderChange={setContractRecommenderFilter}
+              >
                 <ContractExcelNotice kind="contracts" />
-              </div>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <input
-                  className="h-9 w-64 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
-                  placeholder="회사명/부서/아이디/권유자 검색"
-                  value={contractQuery}
-                  onChange={(e) => setContractQuery(e.currentTarget.value)}
-                  onInput={(e) => setContractQuery(e.currentTarget.value)}
-                  onCompositionEnd={(e) => setContractQuery(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault()
-                      setContractQuery(e.currentTarget.value.trim())
-                    }
-                  }}
-                />
-                <select
-                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
-                  value={contractStatusFilter}
-                  onChange={(e) => setContractStatusFilter(e.target.value)}
-                >
-                  {contractStatusOptions.map((option) => (
-                    <option key={`contract-status-${option}`} value={option}>
-                      {option === "all" ? "계약서 상태 전체" : option}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
-                  value={contractReplacementFilter}
-                  onChange={(e) => setContractReplacementFilter(e.target.value)}
-                >
-                  {contractReplacementOptions.map((option) => (
-                    <option key={`contract-replacement-${option}`} value={option}>
-                      {option === "all" ? "대체여부 전체" : option}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
-                  value={contractMonthFilter}
-                  onChange={(e) => setContractMonthFilter(e.target.value)}
-                >
-                  {contractMonthOptions.map((option) => (
-                    <option key={`contract-month-${option}`} value={option}>
-                      {option === "all" ? "계약월 전체" : option}
-                    </option>
-                  ))}
-                </select>
-                {(contractQuery ||
-                  contractStatusFilter !== "all" ||
-                  contractReplacementFilter !== "all" ||
-                  contractMonthFilter !== "all") && (
-                  <button
-                    type="button"
-                    className="h-9 rounded-xl border border-slate-200 px-3 text-[12px] font-semibold text-slate-600"
-                    onClick={() => {
-                      setContractQuery("")
-                      setContractStatusFilter("all")
-                      setContractReplacementFilter("all")
-                      setContractMonthFilter("all")
+              </ContractListOverview>
+              <section aria-label="신규계약 목록" className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
+                  <div className="mr-auto flex flex-wrap items-baseline gap-2">
+                    <h2 className="text-[17px] font-bold text-slate-900">신규계약 리스트</h2>
+                    <span role="status" className="text-[13px] tabular-nums text-slate-600">
+                      {formatNumber(sortedContracts.length)} / {formatNumber(contracts.length)}건
+                    </span>
+                  </div>
+                  <input
+                    className="h-9 w-full sm:w-64 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
+                    aria-label="신규계약 검색"
+                    placeholder="회사명/부서/아이디/권유자 검색"
+                    value={contractQuery}
+                    onChange={(e) => setContractQuery(e.currentTarget.value)}
+                    onInput={(e) => setContractQuery(e.currentTarget.value)}
+                    onCompositionEnd={(e) => setContractQuery(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        setContractQuery(e.currentTarget.value.trim())
+                      }
                     }}
+                  />
+                  <select
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
+                    aria-label="계약서 상태"
+                    value={contractStatusFilter}
+                    onChange={(e) => setContractStatusFilter(e.target.value)}
                   >
-                    필터 초기화
-                  </button>
-                )}
-                <div className="ml-auto text-[12px] text-slate-500">표시 {formatNumber(sortedContracts.length)}건</div>
-              </div>
-              <div className="overflow-hidden rounded-2xl border border-slate-200">
-                <table className="w-full table-fixed text-[12px]">
-                  <thead>
-                    <tr>
-                      <th className={`${thClass} w-[52px] px-2 py-2 text-center text-[12px]`}>No.</th>
-                      <th className={`${thClass} w-[96px] px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("등록일", contractSort.key === "registrationDate", contractSort.dir, () => toggleContractSort("registrationDate"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("회사명", contractSort.key === "companyName", contractSort.dir, () => toggleContractSort("companyName"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("부서", contractSort.key === "departmentName", contractSort.dir, () => toggleContractSort("departmentName"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("아이디", contractSort.key === "idCode", contractSort.dir, () => toggleContractSort("idCode"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("업종", contractSort.key === "industry", contractSort.dir, () => toggleContractSort("industry"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("계약월", contractSort.key === "contractMonth", contractSort.dir, () => toggleContractSort("contractMonth"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("권유자", contractSort.key === "recommender", contractSort.dir, () => toggleContractSort("recommender"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("계약서 상태", contractSort.key === "documentStatus", contractSort.dir, () => toggleContractSort("documentStatus"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("대체여부", contractSort.key === "replacementType", contractSort.dir, () => toggleContractSort("replacementType"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>
-                        {renderSortLabel("비고", contractSort.key === "note", contractSort.dir, () => toggleContractSort("note"))}
-                      </th>
-                      <th className={`${thClass} px-2 py-2 text-[12px]`}>작업</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sortedContracts.map((row: any, index: number) => {
-                      const editing = editingContractId === row.id
-                      const reflectedDuplicate = reflectedContractDuplicateRowIds.has(normalizeCustomerIdentifier(row?.id))
-                      const rowClassName = [
-                        reflectedDuplicate ? "bg-rose-50/80 hover:bg-rose-50" : "",
-                        recentContractId === row.id ? "recent-row-flash" : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")
-                      return (
-                        <tr key={row.id} className={rowClassName || undefined}>
-                          <td className={`${tdClass} w-[52px] px-2 py-2 text-center text-[12px]`}>{index + 1}</td>
-                          <td className={`${tdClass} w-[96px] px-2 py-2 text-[12px] tabular-nums`}>
-                            {editing ? (
-                              <input
-                                type="date"
-                                className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]"
-                                value={editingContractDraft.registrationDate || ""}
-                                onChange={(e)=>updateEditingContractDraft("registrationDate", e.target.value)}
-                              />
-                            ) : (
-                              <span className="block truncate">{formatDateOnlyDotted(row.registrationDate || row.createdAt)}</span>
-                            )}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.companyName || ""} onChange={(e)=>updateEditingContractDraft("companyName", e.target.value)} /> : <span className="block truncate">{row.companyName}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.departmentName || ""} onChange={(e)=>updateEditingContractDraft("departmentName", e.target.value)} /> : <span className="block truncate">{row.departmentName}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.idCode || ""} onChange={(e)=>updateEditingContractDraft("idCode", e.target.value)} />
-                            ) : (
-                              <span className="flex min-w-0 flex-col items-center gap-1">
-                                <span className={`block max-w-full truncate ${reflectedDuplicate ? "rounded-md bg-rose-100 px-1.5 py-0.5 font-bold text-rose-700" : ""}`}>
-                                  {row.idCode}
-                                </span>
-                                {reflectedDuplicate ? (
-                                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                                    중복/반영
-                                  </span>
-                                ) : null}
-                              </span>
-                            )}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.industry || "국내증권"} onChange={(e)=>updateEditingContractDraft("industry", e.target.value)}>
-                                {["국내증권","국내은행","외국계","자산운용","보험","일반기업","공사/정부","연기금","기타금융"].map((item) => <option key={item} value={item}>{item}</option>)}
-                              </select>
-                            ) : <span className="block truncate">{row.industry}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <input
-                                type="month"
-                                className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]"
-                                value={toContractMonthInputValue(editingContractDraft.contractMonth)}
-                                onChange={(e)=>updateEditingContractDraft("contractMonth", fromContractMonthInputValue(e.target.value))}
-                              />
-                            ) : <span className="block truncate">{row.contractMonth}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <input
-                                className="h-8 w-full rounded-lg border border-slate-200 bg-slate-100 px-2 text-[12px]"
-                                value={editingContractDraft.recommender || ""}
-                                onChange={(e)=>updateEditingContractDraft("recommender", e.target.value)}
-                                readOnly={!canEditContracts}
-                              />
-                            ) : <span className="block truncate">{row.recommender}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.documentStatus || "미회수"} onChange={(e)=>updateEditingContractDraft("documentStatus", e.target.value)}>
-                                <option value="미회수">미회수</option>
-                                <option value="회수">회수</option>
-                              </select>
-                            ) : <span className="block truncate">{row.documentStatus}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.replacementType || row.replacementType || "신규"} onChange={(e)=>updateEditingContractDraft("replacementType", e.target.value)}>
-                                {["신규","체크","마켓포인트","레피니티브","블룸버그","기타"].map((item) => <option key={item} value={item}>{item}</option>)}
-                              </select>
-                            ) : <span className="block truncate">{row.replacementType || "신규"}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[12px]" value={editingContractDraft.note || ""} onChange={(e)=>updateEditingContractDraft("note", e.target.value)} /> : <span className="block truncate">{row.note || ""}</span>}
-                          </td>
-                          <td className={`${tdClass} px-2 py-2 text-[12px]`}>
-                            {editing ? (
-                              <div className="flex flex-wrap items-center justify-center gap-1">
-                                {canEditContracts ? <button type="button" onClick={() => handleContractUpdate(row.id)} className="rounded-lg bg-blue-600 px-2 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap">수정완료 및 저장</button> : null}
-                                {canDeleteContracts ? <button type="button" onClick={() => handleContractDelete(row.id)} className="rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] font-semibold text-rose-700 whitespace-nowrap">삭제</button> : null}
-                                <button type="button" onClick={() => { setEditingContractId(null); setEditingContractDraft({}) }} className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap">취소</button>
-                              </div>
-                            ) : (
-                              <div className="flex justify-center">
-                                {canEditContracts ? <button type="button" onClick={() => startContractEdit(row)} className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold">수정</button> : <span className="text-slate-300">-</span>}
-                              </div>
-                            )}
+                    <option value="all">계약서 상태 전체</option>
+                    {contractStatusStats.map(({ label }) => (
+                      <option key={label} value={label}>{label}</option>
+                    ))}
+                  </select>
+                  <select
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
+                    aria-label="대체여부"
+                    value={contractReplacementFilter}
+                    onChange={(e) => setContractReplacementFilter(e.target.value)}
+                  >
+                    {contractReplacementOptions.map((option) => (
+                      <option key={`contract-replacement-${option}`} value={option}>
+                        {option === "all" ? "대체여부 전체" : option}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
+                    aria-label="계약월"
+                    value={contractMonthFilter}
+                    onChange={(e) => setContractMonthFilter(e.target.value)}
+                  >
+                    {contractMonthOptions.map((option) => (
+                      <option key={`contract-month-${option}`} value={option}>
+                        {option === "all" ? "계약월 전체" : option}
+                      </option>
+                    ))}
+                  </select>
+                  {(contractQuery ||
+                    contractRecommenderFilter !== null ||
+                    contractStatusFilter !== "all" ||
+                    contractReplacementFilter !== "all" ||
+                    contractMonthFilter !== "all") && (
+                    <button
+                      type="button"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[12px] font-semibold text-slate-600"
+                      onClick={() => {
+                        setContractQuery("")
+                        setContractRecommenderFilter(null)
+                        setContractStatusFilter("all")
+                        setContractReplacementFilter("all")
+                        setContractMonthFilter("all")
+                      }}
+                    >
+                      필터 초기화
+                    </button>
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full table-auto text-center text-[13px] tabular-nums text-slate-800 [&_th]:whitespace-nowrap min-[721px]:[&_input]:min-w-28 min-[721px]:[&_select]:min-w-24">
+                    <thead className="bg-slate-50 text-slate-600 [&_th]:px-2 [&_th]:py-2 [&_th]:font-semibold">
+                      <tr>
+                        <th className="w-[52px]">No.</th>
+                        <th className="w-[96px]">
+                          {renderSortLabel("등록일", contractSort.key === "registrationDate", contractSort.dir, () => toggleContractSort("registrationDate"))}
+                        </th>
+                        <th className="text-left">
+                          {renderSortLabel("회사명", contractSort.key === "companyName", contractSort.dir, () => toggleContractSort("companyName"))}
+                        </th>
+                        <th className="text-left">
+                          {renderSortLabel("부서", contractSort.key === "departmentName", contractSort.dir, () => toggleContractSort("departmentName"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("아이디", contractSort.key === "idCode", contractSort.dir, () => toggleContractSort("idCode"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("업종", contractSort.key === "industry", contractSort.dir, () => toggleContractSort("industry"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("계약월", contractSort.key === "contractMonth", contractSort.dir, () => toggleContractSort("contractMonth"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("권유자", contractSort.key === "recommender", contractSort.dir, () => toggleContractSort("recommender"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("계약서 상태", contractSort.key === "documentStatus", contractSort.dir, () => toggleContractSort("documentStatus"))}
+                        </th>
+                        <th>
+                          {renderSortLabel("대체여부", contractSort.key === "replacementType", contractSort.dir, () => toggleContractSort("replacementType"))}
+                        </th>
+                        <th className="text-left">
+                          {renderSortLabel("비고", contractSort.key === "note", contractSort.dir, () => toggleContractSort("note"))}
+                        </th>
+                        <th>작업</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 border-t border-slate-200 [&_td]:px-2 [&_td]:py-2">
+                      {!sortedContracts.length && (
+                        <tr>
+                          <td colSpan={12} className="text-center text-sm leading-10 text-slate-500">
+                            {contracts.length ? "검색 조건에 맞는 계약이 없습니다." : "등록된 신규계약이 없습니다."}
                           </td>
                         </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                      )}
+                      {sortedContracts.map((row: any, index: number) => {
+                        const editing = editingContractId === row.id
+                        const reflectedDuplicate = reflectedContractDuplicateRowIds.has(normalizeCustomerIdentifier(row?.id))
+                        const rowClassName = [
+                          reflectedDuplicate ? "bg-rose-50/80 hover:bg-rose-50" : editing ? "bg-blue-50/60" : "hover:bg-slate-50",
+                          recentContractId === row.id ? "recent-row-flash" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                        return (
+                          <tr key={row.id} className={rowClassName || undefined}>
+                            <td className="w-[52px]">{index + 1}</td>
+                            <td className="w-[96px]">
+                              {editing ? (
+                                <input
+                                  type="date"
+                                  className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]"
+                                  value={editingContractDraft.registrationDate || ""}
+                                  onChange={(e)=>updateEditingContractDraft("registrationDate", e.target.value)}
+                                />
+                              ) : (
+                                <span className="block whitespace-nowrap">{formatDateOnlyDotted(row.registrationDate || row.createdAt)}</span>
+                              )}
+                            </td>
+                            <td>
+                              {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.companyName || ""} onChange={(e)=>updateEditingContractDraft("companyName", e.target.value)} /> : <span className="block text-left min-[721px]:whitespace-nowrap">{row.companyName}</span>}
+                            </td>
+                            <td>
+                              {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.departmentName || ""} onChange={(e)=>updateEditingContractDraft("departmentName", e.target.value)} /> : <span className="block text-left min-[721px]:whitespace-nowrap">{row.departmentName}</span>}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.idCode || ""} onChange={(e)=>updateEditingContractDraft("idCode", e.target.value)} />
+                              ) : (
+                                <span className="flex min-w-0 flex-col items-center gap-1">
+                                  <span className={`block whitespace-nowrap ${reflectedDuplicate ? "rounded-md bg-rose-100 px-1.5 py-0.5 font-bold text-rose-700" : "font-medium text-blue-700"}`}>
+                                    {row.idCode}
+                                  </span>
+                                  {reflectedDuplicate ? (
+                                    <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                      중복/반영
+                                    </span>
+                                  ) : null}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.industry || "국내증권"} onChange={(e)=>updateEditingContractDraft("industry", e.target.value)}>
+                                  {["국내증권","국내은행","외국계","자산운용","보험","일반기업","공사/정부","연기금","기타금융"].map((item) => <option key={item} value={item}>{item}</option>)}
+                                </select>
+                              ) : <span className="block whitespace-nowrap">{row.industry}</span>}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <input
+                                  type="month"
+                                  className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]"
+                                  value={toContractMonthInputValue(editingContractDraft.contractMonth)}
+                                  onChange={(e)=>updateEditingContractDraft("contractMonth", fromContractMonthInputValue(e.target.value))}
+                                />
+                              ) : <span className="block whitespace-nowrap">{row.contractMonth}</span>}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <input
+                                  className="h-8 w-full rounded-lg border border-slate-200 bg-slate-100 px-2 text-[13px]"
+                                  value={editingContractDraft.recommender || ""}
+                                  onChange={(e)=>updateEditingContractDraft("recommender", e.target.value)}
+                                  readOnly={!canEditContracts}
+                                />
+                              ) : <span className="block whitespace-nowrap">{row.recommender}</span>}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.documentStatus || "미회수"} onChange={(e)=>updateEditingContractDraft("documentStatus", e.target.value)}>
+                                  <option value="미회수">미회수</option>
+                                  <option value="회수">회수</option>
+                                </select>
+                              ) : (
+                                <span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold ${
+                                  row.documentStatus === "회수" ? "bg-emerald-50 text-emerald-800" :
+                                  row.documentStatus === "미회수" ? "bg-amber-50 text-amber-800" : "text-slate-500"
+                                }`}>{row.documentStatus || "미입력"}</span>
+                              )}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <select className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.replacementType || row.replacementType || "신규"} onChange={(e)=>updateEditingContractDraft("replacementType", e.target.value)}>
+                                  {["신규","체크","마켓포인트","레피니티브","블룸버그","기타"].map((item) => <option key={item} value={item}>{item}</option>)}
+                                </select>
+                              ) : <span className="block whitespace-nowrap">{row.replacementType || "신규"}</span>}
+                            </td>
+                            <td>
+                              {editing ? <input className="h-8 w-full rounded-lg border border-slate-200 px-2 text-[13px]" value={editingContractDraft.note || ""} onChange={(e)=>updateEditingContractDraft("note", e.target.value)} /> : <span className="block min-w-24 max-w-[20rem] whitespace-pre-wrap text-left [overflow-wrap:anywhere]">{row.note || ""}</span>}
+                            </td>
+                            <td>
+                              {editing ? (
+                                <div className="flex min-w-32 flex-wrap items-center justify-center gap-1">
+                                  {canEditContracts ? <button type="button" onClick={() => handleContractUpdate(row.id)} className="rounded-lg bg-blue-600 px-2 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap">수정완료 및 저장</button> : null}
+                                  {canDeleteContracts ? <button type="button" onClick={() => handleContractDelete(row.id)} className="rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] font-semibold text-rose-700 whitespace-nowrap">삭제</button> : null}
+                                  <button type="button" onClick={() => { setEditingContractId(null); setEditingContractDraft({}) }} className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap">취소</button>
+                                </div>
+                              ) : (
+                                <div className="flex justify-center whitespace-nowrap">
+                                  {canEditContracts ? <button type="button" onClick={() => startContractEdit(row)} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold hover:bg-slate-50">수정</button> : <span className="text-slate-300">-</span>}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </div>
           )}
 
