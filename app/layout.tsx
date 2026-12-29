@@ -4,8 +4,8 @@ import { MobileTableEnhancer } from "@/components/mobile-table-enhancer"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  title: "인포Biz본부 통합 대시보드",
-  description: "실적 관리, 계약서통합관리, 해지 진행사항을 한 화면에서 관리하는 내부 대시보드",
+  title: "대시보드",
+  robots: { index: false, follow: false },
 }
 
 export default function RootLayout({

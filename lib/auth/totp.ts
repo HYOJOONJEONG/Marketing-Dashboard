@@ -54,7 +54,7 @@ export function createTotpSecret() {
 
 export function createTotpUri({
   loginId,
-  issuer = "InfoBiz Dashboard",
+  issuer = "Secure Login",
   secret,
 }: {
   loginId: string

@@ -1,0 +1,193 @@
+.scene {
+  --accent: #1658ce;
+  --secondary-text: #50617a;
+  --error-text: #a1163b;
+  --line: #bdcce0;
+  --field: #ffffffcf;
+  --panel: #ffffffcf;
+  --edge: #ffffff;
+  --ink: #112542;
+  --highlight: #276df21c;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #eff5fc url("/sign-in.webp") center / cover no-repeat;
+  color: var(--ink);
+  color-scheme: light;
+  padding: 1.5rem 1rem;
+  font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+.scene[data-theme="dark"] {
+  --accent: #83caff;
+  --secondary-text: #b3c7da;
+  --error-text: #ffb2ba;
+  --line: #405872;
+  --field: #081420c9;
+  --panel: #0e1e2cd9;
+  --edge: #ffffff30;
+  --ink: #f5fbff;
+  --highlight: #64b5ff24;
+  background-color: #041822;
+  background-image: url("/sign-in-night.webp");
+  color-scheme: dark;
+}
+
+.panel {
+  position: relative;
+  width: min(100%, 28rem);
+  min-width: 0;
+  padding: 2.5rem 2.75rem 2.75rem;
+  border-radius: 1.25rem;
+  border: 1px solid var(--edge);
+  background-color: var(--panel);
+  backdrop-filter: blur(22px);
+
+  box-shadow: 0 20px 65px -18px #12315b30, 0 2px 6px #08285809, inset 0 1px 0 #ffffff21;
+}
+
+.panel :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.appearance,
+.reveal {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  color: var(--secondary-text);
+  cursor: pointer;
+}
+
+.appearance {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
+.appearance:hover,
+.reveal:hover {
+  background-color: var(--highlight);
+  color: var(--accent);
+}
+
+.steps,
+.steps li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.steps {
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+  color: var(--secondary-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.steps li { gap: 0.5rem; }
+
+.steps li + li::before {
+  content: "";
+  width: 2.75rem;
+  height: 1px;
+  margin-right: 0.25rem;
+  background: var(--line);
+}
+
+.steps span {
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  background: var(--highlight);
+}
+
+.steps [aria-current] { color: var(--accent); }
+.steps [aria-current] span { color: var(--field); background: var(--accent); }
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  height: 3.25rem;
+  padding: 0 0.25rem 0 1rem;
+  border: 1px solid var(--line);
+  background: var(--field);
+  border-radius: 0.625rem;
+}
+
+.field > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--secondary-text);
+  flex-shrink: 0;
+}
+
+.field input {
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  font-size: 1rem;
+  outline: none;
+}
+
+.field input::placeholder { color: var(--secondary-text); }
+.field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--highlight);
+}
+.field:focus-within > svg { color: var(--accent); }
+
+.submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 3.25rem;
+  width: 100%;
+  margin-top: 1.75rem;
+  border: 1px solid #1448c933;
+  border-radius: 0.625rem;
+  color: white;
+  background: #145cea;
+  box-shadow: inset 0 1px 0 #ffffff40, 0 4px 12px #145cea26;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submit:disabled { opacity: 0.8; cursor: wait; }
+.submit:enabled:hover { background: #104fd4; }
+.submit:enabled:active { background: #103ea6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .submit, .field, .appearance, .panel { transition: background-color 160ms, color 160ms, border-color 160ms, box-shadow 160ms; }
+  .submit:enabled svg { transition: transform 160ms; }
+  .submit:enabled:hover svg { transform: translateX(3px); }
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .scene { background-size: 130% 100%; }
+}
+
+@media (max-width: 500px), (max-height: 660px) {
+  .panel { padding: 1.75rem 1.375rem 2rem; }
+  .appearance { top: 0.625rem; right: 0.625rem; }
+  .steps li + li::before { width: 1.5rem; }
+}
+
+@media (max-width: 350px) {
+  .steps li + li::before { display: none; }
+  .steps { flex-wrap: wrap; }
+}

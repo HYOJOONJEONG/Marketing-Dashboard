@@ -79,8 +79,12 @@ export async function POST(request: Request) {
   const result = await validateCredentials(loginId, password)
   timing.credentialsMs = Date.now() - requestStartedAt
   if (!result.ok) {
-    await recordFailure(loginId, result.error.includes("환경변수") ? "서버 인증 설정 오류" : result.error)
-    return NextResponse.json({ ok: false, error: result.error }, { status: 401 })
+    const configurationError = result.error.includes("환경변수")
+    await recordFailure(loginId, configurationError ? "서버 인증 설정 오류" : result.error)
+    const error = configurationError
+      ? "로그인 설정을 확인할 수 없습니다. 관리자에게 문의해 주세요."
+      : "아이디 또는 비밀번호를 확인해 주세요."
+    return NextResponse.json({ ok: false, error }, { status: 401 })
   }
 
   let twoFactorSecret = result.user.twoFactorSecret || ""

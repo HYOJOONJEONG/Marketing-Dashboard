@@ -1,8 +1,11 @@
 "use client"
 
-import { Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, Smartphone, UserRound } from "lucide-react"
+import { REGEXP_ONLY_DIGITS } from "input-otp"
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Eye, EyeOff, Loader2, LockKeyhole, Moon, RefreshCw, Sun, UserRound } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
+import styles from "./login-page.module.css"
 
 type TwoFactorState = {
   required: boolean
@@ -22,6 +25,41 @@ const EMPTY_TWO_FACTOR: TwoFactorState = {
   issuedAt: null,
 }
 
+function LoginScreen({ children }: { children: React.ReactNode }) {
+  const [dark, setDark] = useState(false)
+
+  useEffect(() => {
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches
+    try {
+      const preference = localStorage.getItem("login-appearance")
+      setDark(preference ? preference === "dark" : prefersDark)
+    } catch {
+      setDark(prefersDark)
+    }
+  }, [])
+
+  const toggleAppearance = () => {
+    setDark(!dark)
+    try {
+      localStorage.setItem("login-appearance", dark ? "light" : "dark")
+    } catch {
+      // The current page still supports theme changes when browser storage is blocked.
+    }
+  }
+  const label = dark ? "라이트 모드로 전환" : "다크 모드로 전환"
+
+  return (
+    <main className={styles.scene} data-theme={dark ? "dark" : "light"}>
+      <section aria-labelledby="login-title" className={styles.panel}>
+        <button type="button" onClick={toggleAppearance} className={styles.appearance} aria-label={label} title={label}>
+          {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
+        </button>
+        {children}
+      </section>
+    </main>
+  )
+}
+
 export function LoginPage() {
   const router = useRouter()
   const formRef = useRef<HTMLFormElement | null>(null)
@@ -29,6 +67,7 @@ export function LoginPage() {
   const submittedOtpRef = useRef("")
   const otpFailures = useRef(0)
   const [showPassword, setShowPassword] = useState(false)
+  const [capsLock, setCapsLock] = useState(false)
   const [loginId, setLoginId] = useState("")
   const [password, setPassword] = useState("")
   const [otpCode, setOtpCode] = useState("")
@@ -43,9 +82,10 @@ export function LoginPage() {
   }, [router])
 
   useEffect(() => {
-    if (!twoFactor.required) return
+    // On first setup the phone keyboard would cover the QR code.
+    if (!twoFactor.required || (twoFactor.setupRequired && !error)) return
     otpInputRef.current?.focus()
-  }, [twoFactor.required])
+  }, [twoFactor.required, twoFactor.setupRequired, error])
 
   useEffect(() => {
     if (!twoFactor.required || isSubmitting || isRedirecting || otpCode.length !== 6) return
@@ -92,7 +132,9 @@ export function LoginPage() {
         })
         if (response.ok) {
           otpFailures.current = 0
-          setNotice(payload?.message || "인증앱의 6자리 코드를 입력해주세요.")
+          setNotice(payload?.message || "인증 앱의 6자리 코드를 입력해 주세요.")
+          setShowPassword(false)
+          setCapsLock(false)
           setError("")
         } else {
           setNotice("")
@@ -112,13 +154,12 @@ export function LoginPage() {
       }
       keepPending = true
       setIsRedirecting(true)
-      setNotice("대시보드로 이동 중입니다.")
       router.replace(payload?.redirectTo || "/daily-report?view=daily-report")
     } catch (loginError) {
       setIsRedirecting(false)
       setError(
         loginError instanceof DOMException && loginError.name === "AbortError"
-          ? "로그인 확인이 오래 걸리고 있습니다. 잠시 후 6자리 코드를 다시 입력해주세요."
+          ? "로그인 확인이 지연되고 있습니다. 잠시 후 다시 시도해 주세요."
           : "로그인 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.",
       )
     } finally {
@@ -141,181 +182,197 @@ export function LoginPage() {
     void submitLogin(true)
   }
 
-  const isEnteringDashboard = isRedirecting || (isSubmitting && twoFactor.required && otpCode.length === 6)
-  const submitLabel = isEnteringDashboard ? "대시보드 들어가는 중..." : isSubmitting ? "확인 중..." : twoFactor.required ? "2FA 확인 후 로그인" : "다음"
+  const busy = isSubmitting || isRedirecting
+  const submitLabel = isRedirecting ? "로그인 중" : isSubmitting ? "확인 중" : twoFactor.required ? "로그인" : "다음"
+
+  const editCredentials = () => {
+    setTwoFactor(EMPTY_TWO_FACTOR)
+    setOtpCode("")
+    setError("")
+    setNotice("")
+    submittedOtpRef.current = ""
+    otpFailures.current = 0
+  }
+
+  const checkCapsLock = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    setCapsLock(event.getModifierState("CapsLock"))
+  }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,#e0f2fe_0%,#f8fafc_34%,#eef6ff_100%)] px-4 py-10">
-      <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-6xl items-center justify-center">
-        <div className="grid w-full max-w-5xl overflow-hidden rounded-[32px] border border-white/70 bg-white shadow-[0_24px_80px_rgba(15,23,42,0.12)] lg:grid-cols-[0.95fr_1.05fr]">
-          <div className="border-b border-slate-200 bg-slate-950 p-6 text-white sm:p-10 lg:border-b-0 lg:border-r">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-100 ring-1 ring-blue-300/30">
-              <ShieldCheck className="h-6 w-6" />
+    <LoginScreen>
+        <header className="text-center">
+          {twoFactor.setupRequired ? (
+            <h1 id="login-title" className="text-xl leading-9 font-bold">인증 앱 등록</h1>
+          ) : (
+            <>
+              <img src="/sign-in-lock.webp" width="68" height="68" alt="" className="mx-auto drop-shadow-md" />
+              <h1 id="login-title" className="mt-4 text-[28px] leading-9 font-bold">로그인</h1>
+            </>
+          )}
+          <ol aria-label="로그인 단계" className={styles.steps}>
+            <li aria-current={!twoFactor.required ? "step" : undefined}>
+              <span>{twoFactor.required ? <Check aria-label="완료" className="size-4" /> : 1}</span>
+              계정 확인
+            </li>
+            <li aria-current={twoFactor.required ? "step" : undefined}>
+              <span>2</span>
+              추가 인증
+            </li>
+          </ol>
+        </header>
+
+        <form ref={formRef} className={twoFactor.setupRequired ? "mt-4" : "mt-8"} onSubmit={handleLogin} aria-busy={busy}>
+          <fieldset hidden={twoFactor.required} disabled={twoFactor.required} className="space-y-5">
+            <div>
+              <label htmlFor="login-id" className="mb-2 block text-sm font-semibold">아이디</label>
+              <div className={styles.field}>
+                <UserRound aria-hidden="true" />
+                <input
+                  id="login-id"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="이름 또는 아이디"
+                  value={loginId}
+                  readOnly={busy}
+                  onChange={(event) => {
+                    setLoginId(event.target.value)
+                    setError("")
+                  }}
+                  aria-label="이름 또는 로그인 아이디"
+                />
+              </div>
             </div>
-            <h1 className="mt-6 text-3xl font-black tracking-[-0.04em]">인포Biz본부 로그인</h1>
-            <p className="mt-3 text-sm leading-6 text-slate-300">비밀번호 확인 후 인증앱의 6자리 코드를 한 번 더 확인합니다.</p>
-
-            <div className="mt-8 rounded-3xl border border-white/10 bg-white/8 p-5">
-              {twoFactor.qrDataUrl ? (
-                <div className="rounded-2xl bg-white p-4">
-                  <img src={twoFactor.qrDataUrl} alt="2FA QR 코드" className="mx-auto h-[220px] w-[220px]" />
-                </div>
-              ) : (
-                <div className="flex h-[252px] items-center justify-center rounded-2xl border border-dashed border-white/20 bg-white/5">
-                  <div className="text-center">
-                    <Smartphone className="mx-auto h-10 w-10 text-blue-200" />
-                    <div className="mt-4 text-sm font-bold text-white">2FA 인증 대기</div>
-                    <div className="mt-1 text-xs text-slate-400">비밀번호 확인 후 QR 또는 코드 입력창이 표시됩니다.</div>
-                  </div>
-                </div>
-              )}
-              {twoFactor.setupRequired ? (
-                <div className="mt-4 rounded-2xl bg-slate-900 px-4 py-3 text-xs leading-5 text-slate-300">
-                  <div>Google Authenticator, Microsoft Authenticator 등으로 QR을 스캔한 뒤 6자리 코드를 입력하세요.</div>
-                  {twoFactor.issuedAt ? <div className="mt-1 text-slate-400">발급시각 {new Date(twoFactor.issuedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</div> : null}
-                  {twoFactor.manualSecret ? (
-                    <div className="mt-2 rounded-xl bg-white/8 px-3 py-2">
-                      <div className="font-semibold text-slate-400">QR이 안 잡히면 수동 입력키</div>
-                      <div className="mt-1 break-all font-mono text-blue-100">{twoFactor.manualSecret}</div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="mt-4 rounded-2xl bg-slate-900 px-4 py-3 text-xs leading-5 text-slate-300">
-                  등록된 인증앱에서 현재 6자리 코드를 확인해 입력하세요.
-                </div>
-              )}
+            <div>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
+                <label htmlFor="login-password" className="text-sm font-semibold">비밀번호</label>
+                {capsLock && <span role="status" className="text-xs font-semibold text-[var(--accent)]">Caps Lock 켜짐</span>}
+              </div>
+              <div className={styles.field}>
+                <LockKeyhole aria-hidden="true" />
+                <input
+                  id="login-password"
+                  autoComplete="current-password"
+                  placeholder="비밀번호 입력"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  readOnly={busy}
+                  onKeyDown={checkCapsLock}
+                  onKeyUp={checkCapsLock}
+                  onBlur={() => setCapsLock(false)}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    setError("")
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className={styles.reveal}
+                  aria-label={showPassword ? "비밀번호 숨기기" : "비밀번호 보기"}
+                  title={showPassword ? "비밀번호 숨기기" : "비밀번호 보기"}
+                >
+                  {showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+                </button>
+              </div>
             </div>
-          </div>
+          </fieldset>
 
-          <div className="flex items-center p-6 sm:p-10">
-            <div className="mx-auto w-full max-w-md">
-              <div className="text-sm font-semibold uppercase tracking-[0.22em] text-slate-400">Secure Login</div>
-              <h2 className="mt-3 text-2xl font-black tracking-[-0.04em] text-slate-950">계정 인증</h2>
-
-              <form ref={formRef} className="mt-8 space-y-5" onSubmit={handleLogin}>
-                <label className="block">
-                  <span className="mb-2 block text-sm font-semibold text-slate-700">이름(ID)</span>
-                  <div className="flex h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 focus-within:border-blue-400 focus-within:bg-white">
-                    <UserRound className="h-4 w-4 text-slate-400" />
-                    <input
-                      autoComplete="username"
-                      className="h-full w-full bg-transparent text-[15px] text-slate-900 outline-none"
-                      placeholder="이름 입력"
-                      value={loginId}
-                      onChange={(event) => {
-                        setLoginId(event.target.value)
-                        setTwoFactor(EMPTY_TWO_FACTOR)
-                        setOtpCode("")
-                        setNotice("")
-                        setError("")
-                        setIsRedirecting(false)
-                        submittedOtpRef.current = ""
-                      }}
-                      aria-label="이름 또는 로그인 아이디"
-                    />
-                  </div>
-                </label>
-
-                <label className="block">
-                  <span className="mb-2 block text-sm font-semibold text-slate-700">비밀번호</span>
-                  <div className="flex h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 focus-within:border-blue-400 focus-within:bg-white">
-                    <Lock className="h-4 w-4 text-slate-400" />
-                    <input
-                      autoComplete="current-password"
-                      className="h-full w-full bg-transparent text-[15px] text-slate-900 outline-none"
-                      placeholder="비밀번호"
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(event) => {
-                        setPassword(event.target.value)
-                        setTwoFactor(EMPTY_TWO_FACTOR)
-                        setOtpCode("")
-                        setNotice("")
-                        setError("")
-                        setIsRedirecting(false)
-                        submittedOtpRef.current = ""
-                      }}
-                      aria-label="비밀번호"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="text-slate-400 transition hover:text-slate-600"
-                      aria-label={showPassword ? "비밀번호 숨기기" : "비밀번호 보기"}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
-
-                {twoFactor.required ? (
-                  <label className="block">
-                    <div className="mb-2 flex items-center justify-between gap-3">
-                      <span className="block text-sm font-semibold text-slate-700">2FA 인증번호</span>
-                      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700">
-                        6자리 입력 시 자동 확인
-                      </span>
-                    </div>
-                    <div className="flex h-[52px] items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 shadow-[0_10px_26px_rgba(37,99,235,0.08)] focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100">
-                      <KeyRound className="h-4 w-4 text-blue-500" />
-                      <input
-                        ref={otpInputRef}
-                        autoComplete="one-time-code"
-                        inputMode="numeric"
-                        maxLength={6}
-                        className="h-full w-full bg-transparent text-center font-mono text-[20px] font-black tracking-[0.38em] text-slate-950 outline-none"
-                        placeholder="000000"
-                        value={otpCode}
-                        onChange={(event) => {
-                          const nextCode = event.target.value.replace(/\D/g, "").slice(0, 6)
-                          setOtpCode(nextCode)
-                          setError("")
-                          setNotice("")
-                          setIsRedirecting(false)
-                          if (nextCode.length < 6) submittedOtpRef.current = ""
-                        }}
-                        aria-label="2FA 인증번호"
-                      />
-                    </div>
-                    {twoFactor.resetAvailable ? (
+          {twoFactor.required && (
+            <div className={twoFactor.setupRequired ? "space-y-3" : "space-y-5"}>
+              {notice && !isRedirecting && (
+                <p className="text-center text-sm leading-6 break-keep text-[var(--secondary-text)]" role="status">{notice}</p>
+              )}
+              {twoFactor.setupRequired && (
+                <div className="text-center text-sm text-[var(--secondary-text)]">
+                  {twoFactor.qrDataUrl && (
+                    <img src={twoFactor.qrDataUrl} alt="인증 앱 등록용 QR 코드" width={220} height={220} className="mx-auto max-w-full rounded-lg border-8 border-white" />
+                  )}
+                  {twoFactor.issuedAt && (
+                    <div className="mt-1 text-xs">발급 시각 {new Date(twoFactor.issuedAt).toLocaleTimeString("ko-KR")}</div>
+                  )}
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-x-5">
+                    {twoFactor.manualSecret && (
+                      <details className="min-w-0 open:w-full" open={!twoFactor.qrDataUrl}>
+                        <summary className="cursor-pointer py-3 font-semibold text-[var(--accent)]">수동 입력 키</summary>
+                        <code className="block rounded-lg bg-[var(--field)] p-3 break-all select-all">{twoFactor.manualSecret}</code>
+                      </details>
+                    )}
+                    {twoFactor.resetAvailable && (
                       <button
                         type="button"
                         onClick={requestTwoFactorReset}
-                        disabled={isSubmitting || isRedirecting}
-                        className="mt-2 inline-flex h-9 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-[12px] font-bold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-wait disabled:opacity-60 sm:w-auto"
+                        disabled={busy}
+                        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 hover:text-[var(--accent)] disabled:cursor-wait"
                       >
-                        {twoFactor.setupRequired ? "새 QR 다시 발급" : "인증앱 재등록 / 새 QR 발급"}
+                        <RefreshCw aria-hidden="true" className="size-4" />새 QR 다시 발급
                       </button>
-                    ) : null}
-                  </label>
-                ) : null}
-
-                {notice ? (
-                  <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700" role="status">
-                    {notice}
+                    )}
                   </div>
-                ) : null}
-
-                {error ? (
-                  <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700" role="alert">
-                    {error}
-                  </div>
-                ) : null}
-
-                <button
-                  type="submit"
-                  disabled={isSubmitting || isRedirecting}
-                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 text-[15px] font-bold text-white shadow-[0_16px_40px_rgba(15,23,42,0.18)] transition hover:bg-slate-800 disabled:cursor-wait disabled:opacity-85"
+                </div>
+              )}
+              <div>
+                <label htmlFor="login-otp" className="mb-2 block text-sm font-semibold">인증번호</label>
+                <InputOTP
+                  id="login-otp"
+                  ref={otpInputRef}
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern={REGEXP_ONLY_DIGITS}
+                  pasteTransformer={(value) => value.replace(/\D/g, "")}
+                  value={otpCode}
+                  readOnly={busy}
+                  aria-invalid={!!error}
+                  onChange={(nextCode) => {
+                    setOtpCode(nextCode)
+                    setError("")
+                    if (nextCode.length < 6) submittedOtpRef.current = ""
+                  }}
+                  aria-label="2FA 인증번호"
                 >
-                  {isSubmitting || isRedirecting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  {submitLabel}
-                </button>
-              </form>
+                  <InputOTPGroup className="grid w-full grid-cols-6 gap-1.5 sm:gap-2">
+                    {Array.from({ length: 6 }, (_, index) => (
+                      <InputOTPSlot
+                        key={index}
+                        index={index}
+                        className="h-13 w-full rounded-[10px] border border-[var(--line)] bg-[var(--field)] text-xl font-semibold tabular-nums first:rounded-l-[10px] last:rounded-r-[10px] data-[active=true]:border-[var(--accent)] data-[active=true]:ring-blue-400/25"
+                      />
+                    ))}
+                  </InputOTPGroup>
+                </InputOTP>
+              </div>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
+          )}
+
+          {error && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2.5 text-sm leading-5 break-keep text-[var(--error-text)]" role="alert">
+              <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            className={styles.submit}
+          >
+            {busy && <Loader2 aria-hidden="true" className="size-5 motion-safe:animate-spin" />}
+            {submitLabel}
+            {!busy && <ArrowRight aria-hidden="true" className="size-[18px]" />}
+          </button>
+          {twoFactor.required && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={editCredentials}
+              className="mx-auto mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-1.5 text-sm font-medium text-[var(--secondary-text)] hover:text-[var(--accent)] disabled:cursor-wait"
+            >
+              <ArrowLeft aria-hidden="true" className="size-4" />계정 다시 입력
+            </button>
+          )}
+        </form>
+    </LoginScreen>
   )
 }
