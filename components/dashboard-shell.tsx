@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
+import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
@@ -4766,13 +4767,9 @@ export function DashboardShell({
       [selectedSheet, holdSort, isTerminationView],
     )
     const currentBillingHoldMonthKey = getCurrentSeoulMonthKey()
-    const activeBillingHoldItems = useMemo(
-      () => (isTerminationView ? holdItems.filter((row: any) => !isFutureBillingHold(row, currentBillingHoldMonthKey)) : []),
-      [holdItems, currentBillingHoldMonthKey, isTerminationView],
-    )
-    const futureBillingHoldItems = useMemo(
-      () => (isTerminationView ? holdItems.filter((row: any) => isFutureBillingHold(row, currentBillingHoldMonthKey)) : []),
-      [holdItems, currentBillingHoldMonthKey, isTerminationView],
+    const futureHoldCount = useMemo(
+      () => holdItems.filter((row: any) => isFutureBillingHold(row, currentBillingHoldMonthKey)).length,
+      [holdItems, currentBillingHoldMonthKey],
     )
     const filteredHoldItems = useMemo(() => {
       if (!isTerminationView) return []
@@ -4835,10 +4832,6 @@ export function DashboardShell({
   const visibleWeeklyTerminationCount = useMemo(
     () => (selectedSheet?.items || []).length,
     [selectedSheet],
-  )
-  const visibleWeeklyBillingHoldCount = useMemo(
-    () => activeBillingHoldItems.length,
-    [activeBillingHoldItems],
   )
   const reasonSummary = useMemo(() => {
     const map = new Map<string, number>()
@@ -8383,7 +8376,12 @@ export function DashboardShell({
   const revenueNoteParts = splitRevenueNoteText(revenueNoteText)
   const manualSummary = autoManualSummary
   const monthLabels = useMemo(() => Array.from({ length: 12 }, (_, index) => `${index + 1}월`), [])
-  const paidOptionColumns = useMemo(() => buildPaidOptionInfoColumns(weeklyReport.paidOptionInfoColumns || []), [weeklyReport.paidOptionInfoColumns])
+  const savedOptionColumns = useMemo(() => buildPaidOptionInfoColumns(weeklyReport.paidOptionInfoColumns || []), [weeklyReport.paidOptionInfoColumns])
+  const activeWeeklyYear = view === "weekly-report" && !initialData?.annual?.closedAt &&
+    Number(currentYear) === Number(initialData?.annual?.activeYear ?? currentYear) ? Number(currentYear) : null
+  const m365Total = useWeeklyM365(activeWeeklyYear, savedOptionColumns, paidOptionSourceColumns)
+  const paidOptionColumns = m365Total === null ? savedOptionColumns :
+    [...savedOptionColumns, { id: "weekly-m365", title: "M365", total: m365Total, rows: [] }]
   const paidOptionImportStatusTotals = useMemo(
     () => parsePaidOptionImportStatusTotals(paidOptionImportStatus),
     [paidOptionImportStatus],
@@ -9546,6 +9544,7 @@ export function DashboardShell({
                 <button
                   type="button"
                   onClick={handleWeeklyReportPrint}
+                  disabled={m365Total === "조회 중"}
                   title="PDF 출력"
                   aria-label="PDF 출력"
                   className="inline-flex h-11 items-center gap-2 rounded-2xl border border-rose-100 bg-white px-4 text-[14px] font-bold text-rose-600 shadow-sm transition hover:border-rose-200 hover:bg-rose-50"
@@ -9894,8 +9893,8 @@ export function DashboardShell({
 
               <section className={`${cardClass} p-5 space-y-3 print-report-sheet-section print-tight`}>
                 <div className="text-[18px] font-bold report-section-title">유료 옵션 정보</div>
-                <div className="overflow-hidden rounded-2xl border border-slate-200">
-                  <table className={`${weeklyReportTableClass} print-industry-table print-paid-option-table`}>
+                <div className="overflow-x-auto rounded-2xl border border-slate-200 print:overflow-visible">
+                  <table className={`${weeklyReportTableClass} min-w-[560px] print:min-w-0 print-industry-table print-paid-option-table`}>
                     <thead>
                       <tr>
                         {paidOptionColumns.map((column) => (
@@ -11235,17 +11234,12 @@ export function DashboardShell({
                     <div className="mt-2 text-[13px] text-slate-500">{getSafeTerminationTeamLabel(selectedSheet.teamLabel)}</div>
                     <div className="mt-1 space-y-1 text-[13px] text-slate-600">{getSafeTerminationGuidelines(selectedSheet.guidelines).map((line: string) => <div key={line}>{line}</div>)}</div>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3"><div className="text-[12px] text-slate-500">금주 해지 건수</div><div className="mt-1 text-[20px] font-extrabold">{formatNumber(visibleWeeklyTerminationCount)}건</div></div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(9rem,1fr)_minmax(16rem,auto)]">
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <div className="text-[12px] text-slate-500">금주 청구보류 건수</div>
-                      <div className="mt-1 text-[20px] font-extrabold">{formatNumber(visibleWeeklyBillingHoldCount)}건</div>
-                      {futureBillingHoldItems.length > 0 ? (
-                        <div className="mt-1 text-[11px] font-semibold text-amber-600">
-                          다음달 이후 시작 {formatNumber(futureBillingHoldItems.length)}건 제외
-                        </div>
-                      ) : null}
+                      <div className="flex min-h-10 items-center text-[13px] font-semibold text-slate-700">금주 해지 건수</div>
+                      <div className="mt-1 text-[20px] font-extrabold tabular-nums">{formatNumber(visibleWeeklyTerminationCount)}건</div>
                     </div>
+                    <BillingHoldCount total={holdItems.length} future={futureHoldCount} />
                   </div>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
