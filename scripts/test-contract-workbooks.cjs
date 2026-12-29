@@ -65,6 +65,12 @@ test('preflight checks dates, fees, moves and missing candidates without changin
   const next = changes.termination.sheets[0]
   const lines = [...auditList('termination',sheet.items,next.items),...auditList('hold',sheet.holdItems,next.holdItems)]
   lines.find(l=>l.code==='E2' && l.action==='추가').action = '청구보류에서 이동'
+  lines.find(l=>l.code==='E2' && l.action==='삭제').action = '해지로 이동'
+  const plans = load('contract-snapshot-plan').workbookPreviewLists(lines)
+  assert.deepEqual(Array.from(plans,l=>[l.kind,l.before,l.added,l.updated,l.moved,l.after]),[
+    ['termination',1,0,1,1,2],['hold',1,1,0,-1,1]
+  ])
+  assert.equal(plans.flatMap(l=>l.details).filter(d=>d.code==='E2').length,1)
   const {review,input} = inspectWorkbook(upload,lines,[{kind:'hold',code:'E4'}],state,[])
   assert.equal(review.counts[0].moved,1)
   assert.equal(review.counts[0].added,0)

@@ -1,9 +1,26 @@
 import { createHash } from "node:crypto"
-import { auditList, issue, type AuditLine } from "./workbook-audit"
+import { auditList, issue, listNames, type AuditLine } from "./workbook-audit"
 import { sheetLabels } from "./contract-snapshot-weeks"
 import type { AnnualBook } from "./annual-report"
 import { archiveKinds, contractCode, type ArchiveKind, type ArchiveRow, type ContractSnapshot, type ImportSheets } from "./contract-workbook"
 
+
+// Movement appears twice in the audit, but only once in the review list.
+export function workbookPreviewLists(lines: AuditLine[]) {
+  return archiveKinds.flatMap(kind => {
+    const name = listNames[kind]
+    const rows = lines.filter(line => line.list === name)
+    const counts = rows.find(line => line.counts)?.counts
+    if (!counts) return []
+    const incoming = rows.filter(line => line.action === "청구보류에서 이동").length
+    const outgoing = rows.filter(line => line.action === "해지로 이동").length
+    return [{
+      kind, name, before: counts.before, after: counts.after, added: counts.added - incoming,
+      updated: counts.updated, moved: incoming - outgoing, skipped: counts.skipped,
+      details: contractChangeDetails(rows.filter(line => line.action !== "해지로 이동")),
+    }]
+  })
+}
 const str = (value: unknown) => String(value ?? "").trim()
 const list = (value: unknown): any[] => Array.isArray(value) ? value : []
 const dateInSeoul = (at: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at)).replace(/-/g, ".")

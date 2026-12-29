@@ -6,7 +6,7 @@ import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { archiveKinds, WorkbookRowError, parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
 import { auditList, failedBatch, listNames, type AuditLine, type AuditMeta } from "@/lib/workbook-audit"
-import { archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
+import { workbookPreviewLists, archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, recordWorkbookFailure, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -249,7 +249,7 @@ export async function POST(request: Request) {
       if (mode === "preview" && conflicts.length) await validationFailure(meta, lines)
       if (mode === "preview") return json({
         review: await previewReview(user.id, upload, lines, candidates, current.state, current.snapshots),
-        ...result, candidates, canRemove })
+        ...result, lists: workbookPreviewLists(lines), candidates, canRemove })
       if (conflicts.length) return fail("충돌 항목을 먼저 확인해주세요.", 409)
       if (moved.size && !canRemove) return fail("청구보류에서 해지로 이동하려면 삭제 권한이 필요합니다.", 403)
       if (adjustments.length && form?.get("reviewedAdjustments") !== revision) {
@@ -271,7 +271,7 @@ export async function POST(request: Request) {
     }
     if (mode === "preview") return json({
       review: await previewReview(user.id, upload, lines, candidates, current.state, current.snapshots),
-      ...report, revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
+      comparison: report.comparison, lists: workbookPreviewLists(lines), revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return fail("미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요.", 409)
     if (plan.summary.conflicts.length) return fail("서로 다른 회사의 같은 고객번호를 먼저 확인해주세요.", 409)
     const changed = plan.summary.added + plan.summary.updated + removals.length > 0

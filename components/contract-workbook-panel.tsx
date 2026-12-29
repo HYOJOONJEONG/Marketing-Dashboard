@@ -1,13 +1,13 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useWorkbookReview, WorkbookReviewPanel } from "./workbook-review-panel"
+import { WorkbookReviewPanel, type Approval } from "./workbook-review-panel"
 import type { PreviewReview } from "@/lib/workbook-review"
 import { ArrowRight, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
+import type { PendingAdjustment, workbookPreviewLists } from "@/lib/contract-snapshot-plan"
 import type { WorkbookHistoryEntry } from "@/lib/contract-activity-xlsx"
-import type { PendingAdjustment } from "@/lib/contract-snapshot-plan"
+import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
 import { groupSnapshotsByWeek, sheetLabels } from "@/lib/contract-snapshot-weeks"
 
 const endpoint = "/api/contract-workbooks"
@@ -102,7 +102,8 @@ function PendingChanges({ comparisons, heading }: {
   </div>
 }
 
-type Preview = {
+export type Preview = {
+  lists?: ReturnType<typeof workbookPreviewLists>
   review?: PreviewReview
   comparisons?: PendingComparisons
   comparison?: FileComparison
@@ -159,7 +160,6 @@ function liveExportRow(row: Record<string, unknown>, kind: ArchiveKind): Archive
   }
 }
 
-const rowKey = (row: { kind: ArchiveKind; id: string }) => row.kind + ":" + row.id
 const listName = (kind: ArchiveKind) => tabs.find(([key]) => key === kind)![1]
 type HistorySheet = Pick<SnapshotSummary, "id" | "at" | "updatedAt" | "cancellations" | "differences"> & { comparison?: FileComparison; paired: boolean; label: string; count: number; rows?: ArchiveRow[] }
 type GridSheet = HistorySheet & { hold?: HistorySheet; holdOnly?: boolean }
@@ -433,16 +433,8 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [historyLoading, setHistoryLoading] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
-  const aiReview = useWorkbookReview(open && mode === "upload" ? preview?.review : undefined)
-  const [cancelIds, setCancelIds] = useState<string[]>([])
-  const [reviewed, setReviewed] = useState(false)
-  const adjustments = preview?.summary?.adjustments ?? []
-  const moves = adjustments.filter(row => row.move).length
-  const correctionsCount = adjustments.filter(row => row.previousCompany !== row.company).length
-  const moveBlocked = moves > 0 && !preview?.canRemove
   const [deleting, setDeleting] = useState<{ kind: ArchiveKind; snapshot: HistorySheet | SnapshotSummary; title: string; paired: boolean } | null>(null)
   const [together, setTogether] = useState(false)
-  const [carrySelection, setCarrySelection] = useState<string[]>([])
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
   const [dragging, setDragging] = useState(false)
   const [corrections, setCorrections] = useState<Preview["carryovers"]>([])
@@ -490,7 +482,6 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     setNotice("")
     setPreview(null)
     setFile(null)
-    setCarrySelection([])
     if (files.length !== 1) return setError("엑셀 파일을 한 번에 하나만 선택해주세요.")
     const source = files[0]
     if (!/\.xls[mx]$/i.test(source.name)) return setError(".xlsx 또는 .xlsm 파일만 올릴 수 있습니다.")
@@ -518,22 +509,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     },
   }
 
-  async function upload(mode: "preview" | "commit", source: File) {
-    if (mode === "preview") { setCancelIds([]); setPreview(null); setReviewed(false) }
-    if (mode === "commit" && preview && !target && (preview.candidates?.length || adjustments.length || aiReview.warning)) {
-      if ((adjustments.length && !reviewed) || moveBlocked) return
-      const candidates = preview.candidates ?? []
-      const removing = candidates.filter(row => cancelIds.includes(rowKey(row)))
-      const names = removing.map(row => [listName(row.kind), row.code, row.company, row.department].join(" · "))
-      const confirmation = [
-        aiReview.warning,
-        adjustments.length ? `회사명 정정 ${correctionsCount}건 · 청구보류 → 해지 이동 ${moves}건` : "",
-        candidates.length ? `원장에 없는 ${candidates.length}건 중 ${removing.length}건 제거 · ${candidates.length - removing.length}건 유지` : "",
-        ...names,
-        "반영하고 스냅샷을 저장할까요?",
-      ]
-      if (!window.confirm(confirmation.filter(Boolean).join("\n"))) return
-    }
+  async function upload(mode: "preview" | "commit", source: File, approval?: Approval) {
+    if (mode === "preview") setPreview(null)
+    if (mode === "commit" && !target && (!approval || !preview || saving || busy)) return
     setBusy(true)
     setError("")
     setNotice("")
@@ -545,11 +523,11 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     if (target) form.set("snapshotId", target.id)
     if (mode === "commit" && preview) {
       form.set("revision", preview.revision)
-      if (adjustments.length && reviewed) form.set("reviewedAdjustments", preview.revision)
-      for (const row of preview.candidates ?? []) {
-        if (cancelIds.includes(rowKey(row))) form.append(row.kind === "hold" ? "cancelHoldId" : "cancelId", row.id)
+      if (approval && preview.summary?.adjustments?.length) form.set("reviewedAdjustments", preview.revision)
+      for (const row of approval?.removals ?? []) {
+        form.append(row.kind === "hold" ? "cancelHoldId" : "cancelId", row.id)
       }
-      for (const code of carrySelection) form.append("carryover", code)
+      for (const code of approval?.carry ?? []) form.append("carryover", code)
     }
     try {
       const result = await responseData<Preview>(await fetch(endpoint, { method: "POST", body: form }))
@@ -566,6 +544,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "파일을 처리하지 못했습니다.")
+      if (mode === "commit") { setFile(null); setPreview(null) }
     } finally { setBusy(false) }
   }
 
@@ -687,7 +666,14 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         {notice && <p role="status" className="px-4 py-2 text-sm text-emerald-800">{notice}</p>}
         <HistoryGrid kind={initialKind} key={initialKind + historyVersion} currentRows={currentRows} lookupRows={lookupRows}
             busy={busy} onDownloadAll={() => download(initialKind)} onDelete={canUpload ? deleteSnapshot : undefined}/>
-      </> : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
+      </> : mode === "upload" && file && preview && !replacement ?
+        <WorkbookReviewPanel key={preview.revision} preview={preview} filename={file.name} busy={busy} saving={saving}
+          onCancel={() => { setFile(null); setPreview(null); setError("") }}
+          onConfirm={approval => void upload("commit", file, approval)}>
+          {preview.comparison && <ComparisonPanel comparison={preview.comparison} heading=""/>}
+          {preview.comparisons && <PendingChanges comparisons={preview.comparisons} heading={() => ""}/>}
+        </WorkbookReviewPanel>
+      : <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-5 py-4">
         {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
         {mode === "upload" ? <div className="space-y-3">
           {replacement && <p className="break-all text-sm font-medium">스냅샷 교체: {replacement.filename}</p>}
@@ -704,91 +690,20 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             </button>
             {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 미리보기" : "저장한 파일"}/>}
           </div>
-          {preview && file && !replacement && (preview.review
-            ? <WorkbookReviewPanel review={preview.review} ai={aiReview}/>
-            : <p role="alert" className="text-sm text-amber-800">{aiReview.warning}</p>)}
-          {preview?.summary?.counts && <section aria-label="엑셀 원장 대조" className="space-y-2 border-y border-slate-200 py-3 text-sm">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <h3 className="font-bold">엑셀 원장</h3>
-              {pendingKinds.map(key => <span key={key}>{listName(key)} <b className="text-base tabular-nums text-emerald-800">
-                {preview.snapshot.sources[key] === "excel" ? preview.snapshot.counts[key] + "건" : "미포함"}</b></span>)}
-            </div>
-            {!!adjustments.length && <>
-              <p className="font-semibold text-slate-800">회사명 정정 {correctionsCount}건 · 청구보류 → 해지 이동 {moves}건</p>
-              <ul className="max-h-44 divide-y divide-slate-100 overflow-y-auto">
-                {adjustments.map(row => <li key={row.kind + row.code} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                  <span className="rounded bg-blue-50 px-2 py-1 text-xs font-bold text-blue-800">{row.move ? "청구보류 → 해지" : listName(row.kind) + " · 회사명 정정"}</span>
-                  <b>{row.code}</b>
-                  {row.previousCompany !== row.company && <span className="text-slate-600">{row.previousCompany || "(빈칸)"} →</span>}
-                  <strong>{row.company}</strong><span className="text-slate-600">{row.department}</span>
-                </li>)}
-              </ul>
-              {file && (moveBlocked ? <p role="alert" className="text-rose-700">해지 이동에는 청구보류 삭제 권한이 필요합니다.</p>
-                : <label className="flex min-h-10 cursor-pointer items-center gap-2 bg-blue-50 px-3 font-medium text-blue-900">
-                  <input type="checkbox" checked={reviewed} disabled={busy} onChange={e => setReviewed(e.target.checked)} />
-                  위 {adjustments.length}건을 확인했습니다. 저장 시 원장 기준으로 반영합니다.
-                </label>)}
-            </>}
-          </section>}
           {preview?.comparisons && <PendingChanges comparisons={preview.comparisons}
             heading={() => file ? "업로드 미리보기" : "저장한 파일"}/>}
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
           {busy && <p role="status" className="text-sm text-slate-700">엑셀 처리 중…</p>}
           {preview?.dashboardChanges && <section className="border-t border-slate-200 pt-3 text-sm">
-            <h3 className="font-bold">{file ? "대시보드 반영 예정" : "대시보드 반영 결과"} · 추가 {preview.summary.added}건 · 수정 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</h3>
+            <h3 className="font-bold">대시보드 반영 결과 · 추가 {preview.summary.added}건 · 수정 {preview.summary.updated}건 · 유지 {preview.summary.unchanged}건 · 통합관리 중복 제외 {preview.summary.alreadyIntegrated}건</h3>
             {!!preview.dashboardChanges.length && <ul className="mt-1 max-h-36 divide-y divide-slate-100 overflow-y-auto overscroll-contain text-slate-700">
               {preview.dashboardChanges.map((detail, i) => <li className="whitespace-pre-wrap break-words py-1" key={i}>{changeText(detail)}</li>)}
             </ul>}
-            {file && <p className="mt-1 text-slate-600">기존 계약의 권유자와 엑셀에서 비운 항목은 대시보드에서 그대로 유지됩니다.</p>}
           </section>}
-          {preview && file && <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
-            {!!preview.candidates?.length && <fieldset className="rounded-md border border-rose-200 bg-rose-50 p-3" disabled={busy || !preview.canRemove}>
-              <legend className="font-bold text-rose-800">현재 목록에만 있는 {preview.candidates.length}건 · 대시보드에서도 제거할까요?</legend>
-              <p>{preview.canRemove ? "선택한 건만 제거합니다. 수동으로 등록한 건도 포함될 수 있습니다." : "삭제 권한이 없어 모두 유지됩니다."}</p>
-              <div className="mt-2 max-h-52 overflow-y-auto">
-                {preview.candidates.map(row => <label key={rowKey(row)} className="flex min-h-9 items-center gap-2 border-t border-rose-100">
-                  <input type="checkbox" checked={cancelIds.includes(rowKey(row))} onChange={event => {
-                    const checked = event.target.checked
-                    setCancelIds(prev => checked ? [...prev, rowKey(row)] : prev.filter(id => id !== rowKey(row)))
-                  }}/>
-                  <span className="rounded bg-white px-2 py-1 text-xs font-bold">{listName(row.kind)}</span><b>{row.code}</b> {row.company} · {row.department || "부서 미기재"} · {row.owner}
-                </label>)}
-              </div>
-              <strong className="text-rose-700">제거 {cancelIds.length}건 · 유지 {preview.candidates.length - cancelIds.length}건</strong>
-            </fieldset>}
-            {!preview.summary?.counts && <p>{contextTabs.map(([key, title]) => `${title} ${preview.snapshot.counts[key]}건 (${preview.snapshot.sources[key] === "excel" ? "엑셀" : "현재 목록"})`).join(" · ")}</p>}
-            {replacement && <p>스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>}
-            {preview.summary?.counts && <>
-              <h3 className="font-bold">{file ? "대시보드 반영 예정" : "대시보드 반영 결과"}</h3>
-              {pendingKinds.map(key => {
-                const count = preview.summary.counts![key]
-                const removed = file ? preview.candidates?.filter(row => row.kind === key && cancelIds.includes(rowKey(row))).length ?? 0
-                  : preview.snapshot.cancellations?.filter(row => row.kind === key).length ?? 0
-                const total = count.total - (file ? removed : 0)
-                return <p key={key}>{listName(key)} · 추가 {count.added - (key === "termination" ? moves : 0)}
-                  {moves > 0 && (key === "termination" ? ` · 보류에서 이동 ${moves}` : ` · 해지로 이동 ${moves}`)}
-                  {" · "}수정 {count.updated} · 동일 {count.unchanged} · 제거 {removed} · <b>반영 후 총 {total}건</b></p>
-              })}
-              {file && <p>이동 건은 청구보류에서 빠지고 해지에 등록됩니다. 그 외 원장에 없는 건은 선택한 경우에만 제거됩니다. 해지확정은 유지됩니다.</p>}
-              {!!preview.summary.skipped?.length && <p className="text-amber-800">타 목록·확정·보류 해제 이력으로 제외: {preview.summary.skipped.join(", ")}</p>}
-              {saving && <p>현재 입력 내용을 먼저 저장해주세요.</p>}
-            </>}
-            {!!preview.carryovers?.length && <fieldset className="space-y-1 border-y border-slate-200 py-2">
-              <legend className="font-semibold">{preview.carryoverYear}년 유형분석에 이월할 계약</legend>
-              <p className="text-slate-600">계약서통합관리에는 있지만 전년도 최종본과 올해 유형분석에 없는 계약입니다. 체크한 건만 유형분석에 반영됩니다.</p>
-              {preview.carryovers.map(row => <label key={row.code} className="flex min-h-8 items-center gap-2">
-                <input type="checkbox" disabled={busy} checked={carrySelection.includes(row.code)} onChange={event => {
-                  const checked = event.target.checked
-                  setCarrySelection(prev => checked ? [...prev, row.code] : prev.filter(code => code !== row.code))
-                }} />
-                <span>{row.code} · {row.company}{row.department && ` · ${row.department}`}</span>
-              </label>)}
-            </fieldset>}
-            {!!preview.summary?.conflicts.length && <p className="break-all text-rose-700">반영 전 확인 필요: {preview.summary.conflicts.join(", ")}</p>}
-            <div className="flex flex-wrap gap-2">
-              <button className={button} type="button" disabled={busy || moveBlocked || (!!adjustments.length && !reviewed) || !!preview.summary?.conflicts.length || (!replacement && saving)} onClick={() => void upload("commit", file)}>{replacement ? "스냅샷 교체 저장" : cancelIds.length ? `${cancelIds.length}건 제거 및 스냅샷 저장` : "반영 및 스냅샷 저장"}</button>
-              <button className={button} type="button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError("") }}>선택 취소</button>
-            </div>
+          {preview && file && replacement && <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 text-sm">
+            <p className="mr-auto">스냅샷만 교체합니다. 현재 목록은 유지됩니다.</p>
+            <button className={button} type="button" disabled={busy} onClick={() => { setPreview(null); setFile(null); setError("") }}>선택 취소</button>
+            <button className={button} type="button" disabled={busy} onClick={() => void upload("commit", file)}>스냅샷 교체 저장</button>
           </div>}
         </div> : <div className="space-y-3">
           {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
