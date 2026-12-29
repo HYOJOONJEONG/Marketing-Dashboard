@@ -10,6 +10,7 @@ export function ReportReadonlyBoundary({ readOnly, children }: { readOnly: boole
     if (!readOnly || !root.current) return
     const disableControl = (control: Element) => {
       if (!control.matches("input, select, textarea, button")) return
+      if (control.matches('button[data-analysis-browse], input[data-analysis-browse], select[data-analysis-browse]')) return
       if (control.tagName === "BUTTON" && viewActions.has(control.textContent?.trim() || "")) return
       const input = control as HTMLInputElement
       if (!input.disabled) input.disabled = true

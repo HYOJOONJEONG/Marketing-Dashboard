@@ -1,6 +1,7 @@
 ﻿"use client"
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
+import { DashboardNavigation, viewTitles, type ViewKey } from "./dashboard-navigation"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
 import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
@@ -11,7 +12,7 @@ import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
-import { ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
+import { ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
 import { OptionBadges } from "./option-dashboard/OptionBadges"
 import { DailyReportPage } from "./daily-report/daily-report-page"
@@ -39,21 +40,6 @@ const ContractWorkbookPanel = dynamic(() => import("./contract-workbook-panel").
 const TypeAnalysisDashboard = dynamic(() => import("./type-analysis/type-analysis-dashboard").then(m => m.TypeAnalysisDashboard), { loading: MenuLoading })
 const SalesWatchPreview = dynamic(() => import("./sales-watch-preview").then(m => m.SalesWatchPreview), { loading: MenuLoading })
 const DocumentWorkspace = dynamic(() => import("./documents/document-workspace").then(module => module.DocumentWorkspace), { ssr: false, loading: MenuLoading })
-
-type ViewKey =
-  | "documents"
-  | "daily-report"
-  | "weekly-report"
-  | "contracts"
-  | "weekly-selection"
-  | "type-analysis"
-  | "sales-watch"
-  | "manual-input"
-  | "collection"
-  | "option-dashboard"
-  | "termination"
-  | "admin-page"
-  | "my-page"
 
 const VIEW_STATE_KEYS: Record<ViewKey, string[]> = {
   documents: [],
@@ -115,7 +101,6 @@ function mergeDashboardUiClientState(currentUi: any, incomingUi: any) {
 }
 
 type CollectionTabKey = "integrated" | "long-term" | "delivery"
-type SectionKey = "dailyReport" | "performance" | "termination"
 
 const LAST_VIEW_SESSION_KEY = "infobiz-last-dashboard-view"
 const PRESENCE_HEARTBEAT_RUSH_INTERVAL_MS = 15 * 1000
@@ -173,22 +158,6 @@ function isViewKey(value: unknown): value is ViewKey {
     value === "admin-page" ||
     value === "my-page"
   )
-}
-
-const viewTitles: Record<ViewKey, string> = {
-  documents: "보고서 작성",
-  "daily-report": "업무일지",
-  "weekly-report": "주간실적보고",
-  contracts: "신규계약 리스트",
-  "weekly-selection": "주간 반영 리스트",
-  "type-analysis": "신규/대체/해지 유형 분석",
-  "sales-watch": "AI 세일즈 워치",
-  "manual-input": "수동 입력 리스트",
-  collection: "계약서통합관리",
-  "option-dashboard": "유료 옵션 정보 현황",
-  termination: "해지 진행사항",
-  "admin-page": "관리자페이지",
-  "my-page": "내 페이지",
 }
 
 const manualSummaryAutoFields = new Set([
@@ -3572,7 +3541,6 @@ export function DashboardShell({
     return <OptionBadges labels={labels} />
   }
   const [collectionTab, setCollectionTab] = useState<CollectionTabKey>(initialCollectionTab)
-  const [sections, setSections] = useState<Record<SectionKey, boolean>>({ dailyReport: true, performance: true, termination: true })
   const [isPending, startTransition] = useTransition()
   const [isAccountPending, startAccountTransition] = useTransition()
   const [dirtyViews, setDirtyViews] = useState<Partial<Record<ViewKey, boolean>>>({})
@@ -3581,6 +3549,9 @@ export function DashboardShell({
   const [isPasswordOpen, setIsPasswordOpen] = useState(false)
   const [isPresenceListOpen, setIsPresenceListOpen] = useState(false)
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const [isDesktopSidebarHidden, setIsDesktopSidebarHidden] = useState(false)
+  const sidebarTrigger = useRef<HTMLButtonElement>(null)
+  const sidebarClose = useRef<HTMLButtonElement>(null)
   const [passwordMessage, setPasswordMessage] = useState("")
   const [currentPassword, setCurrentPassword] = useState("")
   const [nextPassword, setNextPassword] = useState("")
@@ -4045,6 +4016,17 @@ export function DashboardShell({
   useEffect(() => {
     setIsSidebarOpen(false)
   }, [view])
+  useEffect(() => {
+    if (!isSidebarOpen) return
+    const desktop = window.matchMedia("(min-width: 64rem)")
+    const closeOnDesktop = () => {
+      if (desktop.matches) setIsSidebarOpen(false)
+    }
+    closeOnDesktop()
+    sidebarClose.current?.focus({ preventScroll: true })
+    desktop.addEventListener("change", closeOnDesktop)
+    return () => desktop.removeEventListener("change", closeOnDesktop)
+  }, [isSidebarOpen])
   useEffect(() => {
     if (!currentUser?.id) return
     let alive = true
@@ -8828,33 +8810,37 @@ export function DashboardShell({
     >
       <InputActivityNotice />
       <div className="mx-auto flex min-h-screen max-w-[1720px]">
-        <button
-          type="button"
-          aria-label="사이드바 닫기"
-          onClick={() => setIsSidebarOpen(false)}
-          className={`fixed inset-0 z-30 bg-slate-950/25 transition-opacity duration-200 lg:hidden ${
-            isSidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
-        />
-          <aside
-            className={`dashboard-sidebar fixed inset-y-0 left-0 z-40 flex w-[286px] max-w-[calc(100vw-24px)] flex-col border-r border-slate-200 bg-white px-4 py-4 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-[272px] lg:max-w-none lg:translate-x-0 lg:shadow-none ${
-              isSidebarOpen ? "translate-x-0" : "-translate-x-full"
-            }`}
-          >
-            <div className="relative overflow-visible px-1 pt-1">
+        {isSidebarOpen && (
+          <div aria-hidden="true" onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/25 lg:hidden" />
+        )}
+        <aside
+          id="dashboard-sidebar"
+          aria-label="사이드바"
+          onKeyDown={event => {
+            if (event.key === "Escape" && isSidebarOpen) {
+              setIsSidebarOpen(false)
+              requestAnimationFrame(() => sidebarTrigger.current?.focus())
+            }
+          }}
+          className={`dashboard-sidebar fixed inset-y-0 left-0 z-40 flex h-dvh w-[286px] max-w-[calc(100vw-24px)] shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-slate-200 bg-white px-3 py-4 shadow-xl motion-safe:transition-transform lg:sticky lg:top-0 lg:visible lg:z-auto lg:w-[272px] lg:max-w-none lg:translate-x-0 lg:shadow-none ${
+            isSidebarOpen ? "translate-x-0" : "invisible -translate-x-full"
+          } ${isDesktopSidebarHidden ? "lg:hidden" : ""}`}
+        >
+            <div className="relative shrink-0 border-b border-slate-100 px-1 pb-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                 <img
                   src="/yonhapinfomax-logo.png"
                   alt="연합인포맥스"
-                  className="h-7 w-auto shrink-0 object-contain"
+                  className="h-6 w-auto shrink-0 object-contain lg:h-7"
                 />
-                <div className="truncate text-[15px] font-black tracking-[-0.04em] text-slate-900">인포Biz본부</div>
+                <div className="whitespace-nowrap text-sm font-bold text-slate-900">인포Biz본부</div>
                 </div>
                 <button
                   type="button"
+                  ref={sidebarClose}
                   onClick={() => setIsSidebarOpen(false)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 lg:hidden"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-50 lg:hidden"
                   aria-label="사이드바 닫기"
                 >
                   <X className="h-4 w-4" />
@@ -8863,9 +8849,11 @@ export function DashboardShell({
 
               {currentUser ? (
                 <>
-                  <div className="mt-5">
+                  <div className="mt-3">
                     <button
                       type="button"
+                      aria-expanded={isUserMenuOpen}
+                      aria-controls="dashboard-account"
                       onClick={() => {
                         setIsUserMenuOpen((prev) => {
                           const next = !prev
@@ -8873,9 +8861,9 @@ export function DashboardShell({
                           return next
                         })
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-2xl px-1 py-1.5 text-left transition hover:bg-slate-50"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-2 text-left hover:bg-slate-50"
                     >
-                      <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[22px] shadow-sm">
+                      <div className="relative flex size-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-xl">
                         {avatarLabel}
                         <span
                           className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white ${getPresenceDotClass(currentPresenceStatus)}`}
@@ -8883,15 +8871,11 @@ export function DashboardShell({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[15px] font-black tracking-[-0.04em] text-slate-950">{currentUser.name}</div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                            {currentUser.role}
-                          </span>
-                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                            {currentUser.teamName}
-                          </span>
+                        <div className="flex flex-wrap items-baseline gap-x-1.5">
+                          <span className="text-[15px] font-bold text-slate-950">{currentUser.name}</span>
+                          <span className="text-xs text-slate-600">{currentUser.role}</span>
                         </div>
+                        <div className="mt-0.5 break-keep text-xs text-slate-600">{currentUser.teamName}</div>
                       </div>
                       <ChevronDown
                         className={`h-4 w-4 shrink-0 text-slate-400 transition duration-200 ${isUserMenuOpen ? "rotate-180" : ""}`}
@@ -8900,8 +8884,10 @@ export function DashboardShell({
                   </div>
 
                   <div
+                    id="dashboard-account"
+                    inert={!isUserMenuOpen}
                     className={`overflow-hidden transition-all duration-200 ease-out ${
-                      isUserMenuOpen ? "mt-3 max-h-[420px] opacity-100" : "mt-0 max-h-0 opacity-0"
+                      isUserMenuOpen ? "mt-2 max-h-[640px] opacity-100" : "mt-0 max-h-0 opacity-0"
                     }`}
                   >
                     <div className="rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
@@ -9023,283 +9009,51 @@ export function DashboardShell({
               ) : null}
             </div>
 
-          <div className="mt-5 flex-1 space-y-5">
-            <div>
-              <button
-                type="button"
-                onClick={() => setSections((prev) => ({ ...prev, dailyReport: !prev.dailyReport }))}
-                className="group flex w-full items-center justify-between rounded-2xl border border-transparent px-3 py-2.5 text-[15px] font-bold text-slate-900 transition hover:border-slate-200 hover:bg-slate-50"
-              >
-                <span className="flex items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
-                  <span className="tracking-[-0.02em]">업무일지</span>
-                </span>
-                <span
-                  className={`flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition ${
-                    sections.dailyReport ? "rotate-180" : ""
-                  } group-hover:bg-slate-200 group-hover:text-slate-500`}
-                  aria-hidden="true"
-                >
-                  <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5">
-                    <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </button>
-              {sections.dailyReport && (
-                <div className="mt-2 space-y-1.5">
-                  {canViewDailyReport ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDailyReportFocus("today")
-                          setView("daily-report")
-                        }}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "daily-report" && dailyReportFocus === "today" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        데일리 업무일지
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDailyReportFocus("status")
-                          setView("daily-report")
-                        }}
-                        className={`ml-4 flex h-10 w-[calc(100%-1rem)] items-center rounded-2xl px-4 text-left text-[14px] font-semibold ${
-                          view === "daily-report" && dailyReportFocus === "status" ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        제출 현황
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <button
-                type="button"
-                onClick={() => setSections((prev) => ({ ...prev, performance: !prev.performance }))}
-                className="group flex w-full items-center justify-between rounded-2xl border border-transparent px-3 py-2.5 text-[15px] font-bold text-slate-900 transition hover:border-slate-200 hover:bg-slate-50"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
-                    <span className="tracking-[-0.02em]">실적 관리</span>
-                  </span>
-                  <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition ${
-                      sections.performance ? "rotate-180" : ""
-                    } group-hover:bg-slate-200 group-hover:text-slate-500`}
-                    aria-hidden="true"
-                  >
-                    <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5">
-                      <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                </button>
-                {sections.performance && (
-                  <div className="mt-2 space-y-1.5">
-                    {canViewWeeklyReport ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("weekly-report")}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "weekly-report" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles["weekly-report"]}
-                      </button>
-                    ) : null}
-                    {canViewManualInput ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("manual-input")}
-                        className={`ml-4 flex h-10 w-[calc(100%-1rem)] items-center rounded-2xl px-4 text-left text-[14px] font-semibold ${
-                          view === "manual-input" ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        수동 입력 리스트
-                      </button>
-                    ) : null}
-                    {canViewContracts ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("contracts")}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "contracts" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles.contracts}
-                      </button>
-                    ) : null}
-                    {canViewWeeklySelection ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("weekly-selection")}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "weekly-selection" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles["weekly-selection"]}
-                      </button>
-                    ) : null}
-                    {canViewTypeAnalysis ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("type-analysis")}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "type-analysis" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles["type-analysis"]}
-                      </button>
-                    ) : null}
-                    {canViewCollections ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCollectionTab("integrated")
-                          setView("collection")
-                        }}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "collection" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles.collection}
-                      </button>
-                    ) : null}
-                    {canViewOptionDashboard ? (
-                      <button
-                        type="button"
-                        onClick={() => setView("option-dashboard")}
-                        className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                          view === "option-dashboard" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        {viewTitles["option-dashboard"]}
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-            </div>
-
-            <div>
-              <button
-                type="button"
-                onClick={() => setSections((prev) => ({ ...prev, termination: !prev.termination }))}
-                className="group flex w-full items-center justify-between rounded-2xl border border-transparent px-3 py-2.5 text-[15px] font-bold text-slate-900 transition hover:border-slate-200 hover:bg-slate-50"
-              >
-                <span className="flex items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
-                  <span className="tracking-[-0.02em]">해지 관리</span>
-                </span>
-                <span
-                  className={`flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition ${
-                    sections.termination ? "rotate-180" : ""
-                  } group-hover:bg-slate-200 group-hover:text-slate-500`}
-                  aria-hidden="true"
-                >
-                  <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5">
-                    <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </button>
-              {sections.termination && (
-                <div className="mt-2 space-y-1.5">
-                  {canViewTermination ? (
-                    <button
-                      type="button"
-                      onClick={() => setView("termination")}
-                      className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${
-                        view === "termination" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      해지 진행사항
-                    </button>
-                  ) : null}
-                </div>
-              )}
-            </div>
-
-            {currentUser ? (
-              <div>
-                <div className="flex items-center gap-2.5 px-3 py-2.5 text-[15px] font-bold text-slate-900">
-                  <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />영업지원
-                </div>
-                {canViewSalesWatch && <button type="button" onClick={() => { navigateToView("sales-watch"); setIsSidebarOpen(false) }} className={`mt-2 flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "sales-watch" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>{viewTitles["sales-watch"]}</button>}
-                <button type="button" onClick={() => { navigateToView("documents"); setIsSidebarOpen(false) }}
-                  className={`mt-2 flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold ${view === "documents" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"}`}>
-                  보고서 작성
-                </button>
-              </div>
-            ) : null}
-
-
-            {canViewAdminPage ? (
-              <div>
-                <div className="mb-2 px-3 text-[12px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                  관리자
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigateToView("admin-page")
-                    setIsSidebarOpen(false)
-                  }}
-                  className={`flex h-11 w-full items-center rounded-2xl px-4 text-left text-[15px] font-semibold transition ${
-                    view === "admin-page" ? "bg-blue-50 text-blue-700" : "text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  관리자페이지
-                </button>
-              </div>
-            ) : null}
-
-          </div>
+          <DashboardNavigation
+            view={view}
+            dailyFocus={dailyReportFocus}
+            visibleViews={visibleViews}
+            onSelect={(nextView, focus) => {
+              if (focus) setDailyReportFocus(focus)
+              if (nextView === "collection") setCollectionTab("integrated")
+              if (nextView === "sales-watch" || nextView === "documents" || nextView === "admin-page") {
+                navigateToView(nextView)
+              } else {
+                setView(nextView)
+              }
+              setIsSidebarOpen(false)
+            }}
+          />
 
           {currentUser ? (
-            <div className="mt-auto px-1 pt-6">
-              <div className="flex h-[220px] flex-col overflow-hidden rounded-[24px] border border-slate-200 bg-white px-4 py-4 shadow-sm">
-                <div role="tablist" aria-label="접속 및 일간 활동" className="mb-3 grid shrink-0 grid-cols-2 border-b border-slate-100">
+            <div className="mt-auto shrink-0 border-t border-slate-200 px-1 pt-2">
+              <div>
+                <div role="tablist" aria-label="접속 및 일간 활동" className="mb-2 grid grid-cols-2 border-b border-slate-100">
                   {([ ["people", "접속 인원"], ["activity", "활동 로그"] ] as const).map(([key, label]) => (
                     <button key={key} type="button" role="tab" aria-selected={presencePanelTab === key}
                       onClick={() => setPresencePanelTab(key)}
-                      className={`min-w-0 border-b-2 pb-2 text-[12px] font-bold ${presencePanelTab === key ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500"}`}>
+                      className={`min-h-11 border-b-2 text-[13px] font-semibold lg:min-h-9 ${presencePanelTab === key ? "border-blue-600 text-blue-700" : "border-transparent text-slate-600 hover:text-blue-700"}`}>
                       {label}
                     </button>
                   ))}
                 </div>
-                <div role="tabpanel" aria-label={presencePanelTab === "people" ? "접속 인원" : "활동 로그"} className="min-h-0 flex-1 overflow-y-auto">
+                <div role="tabpanel" aria-label={presencePanelTab === "people" ? "접속 인원" : "활동 로그"} className={presencePanelTab === "activity" ? "max-h-52 overflow-y-auto" : ""}>
                 {presencePanelTab === "people" ? <>
-                <div className="space-y-3">
-                  <div className="min-w-0">
-                    <div className="mt-1 text-[12px] font-semibold text-emerald-600">
-                      {activePresenceUsers.length}명 접속 중
-                    </div>
-                  </div>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsPresenceListOpen((prev) => !prev)}
-                      className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-full bg-slate-50 px-2.5 text-[12px] font-semibold text-slate-500 transition hover:bg-slate-100"
-                    >
-                      <span className="truncate">전체 보기</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 shrink-0 transition duration-200 ${isPresenceListOpen ? "rotate-180" : ""}`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
                 <button
                   type="button"
-                  onClick={() => setIsPresenceListOpen((prev) => !prev)}
-                  className="mt-4 block w-full overflow-hidden rounded-2xl bg-slate-50/70 px-3 py-3 text-left transition hover:bg-slate-100"
+                  aria-expanded={isPresenceListOpen}
+                  aria-controls="dashboard-people"
+                  onClick={() => setIsPresenceListOpen(prev => !prev)}
+                  className="block w-full rounded-lg p-1.5 text-left hover:bg-slate-50"
                 >
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="flex items-center justify-between gap-1.5 text-xs font-semibold">
+                    <span className="text-emerald-700">{activePresenceUsers.length}명 접속 중</span>
+                    <span className="flex items-center gap-1 text-slate-600">
+                      {isPresenceListOpen ? "접기" : "전체 보기"}
+                      <ChevronDown aria-hidden="true" className={`size-3.5 ${isPresenceListOpen ? "rotate-180" : ""}`} />
+                    </span>
+                  </span>
+                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
                     {visiblePresenceUsers.length ? (
                       visiblePresenceUsers.map((user) => {
                         const label = String(user.avatarEmoji || "").trim() || String(user.userName || "").slice(0, 1)
@@ -9310,7 +9064,7 @@ export function DashboardShell({
                             title={`${user.userName} · ${user.teamName || "팀 미지정"}`}
                           >
                             <span
-                              className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${user.color.bg} ${user.color.text} ${user.color.border} text-[16px] font-black shadow-sm`}
+                              className={`relative inline-flex size-8 shrink-0 items-center justify-center rounded-full border ${user.color.bg} ${user.color.text} ${user.color.border} text-[15px] font-semibold`}
                             >
                               {label}
                               <span
@@ -9321,33 +9075,29 @@ export function DashboardShell({
                         )
                       })
                     ) : (
-                      <span className="text-[13px] font-medium text-slate-400">현재 접속 중인 사용자가 없습니다.</span>
+                      <span className="text-[13px] font-medium text-slate-500">현재 접속 중인 사용자가 없습니다.</span>
                     )}
                     {hiddenPresenceCount > 0 ? (
-                      <span className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-[12px] font-bold text-slate-600 shadow-sm">
+                      <span className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-[12px] font-bold text-slate-600">
                         +{hiddenPresenceCount}
                       </span>
                     ) : null}
                   </div>
                 </button>
 
-                <div
-                  className={`overflow-hidden transition-all duration-200 ease-out ${
-                    isPresenceListOpen ? "mt-4 max-h-[420px] opacity-100" : "mt-0 max-h-0 opacity-0"
-                  }`}
-                >
+                <div id="dashboard-people" hidden={!isPresenceListOpen}>
                   <div className="border-t border-slate-100 pt-3">
-                    <div className="max-h-[320px] space-y-2 overflow-y-auto pr-1">
+                    <div className="max-h-[320px] divide-y divide-slate-100 overflow-y-auto">
                       {presenceUsers.map((user) => {
                         const label = String(user.avatarEmoji || "").trim() || String(user.userName || "").slice(0, 1)
                         return (
                           <div
                             key={user.userId}
-                            className="flex items-start gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 px-3 py-2.5"
+                            className="flex items-start gap-2 px-1 py-2"
                             title={`${user.userName} · ${user.teamName || "팀 미지정"}`}
                           >
                             <div
-                              className={`relative mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${user.color.border} ${user.color.bg} ${user.color.text} text-[18px] font-black`}
+                              className={`relative mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full border ${user.color.border} ${user.color.bg} ${user.color.text} text-base font-semibold`}
                             >
                               {label}
                               <span
@@ -9397,16 +9147,30 @@ export function DashboardShell({
           ) : null}
         </aside>
 
-        <main className="min-w-0 flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5">
+        <main inert={isSidebarOpen} className="min-w-0 flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5">
           <div className="dashboard-header mb-3 flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                ref={sidebarTrigger}
+                aria-controls="dashboard-sidebar"
+                aria-expanded={isSidebarOpen}
                 onClick={() => setIsSidebarOpen(true)}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 lg:hidden"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-50 lg:hidden"
                 aria-label="사이드바 열기"
               >
                 <Menu className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                aria-controls="dashboard-sidebar"
+                aria-expanded={!isDesktopSidebarHidden}
+                aria-label={isDesktopSidebarHidden ? "메뉴 펼치기" : "메뉴 접기"}
+                title={isDesktopSidebarHidden ? "메뉴 펼치기" : "메뉴 접기"}
+                onClick={() => setIsDesktopSidebarHidden(hidden => !hidden)}
+                className="-ml-2 hidden size-9 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-700 lg:inline-flex"
+              >
+                {isDesktopSidebarHidden ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
               </button>
               <h1 className="break-keep text-[18px] font-bold text-slate-950">{viewTitles[view]}</h1>
             </div>

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { analysisReasons, terminationWarning } from "@/lib/termination-reasons"
-import { Check, FileText, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight, FileText, Pencil, RefreshCw, Save, Search, Trash2, X } from "lucide-react"
 
 type TabKey = "summary" | "new" | "termination" | "area" | "personal"
 
@@ -796,133 +796,102 @@ function MetricTile({
 
 type TypeAnalysisTone = "blue" | "indigo" | "rose" | "emerald" | "slate"
 
-function toneClass(tone: TypeAnalysisTone, part: "text" | "border" | "bg" | "softBg" | "ring") {
-  const map = {
-    blue: {
-      text: "text-blue-700",
-      border: "border-blue-100",
-      bg: "bg-blue-600",
-      softBg: "bg-blue-50",
-      ring: "ring-blue-100",
-    },
-    indigo: {
-      text: "text-indigo-700",
-      border: "border-indigo-100",
-      bg: "bg-indigo-600",
-      softBg: "bg-indigo-50",
-      ring: "ring-indigo-100",
-    },
-    rose: {
-      text: "text-rose-700",
-      border: "border-rose-100",
-      bg: "bg-rose-600",
-      softBg: "bg-rose-50",
-      ring: "ring-rose-100",
-    },
-    emerald: {
-      text: "text-emerald-700",
-      border: "border-emerald-100",
-      bg: "bg-emerald-600",
-      softBg: "bg-emerald-50",
-      ring: "ring-emerald-100",
-    },
-    slate: {
-      text: "text-slate-700",
-      border: "border-slate-200",
-      bg: "bg-slate-700",
-      softBg: "bg-slate-50",
-      ring: "ring-slate-100",
-    },
-  } as const
-  return map[tone][part]
+const metricColors = {
+  blue: "text-blue-700",
+  indigo: "text-indigo-700",
+  rose: "text-rose-700",
+  emerald: "text-emerald-700",
+  slate: "text-slate-950",
 }
 
-function AnalysisCardHeader({
-  eyebrow,
-  title,
-  asOf,
-  tone = "blue",
-}: {
-  eyebrow: string
-  title: string
-  asOf: string
-  tone?: TypeAnalysisTone
-}) {
+function AnalysisCardHeader({ title, asOf }: { title: string; asOf: string }) {
   return (
-    <div className="flex flex-col gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
-      <div>
-        <div className={`text-[11px] font-bold uppercase tracking-[0.16em] ${toneClass(tone, "text")}`}>{eyebrow}</div>
-        <h2 className="mt-1 text-[20px] font-black tracking-[-0.03em] text-slate-950">{title}</h2>
-      </div>
-      <span className={`inline-flex w-fit items-center rounded-full border px-3 py-1.5 text-[12px] font-bold ${toneClass("rose", "border")} ${toneClass("rose", "softBg")} ${toneClass("rose", "text")}`}>
-        {asOfBadgeLabel(asOf)}
-      </span>
-    </div>
+    <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 px-3 py-3 sm:px-4">
+      <h2 className="text-[15px] font-bold text-slate-900">{title}</h2>
+      <span className="text-xs tabular-nums text-slate-600">{asOfBadgeLabel(asOf)}</span>
+    </header>
   )
 }
 
 function CompactMetricBand({
-  title,
-  tone = "blue",
-  items,
-  fit = false,
+  title, tone, items,
 }: {
   title: string
-  tone?: TypeAnalysisTone
-  items: Array<{ label: string; value: unknown; sub?: string; title?: string; total?: boolean; dashZero?: boolean }>
-  fit?: boolean
+  tone: "blue" | "rose"
+  items: Array<{ label: string; value: unknown; title?: string; total?: boolean }>
 }) {
+  const total = toNumber(items.find(item => item.total)?.value)
+  const parts = items.filter(item => !item.total)
+  const layout = parts.length === 4 ? "grid-cols-2 @lg:grid-cols-4"
+    : parts.length === 6 ? "grid-cols-2 @sm:grid-cols-3 @3xl:grid-cols-6"
+    : parts.length === 9 ? "grid-cols-2 @sm:grid-cols-3 @6xl:grid-cols-9"
+    : "grid-cols-2 @xl:grid-cols-5 @7xl:grid-cols-10"
+
   return (
-    <div className={`overflow-hidden rounded-2xl border bg-white shadow-sm ${toneClass(tone, "border")}`}>
-      <div className={`border-b px-4 py-2.5 text-center ${toneClass(tone, "border")} ${toneClass(tone, "softBg")}`}>
-        <div className={`text-[12px] font-black ${toneClass(tone, "text")}`}>{title}</div>
-      </div>
-      <div className={fit ? "overflow-hidden" : "overflow-x-auto"}>
-        <div
-          className="grid min-w-full gap-px bg-slate-100"
-          style={{ gridTemplateColumns: `repeat(${items.length}, minmax(${fit ? "0" : "94px"}, 1fr))` }}
-        >
-          {items.map((item) => {
-            const value = typeof item.value === "string" ? item.value : excelNumber(item.value, item.dashZero)
+    <section aria-label={title} className="@container">
+      <div className="grid items-center gap-3 py-3.5 @3xl:grid-cols-[8.5rem_minmax(0,1fr)] @3xl:gap-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 @3xl:flex-col @3xl:border-r @3xl:border-slate-200">
+          <h3 className="text-[13px] font-semibold text-slate-700">{title}</h3>
+          <span className={`text-base font-bold tabular-nums ${metricColors[tone]}`}>
+            <span className="sr-only">합계 </span>{formatNumber(total)}건
+          </span>
+        </div>
+        <ul className={`grid min-w-0 gap-x-4 gap-y-3 ${layout}`}>
+          {parts.map(item => {
+            const count = toNumber(item.value)
+            const percentage = total > 0 ? Math.min(100, Math.max(0, count * 100 / total)) : 0
             return (
-              <div
-                key={`${title}-${item.label}-${item.sub || ""}`}
-                className={`flex min-h-[74px] min-w-0 flex-col items-center justify-center bg-white px-2 py-2.5 text-center transition hover:bg-slate-50 ${item.total ? toneClass(tone, "softBg") : ""}`}
-              >
-                <div title={item.title || item.label} className={`max-w-full text-[12px] font-bold leading-4 text-slate-600 ${fit ? "whitespace-normal break-keep" : "truncate whitespace-nowrap"}`}>
-                  {item.label}
+              <li key={item.label} title={`${item.title || item.label} · ${formatNumber(count)}건${total > 0 ? " (" + percentage.toFixed(1) + "%)" : ""}`}
+                className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 gap-y-1">
+                <span className="break-keep text-xs leading-5 text-slate-600">{item.label}</span>
+                <span className={`text-sm font-semibold tabular-nums ${count ? "text-slate-950" : "text-slate-500"}`}>
+                  {formatNumber(count)}
+                </span>
+                <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-sm bg-slate-100">
+                  <div className={`h-full rounded-sm ${tone === "blue" ? "bg-blue-500" : "bg-rose-500"}`}
+                    style={{ width: percentage + "%" }} />
                 </div>
-                {item.sub ? <div className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">{item.sub}</div> : null}
-                <div className={`mt-1 text-[19px] font-black tabular-nums ${item.total ? toneClass(tone, "text") : "text-slate-950"}`}>
-                  {value}
-                </div>
-              </div>
+              </li>
             )
           })}
-        </div>
+        </ul>
       </div>
-    </div>
+    </section>
   )
 }
 
 function SimpleKpiGrid({
-  items,
+  items, onNavigate,
 }: {
-  items: Array<{ label: string; value: string; tone?: TypeAnalysisTone; sub?: string }>
+  items: Array<{ label: string; value: string; tone?: TypeAnalysisTone; sub?: string; target?: TabKey }>
+  onNavigate?: (target: TabKey) => void
 }) {
+  const layout = items.length === 6 ? "grid-cols-2 @sm:grid-cols-3 @3xl:grid-cols-6"
+    : items.length === 3 ? "grid-cols-1 @sm:grid-cols-3" : "grid-cols-2 @xl:grid-cols-4"
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
-      {items.map((item) => {
-        const tone = item.tone || "slate"
-        return (
-          <div key={item.label} className={`relative overflow-hidden rounded-2xl border bg-white px-4 py-3 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${toneClass(tone, "border")}`}>
-            <div className={`absolute inset-x-0 top-0 h-1 ${toneClass(tone, "bg")}`} />
-            <div className="text-[12px] font-black text-slate-500">{item.label}</div>
-            <div className={`mt-1 text-[25px] font-black tabular-nums tracking-normal ${toneClass(tone, "text")}`}>{item.value}</div>
-            {item.sub ? <div className="mt-1 truncate text-[11px] font-semibold text-slate-400">{item.sub}</div> : null}
-          </div>
-        )
-      })}
+    <div className="@container">
+      <div className={`grid gap-px bg-slate-200 ${layout}`}>
+        {items.map(({ label, value, sub, tone = "slate", target }) => {
+          const content = (
+            <>
+              <span className="flex items-center justify-between gap-1 text-[13px] font-semibold text-slate-600">
+                {label}
+                {target && <ChevronRight aria-hidden="true" className="size-4 text-slate-400 group-hover:text-blue-700" />}
+              </span>
+              <strong className={`mt-1 block break-keep text-xl tabular-nums [overflow-wrap:anywhere] @xl:text-2xl ${metricColors[tone]}`}>{value}</strong>
+              {sub && <span className="mt-1 block break-keep text-xs text-slate-600">{sub}</span>}
+            </>
+          )
+          return target && onNavigate ? (
+            <button key={label} type="button" data-analysis-browse onClick={() => onNavigate(target)}
+              className="group flex min-w-0 flex-col bg-white px-3 py-3 text-left hover:bg-blue-50/50 focus-visible:outline-offset-[-2px] sm:px-5 [&>span]:w-full">
+              {content}
+            </button>
+          ) : (
+            <div key={label} className="min-w-0 bg-white px-3 py-3">{content}</div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -1018,6 +987,52 @@ function FoldableMatrixLabel({
   )
 }
 
+function useDetailFilter(groups: Array<{ label: string; rows: any[] }>, category: "업종" | "영역") {
+  const [search, setSearch] = useState("")
+  const [selection, setSelection] = useState("")
+  const groupName = groups.some(group => group.label === selection) ? selection : ""
+  const query = search.trim().toLowerCase().replace(/\s/g, "")
+  const visibleGroups = useMemo(() => {
+    const selected = groupName ? groups.filter(group => group.label === groupName) : groups
+    if (!query) return selected
+    return selected.map(group => ({
+      label: group.label,
+      rows: group.rows.filter(row => [
+        row.idCode, row.customerId, row.companyName, row.departmentName, row.recommender, row.manager,
+        row.businessType, row.replacementType, row.reason, row.note, row.date,
+      ].some(value => String(value ?? "").toLowerCase().replace(/\s/g, "").includes(query))),
+    })).filter(group => group.rows.length > 0)
+  }, [groups, groupName, query])
+  const total = groups.reduce((sum, group) => sum + group.rows.length, 0)
+  const count = visibleGroups.reduce((sum, group) => sum + group.rows.length, 0)
+  const toolbar = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2.5">
+      <h3 className="text-sm font-bold text-slate-900">상세 목록</h3>
+      <span role="status" className="mr-auto text-[13px] tabular-nums text-slate-600">
+        {formatNumber(count)} / {formatNumber(total)}건
+      </span>
+      <select data-analysis-browse aria-label={`${category} 필터`} value={groupName} onChange={event => setSelection(event.currentTarget.value)}
+        className="h-10 max-w-full rounded-md border border-slate-200 bg-white px-2 text-[13px] sm:h-9 sm:max-w-52">
+        <option value="">{category} 전체</option>
+        {groups.map(group => <option key={group.label} value={group.label}>{group.label} ({group.rows.length})</option>)}
+      </select>
+      <div className="relative w-full min-w-0 sm:w-72">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+        <input data-analysis-browse value={search} aria-label="상세 목록 검색" placeholder="회사명, 부서, ID, 사유, 비고 검색"
+          onChange={event => setSearch(event.currentTarget.value)}
+          className="h-10 w-full rounded-md border border-slate-200 bg-white pl-8 pr-10 text-[13px] sm:h-9" />
+        {search && (
+          <button type="button" data-analysis-browse onClick={() => setSearch("")} aria-label="검색 지우기" title="검색 지우기"
+            className="absolute inset-y-0 right-0 grid w-10 place-items-center text-slate-500 hover:text-blue-700">
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+  return { visibleGroups, toolbar }
+}
+
 function GroupHeaderLabel({
   category = "업종",
   label,
@@ -1033,7 +1048,7 @@ function GroupHeaderLabel({
         <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-500">
           {category}
         </span>
-        <span className="truncate text-[12px] font-medium text-slate-900">{label}</span>
+        <span className="break-keep text-[13px] font-semibold text-slate-900">{label}</span>
       </div>
       <span className="shrink-0 text-[11px] font-medium tabular-nums text-slate-500">{formatNumber(count)}건</span>
     </div>
@@ -1057,20 +1072,21 @@ function SortableHeader({
 }) {
   const active = sort?.key === sortKey
   const justify = align === "right" ? "justify-end" : align === "center" ? "justify-center" : "justify-start"
-  const indicator = active ? (sort?.dir === "desc" ? "▼" : "▲") : "↕"
+  const Icon = active ? (sort?.dir === "desc" ? ArrowDown : ArrowUp) : ArrowUpDown
   if (!onSort) {
     return <th className={className}>{label}</th>
   }
   return (
-    <th className={className}>
+    <th scope="col" className={className} aria-sort={active ? (sort?.dir === "desc" ? "descending" : "ascending") : undefined}>
       <button
         type="button"
+        data-analysis-browse
         onClick={() => onSort(sortKey)}
         className={`flex w-full items-center gap-1 ${justify} text-inherit outline-none transition hover:text-blue-700 focus:text-blue-700`}
         aria-label={`${label} 정렬`}
       >
-        <span className="truncate">{label}</span>
-        <span className={`shrink-0 text-[10px] ${active ? "text-blue-600" : "text-slate-300"}`}>{indicator}</span>
+        <span className="break-keep">{label}</span>
+        <Icon aria-hidden="true" className={`size-3 shrink-0 ${active ? "text-blue-600" : "text-slate-400"}`} />
       </button>
     </th>
   )
@@ -1226,37 +1242,35 @@ function NewReplacementExcelSummary({
     { label: "합계", value: summaryValueByLabel(replacementSummary, ["합계", "합"]), total: true },
   ]
   const matrixColumns = [
-    { key: "label", label: "구분", className: "w-[230px] text-left" },
-    { key: "check", label: "체크", className: "w-[110px] text-center" },
-    { key: "marketPoint", label: "마켓포인트", className: "w-[132px] text-center" },
-    { key: "bloomberg", label: "블룸버그", className: "w-[122px] text-center" },
-    { key: "reuters", label: "로이터", className: "w-[108px] text-center" },
-    { key: "hankyungEtc", label: "한경머니", className: "w-[108px] text-center" },
-    { key: "new", label: "신규", className: "w-[108px] text-center" },
-    { key: "total", label: "합계", className: "w-[108px] text-center" },
+    { key: "label", label: "구분", className: "w-[158px] text-left" },
+    { key: "check", label: "체크", className: "text-center" },
+    { key: "marketPoint", label: "마켓포인트", className: "w-[116px] text-center" },
+    { key: "bloomberg", label: "블룸버그", className: "text-center" },
+    { key: "reuters", label: "로이터", className: "text-center" },
+    { key: "hankyungEtc", label: "한경머니", className: "text-center" },
+    { key: "new", label: "신규", className: "text-center" },
+    { key: "total", label: "합계", className: "text-center" },
   ]
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
       <AnalysisCardHeader
-        eyebrow="New / Replacement"
         title={`${year}년 인포맥스 신규단말기 대체현황`}
         asOf={asOf}
-        tone="blue"
       />
 
-      <div className="overflow-x-auto">
-        <div className="min-w-[1080px] space-y-4 p-5">
-          <div className="grid gap-4 xl:grid-cols-[0.95fr_1.45fr]">
+      <div className="min-w-0">
+        <div className="space-y-2 px-3 pb-3 sm:px-4">
+          <div className="divide-y divide-slate-100">
             <CompactMetricBand title="업무성격" tone="blue" items={workColumns} />
-            <CompactMetricBand title="타사단말기 대체" tone="indigo" items={replacementColumns.map((item) => ({ ...item, dashZero: true }))} />
+            <CompactMetricBand title="타사단말기 대체" tone="blue" items={replacementColumns} />
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
               <div className="text-[13px] font-bold text-slate-900">업종별 대체 현황</div>
               <div className="text-[11px] font-semibold text-slate-400">업종 기준</div>
             </div>
-            <table className="w-full table-fixed border-collapse text-[12px]">
+            <table data-mobile-table-skip="true" className="w-full min-w-[820px] table-fixed border-collapse text-[13px] tabular-nums">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   {matrixColumns.map((column) => (
@@ -1331,20 +1345,18 @@ function GroupedNewRecordsTable({
   sort?: TableSortState | null
   onSort?: (key: string) => void
 }) {
-  const totalCount = groups.reduce((sum, group) => sum + group.rows.length, 0)
+  const { visibleGroups, toolbar } = useDetailFilter(groups, "업종")
   const [editingKey, setEditingKey] = useState("")
   const [draft, setDraft] = useState<Record<string, string>>({})
   const updateDraft = (field: string, value: string) => setDraft((prev) => ({ ...prev, [field]: value }))
   let displayNo = 0
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 bg-white px-3 py-2 text-[13px] font-semibold text-slate-900">
-        상세 목록 {formatNumber(totalCount)}건
-      </div>
-      <div className="overflow-hidden">
-        <table className="w-full table-fixed border-collapse text-[11px]">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <fieldset disabled={Boolean(editingKey)} className="min-w-0">{toolbar}</fieldset>
+      <div className="overflow-x-auto">
+        <table className="[&.mobile-card-table_td[colspan]]:block! [&.mobile-card-table_td[colspan]]:before:hidden! w-full min-w-[1120px] table-fixed border-collapse text-[13px] tabular-nums">
           <thead>
-            <tr className="border-b border-slate-300 bg-slate-100 text-slate-700">
+            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <SortableHeader label="NO" sortKey="no" sort={sort || null} onSort={onSort} align="center" className="w-[4%] border-r border-slate-200 px-1.5 py-2 text-center font-semibold" />
               <SortableHeader label="반영일" sortKey="date" sort={sort || null} onSort={onSort} className="w-[7%] border-r border-slate-200 px-1.5 py-2 text-left font-semibold" />
               <SortableHeader label="ID" sortKey="idCode" sort={sort || null} onSort={onSort} className="w-[7%] border-r border-slate-200 px-1.5 py-2 text-left font-semibold" />
@@ -1358,9 +1370,9 @@ function GroupedNewRecordsTable({
             </tr>
           </thead>
           <tbody>
-            {groups.length ? (
-              groups.flatMap((group) => [
-                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-gradient-to-r from-slate-50 to-white">
+            {visibleGroups.length ? (
+              visibleGroups.flatMap((group) => [
+                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-slate-50">
                   <td colSpan={10} className="px-3 py-1.5">
                     <GroupHeaderLabel label={group.label} count={group.rows.length} />
                   </td>
@@ -1410,26 +1422,26 @@ function GroupedNewRecordsTable({
                         </span>
                       )}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-900" title={String(row.companyName || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-900" title={String(row.companyName || "")}>
                       {isEditing ? <InlineEditInput value={draft.companyName || ""} onChange={(value) => updateDraft("companyName", value)} ariaLabel="신규/대체 회사명" /> : row.companyName}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.departmentName || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.departmentName || "")}>
                       {isEditing ? <InlineEditInput value={draft.departmentName || ""} onChange={(value) => updateDraft("departmentName", value)} ariaLabel="신규/대체 부서" /> : row.departmentName}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.recommender || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.recommender || "")}>
                       {isEditing ? <InlineEditInput value={draft.recommender || ""} onChange={(value) => updateDraft("recommender", value)} ariaLabel="신규/대체 권유자" /> : row.recommender}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.replacementType || "신규")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.replacementType || "신규")}>
                       {isEditing ? (
                         <InlineEditSelect value={draft.replacementType || "신규"} options={NEW_REPLACEMENT_TYPE_OPTIONS} onChange={(value) => updateDraft("replacementType", value)} ariaLabel="신규/대체 구분" />
                       ) : row.replacementType || "신규"}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.businessType || "기타")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.businessType || "기타")}>
                       {isEditing ? (
                         <InlineEditSelect value={draft.businessType || "기타"} options={NEW_BUSINESS_TYPE_OPTIONS} onChange={(value) => updateDraft("businessType", value)} ariaLabel="신규/대체 업무성격" />
                       ) : row.businessType || "기타"}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.note || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.note || "")}>
                       {isEditing ? <InlineEditInput value={draft.note || ""} onChange={(value) => updateDraft("note", value)} ariaLabel="신규/대체 비고" /> : row.note}
                     </td>
                     <td className="px-1.5 py-1.5">
@@ -1484,10 +1496,10 @@ function GroupedNewRecordsTable({
 
 function industryColumns(year: number | string) {
   return [
-    { key: "label", label: "구분", className: "w-[230px] text-left" },
+    { key: "label", label: "구분", className: "w-[156px] text-left" },
     ...analysisReasons.filter(item => item.key !== "other" || Number(year) !== 2026)
-      .map(({ key, label }) => ({ key, label, className: "w-[105px] text-center tabular-nums" })),
-    { key: "total", label: "합계", className: "w-[95px] text-center font-medium tabular-nums text-rose-700" },
+      .map(({ key, label }) => ({ key, label, className: "text-center tabular-nums" })),
+    { key: "total", label: "합계", className: "w-[76px] text-center font-medium tabular-nums text-rose-700" },
   ]
 }
 
@@ -1521,26 +1533,24 @@ function TerminationMatrixTable({
   ]
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
       <AnalysisCardHeader
-        eyebrow="Termination Type"
         title={`${year}년 인포맥스 해지 유형 분석`}
         asOf={asOf}
-        tone="rose"
       />
-      <div className="p-5">
+      <div className="px-3 pb-3 sm:px-4">
         <div className="space-y-4">
-          <div className="grid gap-4">
-            <CompactMetricBand title="해지유형" tone="rose" fit items={reasonColumns.map((item) => ({ ...item, dashZero: true }))} />
-            <CompactMetricBand title="경쟁사 변경" tone="indigo" fit items={competitorColumns.map((item) => ({ ...item, dashZero: true }))} />
+          <div className="divide-y divide-slate-100">
+            <CompactMetricBand title="해지 유형" tone="rose" items={reasonColumns} />
+            <CompactMetricBand title="경쟁사 변경" tone="rose" items={competitorColumns} />
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
               <div className="text-[13px] font-bold text-slate-900">업종별 해지 현황</div>
               <div className="text-[11px] font-semibold text-slate-400">업종 기준</div>
             </div>
-            <table className="w-full table-fixed border-collapse text-[12px]">
+            <table data-mobile-table-skip="true" className="w-full min-w-[1120px] table-fixed border-collapse text-[13px] tabular-nums">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   {terminationIndustryColumns.map((column) => (
@@ -1609,20 +1619,18 @@ function GroupedTerminationRecordsTable({
   sort?: TableSortState | null
   onSort?: (key: string) => void
 }) {
-  const totalCount = groups.reduce((sum, group) => sum + group.rows.length, 0)
+  const { visibleGroups, toolbar } = useDetailFilter(groups, "업종")
   const [editingKey, setEditingKey] = useState("")
   const [draft, setDraft] = useState<Record<string, string>>({})
   const updateDraft = (field: string, value: string) => setDraft((prev) => ({ ...prev, [field]: value }))
   let displayNo = 0
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 bg-white px-3 py-2 text-[13px] font-semibold text-slate-900">
-        상세 목록 {formatNumber(totalCount)}건
-      </div>
-      <div className="overflow-hidden">
-        <table className="w-full table-fixed border-collapse text-[11px]">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <fieldset disabled={Boolean(editingKey)} className="min-w-0">{toolbar}</fieldset>
+      <div className="overflow-x-auto">
+        <table className="[&.mobile-card-table_td[colspan]]:block! [&.mobile-card-table_td[colspan]]:before:hidden! w-full min-w-[1120px] table-fixed border-collapse text-[13px] tabular-nums">
           <thead>
-            <tr className="border-b border-slate-300 bg-slate-100 text-slate-700">
+            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <SortableHeader label="NO" sortKey="no" sort={sort || null} onSort={onSort} align="center" className="w-[4%] border-r border-slate-200 px-1.5 py-2 text-center font-semibold" />
               <SortableHeader label="반영일" sortKey="date" sort={sort || null} onSort={onSort} className="w-[7%] border-r border-slate-200 px-1.5 py-2 text-left font-semibold" />
               <SortableHeader label="ID" sortKey="idCode" sort={sort || null} onSort={onSort} className="w-[7%] border-r border-slate-200 px-1.5 py-2 text-left font-semibold" />
@@ -1636,9 +1644,9 @@ function GroupedTerminationRecordsTable({
             </tr>
           </thead>
           <tbody>
-            {groups.length ? (
-              groups.flatMap((group) => [
-                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-gradient-to-r from-slate-50 to-white">
+            {visibleGroups.length ? (
+              visibleGroups.flatMap((group) => [
+                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-slate-50">
                   <td colSpan={10} className="px-3 py-1.5">
                     <GroupHeaderLabel label={group.label} count={group.rows.length} />
                   </td>
@@ -1688,16 +1696,16 @@ function GroupedTerminationRecordsTable({
                         </span>
                       )}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-900" title={String(row.companyName || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-900" title={String(row.companyName || "")}>
                       {isEditing ? <InlineEditInput value={draft.companyName || ""} onChange={(value) => updateDraft("companyName", value)} ariaLabel="해지 회사명" /> : row.companyName}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.departmentName || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.departmentName || "")}>
                       {isEditing ? <InlineEditInput value={draft.departmentName || ""} onChange={(value) => updateDraft("departmentName", value)} ariaLabel="해지 부서" /> : row.departmentName}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.recommender || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.recommender || "")}>
                       {isEditing ? <InlineEditInput value={draft.recommender || ""} onChange={(value) => updateDraft("recommender", value)} ariaLabel="해지 담당자" /> : row.recommender}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.reason || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.reason || "")}>
                       {isEditing ? (
                         <InlineEditSelect value={draft.reason || "기타"} options={TERMINATION_REASON_OPTIONS} onChange={(value) => updateDraft("reason", value)} ariaLabel="해지 사유" />
                       ) : row.reason}
@@ -1705,7 +1713,7 @@ function GroupedTerminationRecordsTable({
                     <td className="border-r border-slate-100 px-1.5 py-1.5 text-right tabular-nums text-slate-600">
                       {isEditing ? <InlineEditInput value={draft.penalty || ""} onChange={(value) => updateDraft("penalty", value)} ariaLabel="해지 위약금" /> : formatNumber(row.penalty)}
                     </td>
-                    <td className="truncate border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.note || "")}>
+                    <td className="break-keep [overflow-wrap:anywhere] border-r border-slate-100 px-1.5 py-1.5 text-slate-600" title={String(row.note || "")}>
                       {isEditing ? <InlineEditInput value={draft.note || ""} onChange={(value) => updateDraft("note", value)} ariaLabel="해지 비고" /> : row.note}
                     </td>
                     <td className="px-1.5 py-1.5">
@@ -1760,11 +1768,11 @@ function GroupedTerminationRecordsTable({
 
 const areaSummaryColumns = [
   { key: "no", label: "구분", className: "w-[64px] text-center text-slate-700" },
-  { key: "area", label: "담당영역", className: "w-[300px] text-left text-slate-700" },
-  { key: "manager", label: "담당자", className: "w-[280px] text-left text-slate-600" },
-  { key: "newCount", label: "신규", className: "w-[110px] text-center font-medium tabular-nums text-blue-700" },
-  { key: "terminationCount", label: "해지", className: "w-[110px] text-center font-medium tabular-nums text-rose-700" },
-  { key: "netCount", label: "순증", className: "w-[110px] text-center font-medium tabular-nums text-slate-950" },
+  { key: "area", label: "담당영역", className: "w-[30%] text-left text-slate-700" },
+  { key: "manager", label: "담당자", className: "w-[25%] text-left text-slate-600" },
+  { key: "newCount", label: "신규", className: "text-center font-medium tabular-nums text-blue-700" },
+  { key: "terminationCount", label: "해지", className: "text-center font-medium tabular-nums text-rose-700" },
+  { key: "netCount", label: "순증", className: "text-center font-medium tabular-nums text-slate-950" },
 ]
 
 function AreaSummaryTable({
@@ -1786,24 +1794,22 @@ function AreaSummaryTable({
   const kpiItems = [
     { label: "신규", value: `${formatNumber(totalRow?.newCount)}건`, tone: "blue" as TypeAnalysisTone },
     { label: "해지", value: `${formatNumber(totalRow?.terminationCount)}건`, tone: "rose" as TypeAnalysisTone },
-    { label: "순증", value: `${formatNumber(totalRow?.netCount)}건`, tone: "emerald" as TypeAnalysisTone },
+    { label: "순증", value: `${formatNumber(totalRow?.netCount)}건`, tone: (toNumber(totalRow?.netCount) < 0 ? "rose" : "emerald") as TypeAnalysisTone },
   ]
   const cumulative = cleanCumulativeLabel(cumulativeLabel)
   if (cumulative) kpiItems.push({ label: "누적", value: cumulative, tone: "slate" as TypeAnalysisTone })
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
       <AnalysisCardHeader
-        eyebrow="Area Net Growth"
         title={`${year}년 영역별 순증 현황`}
         asOf={asOf}
-        tone="emerald"
       />
-      <div className="overflow-x-auto">
-        <div className="min-w-[980px] space-y-4 p-5">
+      <div className="min-w-0">
+        <div className="space-y-2 px-3 pb-3 sm:px-4">
           <SimpleKpiGrid items={kpiItems} />
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
               <div className="text-[13px] font-bold text-slate-900">영역별 순증 현황</div>
               <div className="text-[11px] font-semibold text-slate-400">신규 - 해지 기준</div>
@@ -1811,7 +1817,7 @@ function AreaSummaryTable({
             <div className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] font-semibold leading-5 text-slate-500">
               {AREA_ASSIGNMENT_NOTE}
             </div>
-            <table className="w-full table-fixed border-collapse text-[12px]">
+            <table data-mobile-table-skip="true" className="w-full min-w-[760px] table-fixed border-collapse text-[13px] tabular-nums">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   {areaSummaryColumns.map((column) => (
@@ -1876,17 +1882,15 @@ function GroupedAreaRecordsTable({
   sort?: TableSortState | null
   onSort?: (key: string) => void
 }) {
-  const totalCount = groups.reduce((sum, group) => sum + group.rows.length, 0)
+  const { visibleGroups, toolbar } = useDetailFilter(groups, "영역")
   let displayNo = 0
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 bg-white px-3 py-2 text-[13px] font-semibold text-slate-900">
-        상세 목록 {formatNumber(totalCount)}건
-      </div>
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      {toolbar}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1260px] border-collapse text-[12px]">
+        <table className="[&.mobile-card-table_td[colspan]]:block! [&.mobile-card-table_td[colspan]]:before:hidden! w-full min-w-[1100px] border-collapse text-[13px] tabular-nums">
           <thead>
-            <tr className="border-b border-slate-300 bg-slate-100 text-slate-700">
+            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <SortableHeader label="NO" sortKey="no" sort={sort || null} onSort={onSort} align="center" className="w-[56px] border-r border-slate-200 px-2 py-2 text-center font-semibold" />
               <SortableHeader label="구분" sortKey="kind" sort={sort || null} onSort={onSort} align="center" className="w-[86px] border-r border-slate-200 px-2 py-2 text-center font-semibold" />
               <SortableHeader label="반영일" sortKey="date" sort={sort || null} onSort={onSort} className="w-[92px] border-r border-slate-200 px-2 py-2 text-left font-semibold" />
@@ -1899,9 +1903,9 @@ function GroupedAreaRecordsTable({
             </tr>
           </thead>
           <tbody>
-            {groups.length ? (
-              groups.flatMap((group) => [
-                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-gradient-to-r from-slate-50 to-white">
+            {visibleGroups.length ? (
+              visibleGroups.flatMap((group) => [
+                <tr key={`${group.label}-header`} className="border-y border-slate-200 bg-slate-50">
                   <td colSpan={9} className="px-3 py-1.5">
                     <GroupHeaderLabel category="영역" label={group.label} count={group.rows.length} />
                   </td>
@@ -1977,23 +1981,21 @@ function PersonalPerformancePanel({
   )
   const tableColumns = [
     { key: "no", label: "구분", className: "w-[72px] text-center" },
-    { key: "manager", label: "담당자", className: "w-[240px] text-center" },
-    { key: "totalNew", label: "총 신규", className: "w-[150px] text-center tabular-nums" },
-    { key: "new", label: "신규", className: "w-[150px] text-center tabular-nums" },
-    { key: "check", label: "체크", className: "w-[150px] text-center tabular-nums" },
-    { key: "marketPoint", label: "마켓", className: "w-[150px] text-center tabular-nums" },
-    { key: "reutersBloomberg", label: "로이터/블룸", className: "w-[150px] text-center tabular-nums" },
+    { key: "manager", label: "담당자", className: "w-[158px] text-center" },
+    { key: "totalNew", label: "총 신규", className: "text-center tabular-nums" },
+    { key: "new", label: "신규", className: "text-center tabular-nums" },
+    { key: "check", label: "체크", className: "text-center tabular-nums" },
+    { key: "marketPoint", label: "마켓", className: "text-center tabular-nums" },
+    { key: "reutersBloomberg", label: "로이터/블룸", className: "w-[130px] text-center tabular-nums" },
   ]
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
       <AnalysisCardHeader
-        eyebrow="Personal Performance"
         title={`${year}년 개인별 신규 현황`}
         asOf={asOf}
-        tone="blue"
       />
-      <div className="space-y-4 p-5">
+      <div className="space-y-2 px-3 pb-3 sm:px-4">
         <SimpleKpiGrid
           items={[
             { label: "담당자", value: `${formatNumber(rows.length)}명`, tone: "slate" },
@@ -2004,15 +2006,15 @@ function PersonalPerformancePanel({
             { label: "로이터/블룸", value: `${formatNumber(totals.reutersBloomberg)}건`, tone: "indigo" },
           ]}
         />
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
           <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
             <div className="text-[13px] font-bold text-slate-900">개인별 신규 현황</div>
             <div className="text-[11px] font-semibold text-slate-400">담당자 기준 · 총계 포함</div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1060px] table-fixed border-collapse text-[12px]">
+            <table data-mobile-table-skip="true" className="w-full min-w-[740px] table-fixed border-collapse text-[13px] tabular-nums">
               <thead>
-                <tr className="border-b border-slate-200 bg-blue-50/80 text-slate-700">
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   {tableColumns.map((column) => (
                     <SortableHeader
                       key={column.key}
@@ -2509,109 +2511,67 @@ export function TypeAnalysisDashboard({
   }
 
   return (
-    <div className="space-y-4">
-      <section className="overflow-hidden rounded-[24px] border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 bg-white px-5 py-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0">
-              <div className="text-[18px] font-semibold text-slate-950">
-                신규/대체/해지 유형 분석
-              </div>
-              <div className="mt-1 text-[12px] font-semibold text-slate-500">
-                {currentYear}년도 · {sourceTitle(data) || "엑셀 기준"} · {saveText}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onImportWeekly}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 text-[13px] font-semibold text-blue-700 transition hover:bg-blue-100"
-              >
-                <RefreshCw className="h-4 w-4" />
-                주간 신규/대체/해지 불러오기
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintReport}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                <FileText className="h-4 w-4" />
-                리포트 PDF
-              </button>
-              <button
-                type="button"
-                onClick={onSave}
-                disabled={isSaving}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-[13px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Save className={`h-4 w-4 ${isSaving ? "animate-pulse" : ""}`} />
-                저장
-              </button>
+    <div className="min-w-0 space-y-3">
+      <section aria-label="유형 분석 메뉴" className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-950">{currentYear}년 신규/대체/해지 유형 분석</h2>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+              <span>{sourceTitle(data) || "엑셀 기준"}</span>
+              <span role="status" className={isDirty || isSaving ? "font-semibold text-amber-800" : "text-slate-600"}>{saveText}</span>
             </div>
           </div>
-        </div>
-
-        <div className="border-t border-slate-100 px-5 py-3">
-          <div className="inline-flex max-w-full min-w-0 flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-            {tabItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                className={`h-9 rounded-xl px-4 text-[13px] font-bold transition ${
-                  tab === item.key
-                    ? "bg-white text-slate-950 shadow-sm ring-1 ring-slate-200"
-                    : "text-slate-500 hover:bg-white hover:text-slate-800"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold">
+            <button type="button" onClick={onImportWeekly} aria-label="주간 신규/대체/해지 불러오기"
+              className="inline-flex h-10 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 text-blue-700 hover:bg-blue-100 sm:h-9">
+              <RefreshCw className="size-4" aria-hidden="true" />
+              <span className="sm:hidden">주간 불러오기</span>
+              <span className="hidden sm:inline">주간 신규/대체/해지 불러오기</span>
+            </button>
+            <button type="button" onClick={handlePrintReport} aria-label="리포트 PDF"
+              className="inline-flex h-10 items-center gap-1.5 rounded-md border border-slate-200 px-3 text-slate-700 hover:bg-slate-50 sm:h-9">
+              <FileText className="size-4" aria-hidden="true" />
+              PDF
+            </button>
+            <button type="button" onClick={onSave} disabled={isSaving}
+              className="inline-flex h-10 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-white hover:bg-blue-700 disabled:opacity-60 sm:h-9">
+              <Save className={`size-4 ${isSaving ? "animate-pulse" : ""}`} aria-hidden="true" />
+              저장
+            </button>
           </div>
         </div>
+        <nav aria-label="분석 보기" className="flex flex-wrap items-center gap-x-1 border-t border-slate-100 px-1.5 sm:gap-x-3 sm:px-4">
+          {tabItems.map(item => (
+            <button key={item.key} type="button" aria-current={tab === item.key ? "page" : undefined}
+              onClick={() => setTab(item.key)}
+              className="min-h-11 whitespace-nowrap border-b-2 border-transparent px-1 text-xs font-semibold text-slate-600 hover:text-blue-700 aria-[current=page]:border-blue-600 aria-[current=page]:text-blue-700 sm:px-2 sm:text-[13px]">
+              {item.label}
+            </button>
+          ))}
+        </nav>
       </section>
 
       {reasonWarning && <div role="alert" className="rounded-md bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900">{reasonWarning}</div>}
       {tab === "summary" ? (
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <AnalysisCardHeader
-            eyebrow="Overview"
-            title={`${currentYear}년 신규/대체/해지 유형 분석 요약`}
-            asOf={sourceTitle(data) || "엑셀 기준"}
-            tone="slate"
+        <section aria-label="유형 분석 요약" className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <SimpleKpiGrid
+            onNavigate={setTab}
+            items={[
+              { label: "신규/대체", value: `${formatNumber(newTotal)}건`, tone: "blue", sub: `신규 ${formatNumber(pureNewTotal)} · 대체 ${formatNumber(replacementTotal)}`, target: "new" },
+              { label: "해지", value: `${formatNumber(terminationTotal)}건`, tone: "rose", target: "termination" },
+              { label: "순증", value: `${formatNumber(netTotal)}건`, tone: netTotal < 0 ? "rose" : "emerald", target: "area" },
+              { label: "누적 계약대수", value: cleanCumulativeLabel(data?.areaNetGrowth?.cumulativeNetLabel) || "-", tone: "slate", target: "area" },
+            ]}
           />
-          <div className="space-y-4 p-5">
-              <SimpleKpiGrid
-                items={[
-                  { label: "신규/대체", value: `${formatNumber(newTotal)}건`, tone: "blue", sub: `신규 ${formatNumber(pureNewTotal)} · 대체 ${formatNumber(replacementTotal)}` },
-                { label: "해지", value: `${formatNumber(terminationTotal)}건`, tone: "rose" },
-                { label: "순증", value: `${formatNumber(netTotal)}건`, tone: "emerald" },
-                { label: "누적", value: cleanCumulativeLabel(data?.areaNetGrowth?.cumulativeNetLabel) || "-", tone: "slate" },
-                ]}
-              />
-
-            <div className="grid gap-4 xl:grid-cols-2">
-              <CompactMetricBand title="업무성격" tone="blue" fit items={summaryWorkMetrics} />
-              <CompactMetricBand title="타사단말기 대체" tone="indigo" fit items={summaryReplacementMetrics.map((item) => ({ ...item, dashZero: true }))} />
-              <div className="xl:col-span-2">
-                <CompactMetricBand title="해지유형" tone="rose" fit items={summaryTerminationMetrics.map((item) => ({ ...item, dashZero: true }))} />
-              </div>
-              <div className="xl:col-span-2">
-                <CompactMetricBand title="경쟁사 변경" tone="indigo" fit items={summaryCompetitorMetrics.map((item) => ({ ...item, dashZero: true }))} />
-              </div>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12px] font-semibold text-slate-500">
-                원본 파일 수정 시각: <span className="text-slate-700">{sourceUpdatedLabel(data?.sourceUpdatedAt) || "확인 필요"}</span>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-[12px] font-semibold text-slate-500">
-                최근 반영:{" "}
-                <span className="text-slate-700">
-                  {latestSnapshot ? `${latestSnapshot.label || "마지막 반영"} · ${compactDate(latestSnapshot.createdAt)}` : "주간 반영 내역 없음"}
-                </span>
-              </div>
-            </div>
+          <div className="divide-y divide-slate-100 border-t border-slate-200 px-3 sm:px-5">
+            <CompactMetricBand title="업무성격" tone="blue" items={summaryWorkMetrics} />
+            <CompactMetricBand title="타사단말기 대체" tone="blue" items={summaryReplacementMetrics} />
+            <CompactMetricBand title="해지 유형" tone="rose" items={summaryTerminationMetrics} />
+            <CompactMetricBand title="경쟁사 변경" tone="rose" items={summaryCompetitorMetrics} />
+          </div>
+          <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs leading-5 text-slate-600">
+            <span>원본 파일 수정 시각: {sourceUpdatedLabel(data?.sourceUpdatedAt) || "확인 필요"}</span>
+            <span>최근 반영: {latestSnapshot ? `${latestSnapshot.label || "마지막 반영"} · ${compactDate(latestSnapshot.createdAt)}` : "주간 반영 내역 없음"}</span>
           </div>
         </section>
       ) : null}

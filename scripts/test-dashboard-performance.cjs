@@ -31,6 +31,10 @@ require.extensions[".ts"] = require.extensions[".tsx"] = (m, filename) =>
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText, filename)
 
+stubs["@/lib/termination-reasons"] = require("../lib/termination-reasons")
+const { TypeAnalysisDashboard } = require("../components/type-analysis/type-analysis-dashboard")
+const { DashboardNavigation } = require("../components/dashboard-navigation")
+const { ReportReadonlyBoundary } = require("../components/report-readonly-boundary")
 const { OptionDashboardPage } = require("../components/option-dashboard/OptionDashboardPage")
 const { parseSignageBilling } = require("../components/option-dashboard/signage-billing")
 const { ContractListOverview } = require("../components/contract-list-overview")
@@ -218,6 +222,142 @@ test("contract overview toggles empty months and exact recommender selection", a
     assert.equal(button("담당B").getAttribute("aria-pressed"), "true")
     await click(button("담당B"))
     assert.equal(document.querySelector("button[aria-pressed=true]"), null)
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+})
+
+test("dashboard navigation respects access, distinguishes daily views and reveals linked pages", async () => {
+  const root = createRoot(document.querySelector("#root"))
+  const selections = []
+  const render = (view, dailyFocus, visibleViews) => React.act(async () =>
+    root.render(React.createElement(DashboardNavigation, {
+      view, dailyFocus, visibleViews, onSelect: (...args) => selections.push(args),
+    })))
+  const active = () => [...document.querySelectorAll('nav [aria-current="page"]')].map(el => el.textContent)
+  try {
+    const allowed = ["daily-report", "contracts", "type-analysis", "documents"]
+    await render("daily-report", "today", allowed)
+    assert.deepEqual(active(), ["데일리 업무일지"])
+    assert.equal(button("관리자페이지"), undefined)
+    assert.equal(button("AI 세일즈 워치"), undefined)
+    assert.equal(button("해지 관리"), undefined)
+    await click(button("제출 현황"))
+    assert.deepEqual(selections, [["daily-report", "status"]])
+    await render("daily-report", "status", allowed)
+    assert.deepEqual(active(), ["제출 현황"])
+    await click(button("실적 관리"))
+    assert.equal(button("실적 관리").getAttribute("aria-expanded"), "false")
+    assert.ok(button("신규계약 리스트").closest("[hidden]"))
+    await render("type-analysis", "status", allowed)
+    assert.equal(button("실적 관리").getAttribute("aria-expanded"), "true")
+    assert.deepEqual(active(), ["신규/대체/해지 유형 분석"])
+    await render("sales-watch", "today", ["sales-watch", "documents", "admin-page"])
+    assert.deepEqual(active(), ["AI 세일즈 워치"])
+    assert.equal(button("실적 관리"), undefined)
+    assert.deepEqual([...document.querySelectorAll("nav button")].map(b => b.textContent),
+      ["영업지원", "AI 세일즈 워치", "보고서 작성", "관리자페이지"])
+    await click(button("관리자페이지"))
+    assert.deepEqual(selections.at(-1), ["admin-page"])
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+})
+
+test("type analysis filters only detail rows, keeping yearly totals and the full report intact", async () => {
+  const records = [
+    { idCode: "E001", group: "은행", companyName: "테스트 은행", departmentName: "채권팀", replacementType: "신규" },
+    { idCode: "E002", group: "보험", companyName: "테스트 보험", departmentName: "채권팀", replacementType: "체크" },
+    { idCode: "E003", group: "은행", companyName: "테스트 은행", departmentName: "기획팀", replacementType: "신규" },
+  ]
+  const ended = { idCode: "E004", group: "보험", companyName: "테스트 보험", reason: "비용 절감" }
+  const data = {
+    newReplacement: {
+      records,
+      replacementSummary: [{ label: "신규", value: 2 }, { label: "체크", value: 1 }, { label: "합계", value: 3 }],
+    },
+    terminationType: {
+      records: [ended],
+      reasonSummary: [{ label: "비용절감", value: 1 }, { label: "합계", value: 1 }],
+    },
+    areaNetGrowth: { records: [...records, { ...ended, kind: "termination" }], cumulativeNetLabel: "120대" },
+  }
+  const before = JSON.stringify(data)
+  const root = createRoot(document.querySelector("#root"))
+  const summary = () => [...document.querySelectorAll('[aria-label="유형 분석 요약"] button')]
+  const search = () => document.querySelector('[aria-label="상세 목록 검색"]')
+  const count = () => document.querySelector('fieldset [role="status"]').textContent
+  const originalOpen = window.open
+  let report
+  window.open = () => ({ document: { open() {}, write(html) { report = html }, close() {} }, focus() {} })
+  try {
+    await React.act(async () => root.render(React.createElement(TypeAnalysisDashboard, {
+      data, currentYear: 2027, isDirty: false, isSaving: false, saveMessage: "",
+      weeklyImportSummary: { newCount: 0, terminationCount: 0, netCount: 0 },
+    })))
+    const totals = summary().map(item => item.querySelector("strong").textContent)
+    assert.deepEqual(totals, ["3건", "1건", "2건", "120대"])
+    await click(summary()[0])
+    await change(search(), "채권 팀")
+    assert.equal(count(), "2 / 3건")
+    await React.act(async () => {
+      const industry = document.querySelector('[aria-label="업종 필터"]')
+      industry.value = "은행"
+      industry.dispatchEvent(new window.Event("change", { bubbles: true }))
+    })
+    assert.equal(count(), "1 / 3건")
+    assert.match(document.body.textContent, /E001/)
+    assert.doesNotMatch(document.body.textContent, /E002|E003/)
+    await click(document.querySelector('[aria-label="리포트 PDF"]'))
+    for (const row of [...records, ended]) assert.ok(report.includes(row.idCode))
+    await change(search(), "e003")
+    assert.match(document.body.textContent, /E003/)
+    await click(document.querySelector('[aria-label="검색 지우기"]'))
+    assert.equal(count(), "2 / 3건")
+    await click(button("요약"))
+    await click(summary()[1])
+    await change(search(), "비용절감")
+    assert.equal(count(), "1 / 1건")
+    await click(button("요약"))
+    await click(summary()[2])
+    assert.ok(document.querySelector('[aria-label="영역 필터"]'))
+    await change(search(), "E004")
+    assert.match(document.body.textContent, /E004/)
+    assert.doesNotMatch(document.body.textContent, /E001/)
+    await click(button("개인별 실적"))
+    await click(button("요약"))
+    assert.deepEqual(summary().map(item => item.querySelector("strong").textContent), totals)
+    assert.equal(JSON.stringify(data), before)
+  } finally {
+    window.open = originalOpen
+    await React.act(async () => root.unmount())
+  }
+})
+
+test("closed analysis allows only navigation, filters, sorting and report viewing", async () => {
+  const root = createRoot(document.querySelector("#root"))
+  const rejectWrite = () => assert.fail("unexpected write")
+  const props = {
+    currentYear: 2026, data: { newReplacement: { records: [{ group: "은행", idCode: "E101" }] } },
+    weeklyImportSummary: { newCount: 0, terminationCount: 0, netCount: 0 },
+    industryMoveOptions: ["은행", "보험"], onSave: rejectWrite, onImportWeekly: rejectWrite,
+    onMoveRecord: rejectWrite, onDeleteRecord: rejectWrite, onUpdateRecord: rejectWrite,
+  }
+  try {
+    await React.act(async () => root.render(React.createElement(ReportReadonlyBoundary, { readOnly: true },
+      React.createElement(TypeAnalysisDashboard, props))))
+    await click(document.querySelector('[aria-label="유형 분석 요약"] button'))
+    const search = document.querySelector('[aria-label="상세 목록 검색"]')
+    assert.equal(search.disabled, false)
+    assert.equal(document.querySelector('[aria-label="업종 필터"]').disabled, false)
+    await change(search, "e101")
+    await click(document.querySelector('[aria-label="검색 지우기"]'))
+    assert.equal(search.value, "")
+    await click(document.querySelector('[aria-label="ID 정렬"]'))
+    assert.ok(document.querySelector('[aria-label="ID 정렬"]').closest("th[aria-sort]"))
+    assert.equal(button("PDF").disabled, false)
+    for (const label of ["저장", "주간 불러오기", "수정", "삭제"]) assert.equal(button(label).disabled, true, label)
+    assert.equal(document.querySelector("tbody select").disabled, true)
   } finally {
     await React.act(async () => root.unmount())
   }
