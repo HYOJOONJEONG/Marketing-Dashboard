@@ -26,7 +26,7 @@ export function ContractListOverview({
     <section aria-label="신규계약 현황" className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] text-slate-700 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-semibold tabular-nums">
         <div className="flex items-center gap-2 whitespace-nowrap">
-          전체 계약 <strong className="text-lg text-slate-950">{countText(total)}</strong>
+          전체 계약 <strong className="text-xl text-blue-700">{countText(total)}</strong>
         </div>
         <dl className="flex flex-wrap gap-x-4 gap-y-1 border-l border-slate-200 pl-4">
           {statuses.map(({ label, count }) => (
@@ -36,7 +36,7 @@ export function ContractListOverview({
             </div>
           ))}
         </dl>
-        <span className="ml-auto whitespace-nowrap">주간 반영 선택 <strong className="ml-1 text-blue-700">{countText(selected)}</strong></span>
+        <span className="whitespace-nowrap rounded-md bg-slate-50 px-2 py-1 sm:ml-auto">주간 반영 선택 <strong className="ml-1 text-blue-700">{countText(selected)}</strong></span>
       </div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-slate-100 py-2">
         <span className="w-16 shrink-0 font-semibold">월별 실적</span>
@@ -57,13 +57,13 @@ export function ContractListOverview({
           </label>
         )}
       </div>
-      <div className="flex items-start gap-3 border-t border-slate-100 py-1.5">
-        <span className="w-16 shrink-0 py-2 font-semibold sm:py-1.5">권유자별</span>
-        <div role="group" aria-label="권유자 필터" className="flex min-w-0 flex-wrap gap-1">
+      <div className="flex flex-col items-start gap-1.5 border-t border-slate-100 py-2 sm:flex-row sm:gap-3">
+        <span className="w-16 shrink-0 font-semibold sm:py-1.5">권유자별</span>
+        <div role="group" aria-label="권유자 필터" className="flex min-w-0 flex-wrap gap-1.5">
           {recommenders.map(({ label, count }) => (
             <button key={label} type="button" aria-pressed={selectedRecommender === label}
               onClick={() => onRecommenderChange(selectedRecommender === label ? null : label)}
-              className="inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-md border border-slate-200 px-2 text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 sm:min-h-8">
+              className="inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-md border border-slate-200 px-2 text-slate-700 transition-colors hover:border-blue-300 hover:bg-slate-50 aria-pressed:border-blue-700 aria-pressed:bg-blue-700 aria-pressed:text-white sm:min-h-8">
               <span className="break-all">{label}</span>
               <strong className="shrink-0 font-semibold tabular-nums">{countText(count)}</strong>
             </button>

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Check, Copy, FileText, RefreshCw, UsersRound } from "lucide-react"
+import { CalendarDays, Check, Clock3, Copy, FileText, RefreshCw, Save, Send, UsersRound } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { clearExpiredDrafts, takeReloadTarget, useDailyDraft } from "./use-daily-draft"
 import { useDailyRecords } from "./use-daily-records"
@@ -79,22 +79,10 @@ function getStatusTone(status: ReturnType<typeof resolveDailyReportStatus>) {
   return "border-rose-200 bg-rose-50 text-rose-700"
 }
 
-function getStatusDot(status: ReturnType<typeof resolveDailyReportStatus>) {
-  if (status === "complete") return "bg-emerald-500"
-  if (status === "draft") return "bg-amber-400"
-  return "bg-rose-500"
-}
-
 function getStatusLabel(status: ReturnType<typeof resolveDailyReportStatus>) {
   if (status === "complete") return "완료"
   if (status === "draft") return "작성중"
   return "미작성"
-}
-
-function getStatusWithEmoji(status: ReturnType<typeof resolveDailyReportStatus>) {
-  if (status === "complete") return "🟢 제출완료"
-  if (status === "draft") return "🟡 작성중"
-  return "🔴 미작성"
 }
 
 function formatDisplayDate(date: string) {
@@ -570,7 +558,7 @@ export function DailyReportPage({
   }
 
   return (
-    <div className="space-y-5 lg:space-y-6" onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}>
+    <div className="space-y-3" onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}>
       <Dialog open={showUpdate} onOpenChange={(open) => { if (!open) deferUpdate() }}>
         <DialogContent className="sm:max-w-md">
           <DialogTitle>업무일지가 업데이트됐습니다</DialogTitle>
@@ -593,93 +581,65 @@ export function DailyReportPage({
           </div>
         </DialogContent>
       </Dialog>
-      <section className="rounded-[24px] border border-slate-200 bg-white px-5 py-4 shadow-sm lg:px-6 lg:py-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-blue-700">
-                Daily Report
-              </span>
-              <span className="text-[12px] font-semibold text-slate-500">{formatDisplayDate(currentDate)}</span>
-            </div>
-            <h2 className="mt-2 text-[20px] font-black tracking-[-0.04em] text-slate-950">데일리 업무일지</h2>
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-slate-600">
-              <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1">
-                <span className={`h-2.5 w-2.5 rounded-full ${getPresenceDot(currentPresence)}`} />
-                {currentUser.name}
-              </span>
-              <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1">{currentUser.role}</span>
-              <span className="rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-blue-700">{currentUser.teamName}</span>
-            </div>
-            <div className="mt-2 text-[11px] font-medium text-slate-500">
-              매일 자정 초기화 됩니다 (남은시간 : {timeUntilReset})
-            </div>
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-950">
+              <CalendarDays className="size-[18px] text-blue-600" aria-hidden="true" />데일리 업무일지
+            </h2>
+            <time dateTime={currentDate} className="text-sm font-medium text-slate-600">{formatDisplayDate(currentDate)}</time>
           </div>
-
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              <button
-                type="button"
-                onClick={handleDownloadHeadquartersWord}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-2xl border border-sky-200 bg-white px-3.5 text-[13px] font-bold text-sky-700 transition hover:border-sky-300 hover:bg-sky-50 sm:w-auto"
-              >
-                <FileText className="h-4 w-4" />
-                본부 전체 Word
-              </button>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`size-2 rounded-full ${getPresenceDot(currentPresence)}`} />
+              {currentUser.name} {currentUser.role} · {currentUser.teamName}
+            </span>
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Clock3 className="size-3.5" aria-hidden="true" />자정 초기화까지 {timeUntilReset}
+            </span>
           </div>
         </div>
+        <button type="button" onClick={handleDownloadHeadquartersWord}
+          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-slate-200 px-3 text-[13px] font-semibold text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 sm:min-h-9">
+          <FileText className="size-4 text-blue-600" aria-hidden="true" />본부 전체 Word
+        </button>
       </section>
 
-      <section className="xl:hidden">
-        <div className="grid grid-cols-3 gap-2 rounded-[24px] border border-slate-200 bg-white p-2 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setMobileSection("write")}
-            className={`rounded-2xl px-3 py-3 text-[13px] font-bold transition ${
-              mobileSection === "write" ? "bg-blue-600 text-white shadow-sm" : "text-slate-600"
-            }`}
-          >
-            작성
+      <section aria-label="업무일지 보기" className="grid grid-cols-3 rounded-lg border border-slate-200 bg-white px-1 xl:hidden">
+        {([["write", "작성"], ["status", "제출현황"], ["docs", "팀문서"]] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={mobileSection === key} onClick={() => setMobileSection(key)}
+            className="min-h-11 border-b-2 border-transparent text-sm font-semibold text-slate-600 aria-pressed:border-blue-600 aria-pressed:text-blue-700">
+            {label}
           </button>
-          <button
-            type="button"
-            onClick={() => setMobileSection("status")}
-            className={`rounded-2xl px-3 py-3 text-[13px] font-bold transition ${
-              mobileSection === "status" ? "bg-blue-600 text-white shadow-sm" : "text-slate-600"
-            }`}
-          >
-            제출현황
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileSection("docs")}
-            className={`rounded-2xl px-3 py-3 text-[13px] font-bold transition ${
-              mobileSection === "docs" ? "bg-blue-600 text-white shadow-sm" : "text-slate-600"
-            }`}
-          >
-            팀문서
-          </button>
-        </div>
+        ))}
       </section>
 
-      <section className="grid gap-6 xl:gap-8 xl:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[300px_minmax(0,1fr)]">
+      <section className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 xl:grid-cols-[256px_minmax(0,1fr)] 2xl:grid-cols-[272px_minmax(0,1fr)]">
         <aside
           ref={statusRef}
-          className={`${mobileSection === "status" ? "block" : "hidden"} order-2 rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm sm:p-6 xl:order-1 xl:block`}
+          className={`${mobileSection === "status" ? "block" : "hidden"} order-2 rounded-lg border border-slate-200 bg-white xl:order-1 xl:block`}
         >
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[17px] font-black tracking-[-0.04em] text-slate-950">제출 현황</div>
-              <div className="mt-1 text-[12px] text-slate-500">
-                작성대상 {countableEntries.length}건 · 미작성 {statusCounts.empty}건
-              </div>
+          <div className="border-b border-slate-100 p-4">
+            <h3 className="flex items-center gap-2 text-[15px] font-bold text-slate-900">
+              <UsersRound className="size-4 text-blue-600" aria-hidden="true" />
+              제출 현황
+              <span className="ml-auto text-sm tabular-nums text-blue-700">{statusCounts.complete} / {countableEntries.length}</span>
+            </h3>
+            <div aria-hidden="true" className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-slate-100">
+              <span className="bg-emerald-500" style={{ width: `${100 * statusCounts.complete / (countableEntries.length || 1)}%` }} />
+              <span className="bg-amber-400" style={{ width: `${100 * statusCounts.draft / (countableEntries.length || 1)}%` }} />
             </div>
-            <UsersRound className="h-5 w-5 text-blue-500" />
+            <div className="mt-2 flex flex-wrap justify-between gap-1 text-xs font-medium tabular-nums">
+              <span className="text-emerald-700">제출 {statusCounts.complete}</span>
+              <span className="text-amber-700">작성중 {statusCounts.draft}</span>
+              <span className="text-slate-600">미작성 {statusCounts.empty}</span>
+            </div>
           </div>
-          <div className="mt-6 space-y-7">
+          <div className="space-y-4 p-2.5">
             {groupedEntries.map((group) => (
-              <div key={group.teamName} className="space-y-4">
-                <div className="text-[12px] font-bold uppercase tracking-[0.18em] text-slate-400">{group.teamName}</div>
-                <div className="space-y-4">
+              <div key={group.teamName}>
+                <h4 className="px-2.5 py-1.5 text-xs font-semibold text-slate-500">{group.teamName}</h4>
+                <div className="space-y-0.5">
                   {group.entries.map((entry) => {
                     const status = resolveDailyReportStatus(entry)
                     const presence = safePresenceUsers.find((user) => user.userId === entry.userId)?.status || "offline"
@@ -694,24 +654,19 @@ export function DailyReportPage({
                           setSelectedUserId(entry.userId)
                           setMobileSection("write")
                         }}
-                        className={`w-full rounded-[20px] border px-4 py-3.5 text-left transition ${
-                          selectedUserId === entry.userId ? "border-blue-200 bg-blue-50/70" : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white"
-                        }`}
+                        aria-pressed={selectedUserId === entry.userId}
+                        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-800"
                       >
-                        <div className="flex items-center gap-3">
-                          <span className={`h-2.5 w-2.5 rounded-full ${getStatusDot(status)}`} />
-                          <div className="min-w-0">
-                            <div className="text-[15px] font-bold tracking-[-0.03em] text-slate-900">{entry.userName}</div>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-slate-500">
-                              <span>{getStatusWithEmoji(status)}</span>
-                              <span className="text-slate-300">•</span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className={`h-2 w-2 rounded-full ${getPresenceDot(presence)}`} />
-                                {presence === "online" ? "온라인" : presence === "away" ? "자리비움" : "오프라인"}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
+                        <span className="min-w-0">
+                          <span className="block break-keep text-sm font-semibold">{entry.userName}</span>
+                          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                            <span className={`size-1.5 rounded-full ${getPresenceDot(presence)}`} />
+                            {presence === "online" ? "온라인" : presence === "away" ? "자리비움" : "오프라인"}
+                          </span>
+                        </span>
+                        <span className={`shrink-0 rounded border px-1.5 py-0.5 text-xs font-medium ${getStatusTone(status)}`}>
+                          {status === "complete" ? "제출완료" : getStatusLabel(status)}
+                        </span>
                       </button>
                     )
                   })}
@@ -721,20 +676,12 @@ export function DailyReportPage({
           </div>
         </aside>
 
-        <div ref={documentRef} className="order-1 space-y-8 xl:order-2">
-          <section className="rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm sm:p-6 lg:p-7">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <div className="text-[18px] font-black tracking-[-0.04em] text-slate-950">업무일지 문서</div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-500">
-                {deferred && (
-                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 font-semibold text-blue-700"
-                    onClick={() => setDeferredDeployment("")}><RefreshCw size={14} />새 버전 적용</button>
-                )}
-                <span className={`rounded-full border px-3 py-1.5 ${getStatusTone(selectedEntryStatus)}`}>{getStatusLabel(selectedEntryStatus)}</span>
-              </div>
-            </div>
+        <div ref={documentRef} className="order-1 min-w-0 xl:order-2">
+          <section aria-label="업무일지 문서" className="space-y-3">
+            {deferred && (
+              <button type="button" className="inline-flex min-h-9 items-center gap-1.5 text-sm font-semibold text-blue-700"
+                onClick={() => setDeferredDeployment("")}><RefreshCw size={14} />새 버전 적용</button>
+            )}
 
             {failed || !live ? (
               <div role="status" className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -753,47 +700,47 @@ export function DailyReportPage({
               </div>
             ) : null}
             {statusMessage ? (
-              <div className="mt-6 rounded-[20px] border border-slate-200 bg-slate-50 px-4 py-3 text-[13px] text-slate-700">
+              <div role="status" className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-[13px] text-slate-700">
                 {statusMessage}
               </div>
             ) : null}
 
-            <div className="mt-8 space-y-6">
+            <div className="space-y-3">
               {selectedEntry ? (
-                <div className={`${mobileSection === "write" ? "block" : "hidden"} rounded-[24px] border border-blue-100 bg-blue-50/30 p-5 sm:p-6 xl:block`}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[16px] font-black tracking-[-0.03em] text-slate-950">{selectedEntry.userName}</div>
-                      <div className="mt-1 text-[12px] text-slate-500">{selectedDirectoryUser?.teamName || selectedEntry.teamName}</div>
+                <div className={`${mobileSection === "write" ? "block" : "hidden"} min-w-0 rounded-lg border border-slate-200 bg-white xl:block`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <h3 className="break-keep text-base font-bold text-slate-950">{selectedEntry.userName}</h3>
+                      <span className="text-[13px] text-slate-600">{selectedDirectoryUser?.teamName || selectedEntry.teamName}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {selectedEntry.userId !== currentUser.id && selectedEntry.userId !== "daily-other-infobiz2" &&
-                        <span className="text-xs font-semibold text-blue-700">대리 작성</span>}
+                      {selectedEntry.userId !== (currentDirectoryUser?.id ?? currentUser.id) && selectedEntry.userId !== "daily-other-infobiz2" &&
+                        <span className="rounded bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">대리 작성</span>}
                       {isDraftDirty && <span role="status" className={unavailable ? "text-xs text-red-700" : "text-xs text-slate-600"}>
                         {unavailable ? "이 기기에 임시 보관 불가" : "이 기기에 임시 보관 중"}
                       </span>}
-                      <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${getStatusTone(selectedEntryStatus)}`}>
+                      <span className={`rounded border px-2 py-1 text-xs font-semibold ${getStatusTone(selectedEntryStatus)}`}>
                         {getStatusLabel(selectedEntryStatus)}
                       </span>
                     </div>
                   </div>
-                  <div className="mt-5 grid gap-4">
-                      <label className="grid gap-2.5">
-                        <span className="text-[12px] font-semibold text-slate-500">업무일지 본문</span>
-                        <textarea
-                          value={draft.reportBody}
-                          readOnly={locked}
-                          onChange={(event) => {
-                            change("reportBody", event.target.value)
-                            setStatusMessage("")
-                          }}
-                          rows={12}
-                          className="min-h-[380px] w-full rounded-[24px] border border-slate-200 bg-white px-5 py-5 text-[14px] leading-7 text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 sm:min-h-[320px]"
-                          placeholder="금일 진행한 업무를 입력해주세요."
-                        />
-                      </label>
-                      <label className="grid gap-2.5">
-                        <span className="text-[12px] font-semibold text-slate-500">예정사항</span>
+                  <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-3 sm:p-4">
+                    <label className="grid min-w-0 gap-2">
+                      <span className="text-[13px] font-semibold text-slate-700">업무일지 본문</span>
+                      <textarea
+                        value={draft.reportBody}
+                        readOnly={locked}
+                        onChange={(event) => {
+                          change("reportBody", event.target.value)
+                          setStatusMessage("")
+                        }}
+                        rows={12}
+                        className="min-h-60 w-full resize-y rounded-md border border-slate-300 px-3.5 py-3 text-[15px] leading-7 text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 read-only:bg-slate-50"
+                        placeholder="금일 진행한 업무를 입력해주세요."
+                      />
+                    </label>
+                    <label className="grid min-w-0 gap-2">
+                      <span className="text-[13px] font-semibold text-slate-700">예정사항</span>
                       <textarea
                         value={draft.plannedTasks}
                         readOnly={locked}
@@ -802,33 +749,33 @@ export function DailyReportPage({
                           setStatusMessage("")
                         }}
                         rows={1}
-                        className="min-h-[56px] w-full rounded-[20px] border border-slate-200 bg-white px-4 py-3 text-[14px] leading-6 text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
+                        className="min-h-16 w-full resize-y rounded-md border border-slate-300 px-3.5 py-3 text-[15px] leading-6 text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 read-only:bg-slate-50"
                         placeholder="내일 예정 업무 또는 follow-up을 입력해주세요."
                       />
                     </label>
-                    <div className="sticky bottom-3 z-10 -mx-1 mt-2 flex flex-col gap-2 rounded-[22px] border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none">
+                    <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-white py-2 max-[380px]:[&_svg]:hidden max-[380px]:[&_button]:px-2 sm:static sm:pb-0 sm:pt-3">
                       <button
                         type="button"
                         onClick={() => void commitReport("draft")}
                         disabled={blocked}
-                        className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 sm:h-10"
+                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-[13px] font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 sm:h-10"
                       >
-                        임시저장
+                        <Save aria-hidden="true" className="size-4" />임시저장
                       </button>
                       <button
                         type="button"
                         onClick={() => void commitReport("submit")}
                         disabled={blocked}
-                        className="inline-flex h-11 items-center justify-center rounded-2xl bg-blue-600 px-4 text-[13px] font-bold text-white transition hover:bg-blue-700 disabled:opacity-60 sm:h-10"
+                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 text-[13px] font-bold text-white transition hover:bg-blue-700 disabled:opacity-60 sm:h-10"
                       >
-                        {isSaving ? "저장 중..." : "제출 완료"}
+                        <Send aria-hidden="true" className="size-4" />{isSaving ? "저장 중..." : "제출 완료"}
                       </button>
                       {selectedEntryStatus === "complete" ? (
                         <button
                           type="button"
                           onClick={() => void commitReport("cancel")}
                           disabled={blocked || isDraftDirty}
-                          className="inline-flex h-11 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 px-4 text-[13px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 sm:h-10"
+                          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-3 text-[13px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 sm:h-10"
                         >
                           제출취소
                         </button>
@@ -838,29 +785,29 @@ export function DailyReportPage({
                 </div>
               ) : null}
 
-              <div className={`${mobileSection === "docs" ? "block" : "hidden"} rounded-[24px] border border-slate-200 bg-slate-50/50 p-5 sm:p-6 xl:block`}>
+              <div className={`${mobileSection === "docs" ? "block" : "hidden"} border-t border-slate-200 pt-4 xl:block`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-[16px] font-black tracking-[-0.03em] text-slate-950">팀 문서 미리보기</div>
+                  <div className="text-[16px] font-bold text-slate-950">팀 문서 미리보기</div>
                 </div>
-                <div className="mt-5 grid gap-4 lg:gap-5 xl:grid-cols-2">
-                  <div className="rounded-[22px] border border-slate-200 bg-white p-5">
+                <div className="mt-3 grid min-w-0 gap-3 lg:grid-cols-2">
+                  <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-[14px] font-black tracking-[-0.03em] text-slate-950">1팀 문서</div>
+                        <div className="text-[14px] font-bold text-slate-950">1팀 문서</div>
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleCopyDocument("team1")}
-                        className="inline-flex h-9 items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 text-[12px] font-bold text-slate-700 transition hover:bg-slate-50"
+                        className="inline-flex min-h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3.5 text-[12px] font-bold text-slate-700 transition hover:bg-slate-50"
                       >
                         {copiedTarget === "team1" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         {copiedTarget === "team1" ? "복사됨" : "1팀 복사"}
                       </button>
                     </div>
-                    <div className="mt-4 max-h-[420px] overflow-auto rounded-[18px] border border-slate-200 bg-white px-5 py-5 sm:max-h-[520px]">
+                    <div className="mt-3 max-h-[420px] overflow-auto border-t border-slate-100 pt-4 [overflow-wrap:anywhere] sm:max-h-[520px]">
                       <div className="text-center text-[16px] font-black text-slate-950">인포Biz본부 일일 업무보고</div>
                       <div className="mt-2 text-right text-[12px] text-slate-500">{formatReportDate(currentDate)}</div>
-                      <div className="mt-5 space-y-5 text-[12px] leading-6 text-slate-800">
+                      <div className="mt-5 space-y-5 text-[13px] leading-6 text-slate-800">
                         {previewTeamOneGroupedEntries.map((group) => (
                           <div key={group.teamName}>
                             {getDailyDocumentSectionTitle(group.teamName) ? (
@@ -887,24 +834,24 @@ export function DailyReportPage({
                       </div>
                     </div>
                   </div>
-                  <div className="rounded-[22px] border border-slate-200 bg-white p-5">
+                  <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-[14px] font-black tracking-[-0.03em] text-slate-950">2팀 문서</div>
+                        <div className="text-[14px] font-bold text-slate-950">2팀 문서</div>
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleCopyDocument("team2")}
-                        className="inline-flex h-9 items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 text-[12px] font-bold text-slate-700 transition hover:bg-slate-50"
+                        className="inline-flex min-h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3.5 text-[12px] font-bold text-slate-700 transition hover:bg-slate-50"
                       >
                         {copiedTarget === "team2" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         {copiedTarget === "team2" ? "복사됨" : "2팀 복사"}
                       </button>
                     </div>
-                    <div className="mt-4 max-h-[420px] overflow-auto rounded-[18px] border border-slate-200 bg-white px-5 py-5 sm:max-h-[520px]">
+                    <div className="mt-3 max-h-[420px] overflow-auto border-t border-slate-100 pt-4 [overflow-wrap:anywhere] sm:max-h-[520px]">
                       <div className="text-center text-[16px] font-black text-slate-950">인포Biz본부 일일 업무보고</div>
                       <div className="mt-2 text-right text-[12px] text-slate-500">{formatReportDate(currentDate)}</div>
-                      <div className="mt-5 space-y-5 text-[12px] leading-6 text-slate-800">
+                      <div className="mt-5 space-y-5 text-[13px] leading-6 text-slate-800">
                         {previewTeamTwoGroupedEntries.map((group) => (
                           <div key={group.teamName}>
                             {getDailyDocumentSectionTitle(group.teamName) ? (

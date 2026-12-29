@@ -80,9 +80,9 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
   }, [refresh])
 
   return (
-    <section id="option-dashboard-section" aria-busy={loading} className="min-w-0 rounded-lg border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-center justify-between gap-2 px-3 pt-3 sm:px-4">
-        <h2 className="text-sm font-bold text-slate-900">유료 옵션별 현황</h2>
+    <section id="option-dashboard-section" aria-busy={loading} className="min-w-0 rounded-lg border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 sm:px-4">
+        <h2 className="text-base font-bold text-slate-950">유료 옵션별 현황</h2>
         <div className="flex items-center gap-2">
           {loading && <span role="status" className="text-xs text-slate-600">{data ? "목록 갱신 중" : "불러오는 중"}</span>}
           <button type="button" onClick={() => void refresh()} disabled={loading} title="옵션 새로고침" aria-label="옵션 새로고침"
@@ -105,7 +105,7 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
         </div>
       )}
       {data && <>
-        <div className="px-3 pb-3 pt-1 sm:px-4">
+        <div className="@container px-3 pb-4 pt-1 sm:px-4">
           <SummaryCards cards={cards} activeCode={categoryFilter} onSelect={setCategoryFilter} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-y border-slate-200 bg-slate-50/60 px-3 py-2.5 sm:px-4">

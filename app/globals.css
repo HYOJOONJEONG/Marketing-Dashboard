@@ -238,7 +238,191 @@ tr.recent-row-flash > td {
   text-align: center;
 }
 
+/* Keep the interactive workspace styling out of the printed weekly report. */
+@media screen {
+  main[data-workspace] {
+    --radius: 0.5rem;
+  }
+
+  main[data-workspace] .dashboard-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.625rem 1rem;
+    border-radius: var(--radius);
+    box-shadow: none;
+  }
+
+  main[data-workspace] .dashboard-header-actions {
+    min-width: 0;
+    gap: 0.5rem;
+  }
+
+  main[data-workspace] .dashboard-header-actions > :is(button, select, .report-year) {
+    height: 2.375rem;
+    max-width: 100%;
+    padding-inline: 0.75rem;
+    border-radius: 6px;
+    box-shadow: none;
+    font-size: 0.875rem;
+  }
+
+  main[data-workspace] .dashboard-header-actions > .undo-action {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    width: 2.375rem;
+    padding: 0;
+  }
+
+  main[data-workspace] .update-timestamp {
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 0;
+    color: #475569;
+  }
+
+  main[data-workspace] :where(button, select, a, input, textarea):focus-visible {
+    outline: 2px solid #2563eb;
+  }
+
+  .work-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #f1f5f9;
+  }
+
+  .work-switch button {
+    min-height: 2rem;
+    padding-inline: 0.625rem;
+    border-radius: 6px;
+  }
+
+  .work-switch button:hover {
+    color: #0f172a;
+  }
+
+  .work-switch button[aria-pressed="true"] {
+    color: #1d4ed8;
+    background: white;
+    box-shadow: 0 1px 3px #0f172a1a;
+  }
+
+  .work-list input[type="checkbox"] {
+    accent-color: #2563eb;
+  }
+
+  .work-list tbody tr:not(.recent-row-flash, [class*="bg-"]):is(:hover, :focus-within) {
+    background-color: #f5f9ff;
+  }
+
+  .work-list tbody tr:has(input[type="checkbox"]:checked) > td:first-child {
+    box-shadow: inset 3px 0 #2563eb;
+  }
+
+  .weekly-report-print .print-report-sheet-section {
+    padding: 1rem;
+  }
+
+  .weekly-report-print .report-section-title {
+    background: transparent;
+    border-left: 3px solid #2563eb;
+    padding: 0 0.625rem;
+    font-size: 1rem;
+    line-height: 1.4;
+    text-align: left;
+  }
+
+  .weekly-report-print .print-revenue-meta {
+    border: 0;
+    padding: 0;
+  }
+
+  .weekly-report-print .print-revenue-kpis {
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #e2e8f0;
+  }
+
+  .weekly-report-print .print-revenue-kpi {
+    padding: 0.875rem;
+    border: 0;
+    border-radius: 0;
+    background: #f8fafc;
+  }
+
+  .weekly-report-print .print-revenue-kpi-label {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+
+  .weekly-report-print .print-revenue-kpi-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .weekly-report-print .print-revenue-note-value {
+    font-size: 0.8125rem;
+  }
+
+  .weekly-report-print .weekly-report-table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .weekly-report-print div:has(> .weekly-report-table) {
+    border-radius: 6px;
+    overflow-x: auto;
+  }
+}
+
 @media screen and (max-width: 720px) {
+  main[data-workspace] .dashboard-header,
+  .weekly-report-print .print-report-sheet-section {
+    padding: 0.625rem;
+  }
+
+  main[data-workspace] .dashboard-header-actions > :is(button, select),
+  .work-filters > :is(button, input, select),
+  .work-switch button {
+    min-height: 2.625rem;
+  }
+
+  main[data-workspace] .dashboard-header-actions > .undo-action {
+    min-width: 2.625rem;
+  }
+
+  .work-filters {
+    width: 100%;
+  }
+
+  .work-filters > input {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .work-filters > select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  main[data-workspace] .mobile-card-table tr:not(.hidden) {
+    border-radius: 8px;
+    box-shadow: none;
+  }
+
   .mobile-table-viewport {
     max-width: 100%;
   }
@@ -325,12 +509,12 @@ tr.recent-row-flash > td {
   }
 
   .weekly-report-print .print-revenue-meta {
-    padding: 0.75rem !important;
+    padding: 0;
   }
 
   .weekly-report-print .print-revenue-kpis {
     grid-template-columns: minmax(0, 1fr) !important;
-    gap: 0.5rem !important;
+    gap: 1px;
   }
 
   .weekly-report-print .print-revenue-kpi {
@@ -344,7 +528,7 @@ tr.recent-row-flash > td {
 
   .weekly-report-print .print-revenue-kpi-label {
     margin: 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.25;
     text-align: left;
     white-space: normal;
@@ -354,7 +538,7 @@ tr.recent-row-flash > td {
     margin: 0;
     min-width: 0;
     color: #0f172a;
-    font-size: clamp(14px, 4.2vw, 18px);
+    font-size: 16px;
     line-height: 1.2;
     text-align: right;
     white-space: normal;
@@ -366,7 +550,7 @@ tr.recent-row-flash > td {
   .weekly-report-print .print-revenue-note-value {
     align-items: stretch;
     text-align: left;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .mobile-table-viewport:has(.mobile-card-table) {

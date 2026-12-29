@@ -12,7 +12,7 @@ import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
-import { ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound, X } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ArrowRight, ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Undo2, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
 import { OptionBadges } from "./option-dashboard/OptionBadges"
 import { DailyReportPage } from "./daily-report/daily-report-page"
@@ -250,21 +250,21 @@ function getPresenceLabel(status: PresenceStatus) {
   return "오프라인"
 }
 
-  const cardClass = "rounded-[24px] border border-slate-200 bg-white shadow-sm"
-const tableClass = "w-full text-[14px]"
-const thClass = "border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-600"
-const tdClass = "border-t border-slate-200 px-3 py-2.5 align-middle text-center text-[14px] text-slate-800"
+const cardClass = "rounded-lg border border-slate-200 bg-white"
+const tableClass = "w-full text-[14px] tabular-nums"
+const thClass = "border-b border-slate-200 bg-slate-50 px-3 py-2 text-center text-[13px] font-semibold text-slate-600"
+const tdClass = "border-t border-slate-100 px-3 py-2.5 align-middle text-center text-[14px] text-slate-800"
 const weeklyReportTableClass = "weekly-report-table w-full table-fixed text-[14px]"
 const weeklyThClass = "border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-center text-[13px] font-semibold text-slate-700"
 const weeklyTdClass = "border-t border-slate-200 px-2.5 py-2 text-center align-middle text-[14px] text-slate-800"
 const manualTableInputClass =
-  "h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-center text-[13px] font-medium text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
+  "h-9 w-full rounded-md border border-slate-300 bg-white tabular-nums px-3 text-center text-[13px] font-medium text-slate-800 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100"
 const manualTableTextInputClass =
-  "h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] font-medium text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
+  "h-9 w-full rounded-md border border-slate-300 bg-white tabular-nums px-3 text-[13px] font-medium text-slate-800 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100"
 const manualSectionTitleClass = "text-[15px] font-bold text-slate-900"
 const manualHeaderCellClass = "border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-700"
 const manualLabelCellClass = "w-[132px] bg-slate-50 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-700"
-const manualTableTitleRowClass = "border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[16px] font-bold text-slate-900"
+const manualTableTitleRowClass = "border-b border-slate-200 bg-slate-50 px-4 py-3 text-left text-[15px] font-bold text-slate-900"
 function toNumber(value: unknown) {
   const num = Number(String(value ?? "").replace(/,/g, ""))
   return Number.isNaN(num) ? 0 : num
@@ -439,7 +439,7 @@ function UpdateTimestampBadge({ value }: { value: unknown }) {
 
   return (
     <div
-      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-500 ${label ? "px-3" : "w-9 px-0"}`}
+      className={`update-timestamp inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-500 ${label ? "px-3" : "w-9 px-0"}`}
       title={label ? `최근 업데이트: ${label}` : "업데이트 기록 없음"}
       aria-label={label ? `최근 업데이트 ${label}` : "업데이트 기록 없음"}
       suppressHydrationWarning
@@ -3391,7 +3391,7 @@ function renderChip(text: string, tone: "blue" | "green" | "red" | "gray" = "blu
         : tone === "gray"
           ? "bg-slate-100 text-slate-600"
           : "bg-blue-50 text-blue-700"
-  return <span className={`inline-flex items-center rounded-full px-3 py-1 text-[13px] font-semibold ${className}`}>{text}</span>
+  return <span className={`inline-flex items-center rounded-md px-2.5 py-1.5 tabular-nums text-[13px] font-semibold ${className}`}>{text}</span>
 }
 
 function renderStatusBadge(status: string) {
@@ -3456,16 +3456,16 @@ function ContractExcelNotice({ kind }: { kind: "contracts" | "termination" }) {
     }
   }
   return (
-    <aside className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 rounded-md bg-emerald-50/60 px-2.5 py-1.5 text-xs leading-5 text-slate-800">
+    <aside className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-md border-l-2 border-emerald-500 bg-emerald-50/60 px-3 py-2 text-[13px] leading-5 text-slate-700">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <FileSpreadsheet size={17} className="text-emerald-700" aria-hidden="true" />
         <strong>{isNew ? "신규계약은" : "해지·청구보류는"} 엑셀 업로드로만 등록합니다.</strong>
         <span>공유폴더의 <b className="text-emerald-800">{isNew ? "신규 계약 리스트" : "단말기 해지 진행사항"}</b>에 입력해 주세요.</span>
       </div>
       <p className="break-keep">이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
-      <div className="flex w-full flex-wrap items-center gap-x-2">
+      <div className="flex w-full flex-wrap items-center gap-x-2 text-xs">
         <span className="select-all break-all text-slate-600">{contractFolder}</span>
-        <button type="button" onClick={copyFolder} className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
+        <button type="button" onClick={copyFolder} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 sm:min-h-7 font-semibold text-emerald-800 hover:bg-emerald-100">
           <Copy size={14} aria-hidden="true" /><span aria-live="polite">{copied ? "복사 완료" : "경로 복사"}</span>
         </button>
       </div>
@@ -7355,14 +7355,16 @@ export function DashboardShell({
     dir: "asc" | "desc",
     onClick: () => void,
   ) {
+    const Icon = active ? (dir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown
     return (
       <button
         type="button"
         onClick={onClick}
-        className={`inline-flex items-center gap-1 text-[13px] font-semibold ${active ? "text-blue-700" : "text-slate-600 hover:text-slate-900"}`}
+        aria-label={`${label} 정렬${active ? (dir === "asc" ? ", 현재 오름차순" : ", 현재 내림차순") : ""}`}
+        className={`inline-flex min-h-6 items-center gap-1 whitespace-nowrap text-[13px] font-semibold ${active ? "text-blue-700" : "text-slate-600 hover:text-slate-900"}`}
       >
         <span>{label}</span>
-        <span className="text-[11px]">{active ? (dir === "asc" ? "ASC" : "DESC") : "↕"}</span>
+        <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${active ? "text-blue-600" : "text-slate-400"}`} />
       </button>
     )
   }
@@ -8282,6 +8284,10 @@ export function DashboardShell({
   const currentMenuUpdatedAt = data?.ui?.menuUpdatedAt?.[view]
   const currentViewDirty = Boolean(dirtyViews[view])
   const hasUnsavedChanges = Object.values(dirtyViews).some(Boolean)
+  const isWorkView = [
+    "daily-report", "weekly-report", "manual-input", "contracts", "weekly-selection",
+    "type-analysis", "collection", "option-dashboard", "termination",
+  ].includes(view)
   const showHeaderSave = !["documents", "daily-report", "weekly-report", "contracts", "weekly-selection", "type-analysis", "manual-input", "termination", "option-dashboard", "admin-page", "my-page"].includes(view)
   const manualSaveButtonLabel =
     manualSaveStatus.phase === "saving"
@@ -8309,7 +8315,7 @@ export function DashboardShell({
   const showManualSections = view === "manual-input"
   const manualRevenueSection = useMemo(
     () => showManualSections && (
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+      <div className="space-y-3 border-b border-slate-200 pb-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <div className={manualSectionTitleClass}>매출 자동계산 설정</div>
@@ -8393,7 +8399,7 @@ export function DashboardShell({
             />}
           </div>
         </div>
-        <div className="overflow-hidden rounded-2xl border border-slate-200">
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className={tableClass}>
             <thead>
               <tr>
@@ -8466,7 +8472,7 @@ export function DashboardShell({
     () => showManualSections && (
       <div className="space-y-3">
         {manualSummaryMatrixRows.map((section) => (
-          <div key={section.title} className="overflow-hidden rounded-2xl border border-slate-200">
+          <div key={section.title} className="overflow-x-auto rounded-lg border border-slate-200">
             <table className={tableClass}>
               <colgroup>
                 {section.cells.length === 7 ? (
@@ -8539,7 +8545,7 @@ export function DashboardShell({
 
   const manualPaidOptionSection = useMemo(
     () => showManualSections && (
-      <div className="overflow-hidden rounded-2xl border border-slate-200">
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className={tableClass}>
           <thead>
             <tr>
@@ -8588,7 +8594,7 @@ export function DashboardShell({
 
   const manualTerminationOverviewSection = useMemo(
     () => showManualSections && (
-      <div className="overflow-hidden rounded-2xl border border-slate-200">
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
         {!legacyReasons && <WeeklyTerminationWarning rows={manualTerminationOverviewRows} />}
         <table className={tableClass}>
           <colgroup>
@@ -8655,7 +8661,7 @@ export function DashboardShell({
 
   const manualWeeklyIndustrySection = useMemo(
     () => showManualSections && (
-      <div className="overflow-hidden rounded-2xl border border-slate-200">
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className={tableClass}>
           <colgroup>
             <col style={{ width: "88px" }} />
@@ -8714,7 +8720,7 @@ export function DashboardShell({
 
   const manualAdditionalSalesSection = useMemo(
     () => showManualSections && (
-      <div className="overflow-hidden rounded-2xl border border-slate-200">
+      <div className="overflow-hidden rounded-lg border border-slate-200">
         <div className="overflow-x-auto">
           <table className={`${tableClass} ${Number(currentYear) >= 2027 ? "min-w-[1040px]" : "min-w-[760px]"}`}>
             <colgroup>
@@ -9147,7 +9153,11 @@ export function DashboardShell({
           ) : null}
         </aside>
 
-        <main inert={isSidebarOpen} className="min-w-0 flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5">
+        <main
+          inert={isSidebarOpen}
+          data-workspace={isWorkView ? view : undefined}
+          className="min-w-0 flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5"
+        >
           <div className="dashboard-header mb-3 flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
             <div className="flex items-center gap-3">
               <button
@@ -9221,15 +9231,17 @@ export function DashboardShell({
                       {(initialData?.annual?.years || [String(currentYear)]).map((year: string) => <option key={year} value={year}>{year}년도{Number(year) !== Number(initialData?.annual?.activeYear || currentYear) ? " · 읽기전용" : ""}</option>)}
                     </select>
                   ) : view === "collection" ? (
-                    <div className="inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700">{currentYear}년도</div>
+                    <div className="report-year inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white px-4 text-[15px] font-semibold text-slate-700">{currentYear}년도</div>
                   ) : null}
                   <button
                     type="button"
+                    title="이전 작업 되돌리기"
+                    aria-label="이전 작업 되돌리기"
                     onClick={handleUndoLastAction}
-                    className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[14px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="undo-action h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[14px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={readOnly || !historyStack.length || isPending}
                   >
-                    이전 작업 되돌리기
+                    {isWorkView ? <Undo2 aria-hidden="true" className="size-4" /> : "이전 작업 되돌리기"}
                   </button>
                 </>
               ) : null}
@@ -9670,7 +9682,7 @@ export function DashboardShell({
               currentRows={view === "contracts" ? { contracts: sortedContracts } : { termination: terminationItems, hold: filteredHoldItems }} />
           )}
           {view === "contracts" && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <ContractListOverview
                 total={contracts.length}
                 selected={includedContracts.length}
@@ -9684,15 +9696,15 @@ export function DashboardShell({
                 <ContractExcelNotice kind="contracts" />
               </ContractListOverview>
               <section aria-label="신규계약 목록" className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
+                <div className="work-filters flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
                   <div className="mr-auto flex flex-wrap items-baseline gap-2">
-                    <h2 className="text-[17px] font-bold text-slate-900">신규계약 리스트</h2>
-                    <span role="status" className="text-[13px] tabular-nums text-slate-600">
+                    <h2 className="text-base font-bold text-slate-950">신규계약 리스트</h2>
+                    <span role="status" className="text-[13px] font-semibold tabular-nums text-blue-700">
                       {formatNumber(sortedContracts.length)} / {formatNumber(contracts.length)}건
                     </span>
                   </div>
                   <input
-                    className="h-9 w-full sm:w-64 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
+                    className="h-10 w-full sm:h-9 sm:w-64 rounded-lg border border-slate-200 bg-white px-3 text-[13px]"
                     aria-label="신규계약 검색"
                     placeholder="회사명/부서/아이디/권유자 검색"
                     value={contractQuery}
@@ -9762,7 +9774,7 @@ export function DashboardShell({
                   )}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full table-auto text-center text-[13px] tabular-nums text-slate-800 [&_th]:whitespace-nowrap min-[721px]:[&_input]:min-w-28 min-[721px]:[&_select]:min-w-24">
+                  <table className="work-list w-full table-auto text-center text-[13px] tabular-nums text-slate-800 [&_th]:whitespace-nowrap min-[721px]:[&_input]:min-w-28 min-[721px]:[&_select]:min-w-24">
                     <thead className="bg-slate-50 text-slate-600 [&_th]:px-2 [&_th]:py-2 [&_th]:font-semibold">
                       <tr>
                         <th className="w-[52px]">No.</th>
@@ -9927,23 +9939,28 @@ export function DashboardShell({
           )}
 
           {view === "weekly-selection" && (
-            <div className={`${cardClass} p-5`}>
-              <div className="mb-3 flex items-center justify-between gap-4">
-                <div className="text-[18px] font-bold">주간 반영 리스트</div>
+            <div className={`${cardClass} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h2 className="text-[15px] font-bold">주간 반영 리스트</h2>
+                  <span className="text-[13px] tabular-nums text-slate-600">
+                    전체 {formatNumber(contracts.length)}건
+                    <strong className="ml-3 text-blue-700">선택 {formatNumber(includedContracts.length)}건</strong>
+                  </span>
+                </div>
                 <div className="flex items-center gap-3">
-                  <div className="text-[13px] text-slate-500">현재 {formatNumber(contracts.length)}건 / 선택 {formatNumber(includedContracts.length)}건</div>
                   <button
                     type="button"
                     onClick={handleMoveWeeklySelectionToCollection}
                     disabled={!includedContracts.length || isPending}
-                    className="rounded-xl bg-blue-600 px-3 py-2 text-[13px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-blue-600 sm:min-h-9 px-3 py-2 text-[13px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    계약서 통합관리로 이동
+                    계약서 통합관리로 이동 <ArrowRight className="size-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
-              <div className="overflow-hidden rounded-2xl border border-slate-200">
-                <table className={tableClass}>
+              <div className="overflow-x-auto">
+                <table className={`work-list ${tableClass}`}>
                   <thead>
                     <tr>
                       <th className={thClass}>
@@ -9984,6 +10001,7 @@ export function DashboardShell({
                         <td className={`${tdClass} text-center`}>
                           <input
                             type="checkbox"
+                            aria-label={`${index + 1}번 계약 주간 반영`}
                             checked={Boolean(row.includedInWeekly)}
                             onChange={() => toggleWeeklySelection(row.id)}
                           />
@@ -10306,12 +10324,12 @@ export function DashboardShell({
           ) : null}
 
           {view === "manual-input" && (
-            <div className={`${cardClass} space-y-4 p-5`} onKeyDownCapture={handleManualInputKeyDownCapture}>
-              <div className="flex items-start justify-between gap-4">
+            <div className={`${cardClass} min-w-0 space-y-4 p-3 sm:p-4`} onKeyDownCapture={handleManualInputKeyDownCapture}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
-                  <div className="text-[18px] font-bold text-slate-900">수동 입력 리스트</div>
+                  <h2 className="text-base font-bold text-slate-900">수동 입력 리스트</h2>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className="text-[12px] font-semibold text-amber-600">(음영처리된 부분은 자동계산 반영)</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-600"><span aria-hidden="true" className="size-3 rounded-sm border border-slate-300 bg-slate-100" />음영 항목은 자동 계산</span>
                     {manualSaveStatus.message ? (
                       <span className={`inline-flex h-7 items-center rounded-full border px-3 text-[12px] font-bold ${manualSaveToneClass}`}>
                         {manualSaveStatus.phase === "saving" ? (
@@ -10327,7 +10345,7 @@ export function DashboardShell({
                   onClick={handleManualUpdate}
                   title="저장"
                   aria-label="저장"
-                  className={`inline-flex h-10 min-w-[112px] shrink-0 items-center justify-center gap-2 rounded-2xl px-4 text-[13px] font-bold transition ${manualSaveButtonClass}`}
+                  className={`inline-flex h-10 min-w-[112px] shrink-0 items-center justify-center gap-2 rounded-md px-4 text-[13px] font-bold transition ${manualSaveButtonClass}`}
                 >
                   <SaveIcon className={manualSaveStatus.phase === "saving" ? "h-[18px] w-[18px] animate-pulse" : "h-[18px] w-[18px]"} />
                   <span>{manualSaveButtonLabel}</span>
@@ -10352,15 +10370,15 @@ export function DashboardShell({
           )}
 
           {view === "collection" && (
-            <div className="space-y-4">
-              <div className={`${cardClass} p-5`}>
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="text-[18px] font-bold">계약서통합관리</div>
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => handleCollectionTabChange("integrated")} className={`rounded-2xl px-4 py-2 text-[13px] font-semibold ${collectionTab === "integrated" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>통합관리</button>
-                    <button type="button" onClick={() => handleCollectionTabChange("long-term")} className={`rounded-2xl px-4 py-2 text-[13px] font-semibold ${collectionTab === "long-term" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>장기미회수</button>
-                    <button type="button" onClick={() => handleCollectionTabChange("delivery")} className={`rounded-2xl px-4 py-2 text-[13px] font-semibold ${collectionTab === "delivery" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>전달 리스트</button>
-                  </div>
+            <div className="space-y-3">
+              <div className={`${cardClass} px-3 pb-3 sm:px-4`}>
+                <div role="group" aria-label="계약서 목록 구분" className="mb-3 flex flex-wrap items-center gap-x-3 border-b border-slate-100">
+                  {([["integrated", "통합관리"], ["long-term", "장기미회수"], ["delivery", "전달 리스트"]] as const).map(([key, label]) => (
+                    <button key={key} type="button" onClick={() => handleCollectionTabChange(key)} aria-pressed={collectionTab === key}
+                      className="min-h-11 border-b-2 border-transparent px-1 text-[13px] font-semibold text-slate-600 hover:text-blue-700 aria-pressed:border-blue-600 aria-pressed:text-blue-700 sm:px-2 sm:text-sm">
+                      {label}
+                    </button>
+                  ))}
                 </div>
                 {collectionTab === "delivery" ? (
                   <div className="flex flex-wrap gap-2">
@@ -10536,20 +10554,29 @@ export function DashboardShell({
                 <>
               <div className={`${cardClass} p-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => setCollectionYearFilter("all")} className={`rounded-2xl px-3 py-2 text-[13px] font-semibold ${collectionYearFilter === "all" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>전체</button>
-                    {availableYears.map((year: number) => (
-                      <button key={year} type="button" onClick={() => setCollectionYearFilter(year)} className={`rounded-2xl px-3 py-2 text-[13px] font-semibold ${collectionYearFilter === year ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>{year}년</button>
-                    ))}
-                    <div className="mx-1 h-6 w-px bg-slate-200" />
-                    {[
-                      ["all", "전체"],
-                      ["회수", "회수"],
-                      ["미회수", "미회수"],
-                      ["미정", "미정"],
-                    ].map(([value, label]) => (
-                      <button key={value} type="button" onClick={() => setCollectionStatusFilter(value)} className={`rounded-2xl px-3 py-2 text-[13px] font-semibold ${collectionStatusFilter === value ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>{label}</button>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] font-semibold text-slate-600">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>계약 연도</span>
+                      <div role="group" aria-label="계약 연도" className="work-switch">
+                        <button type="button" onClick={() => setCollectionYearFilter("all")} aria-pressed={collectionYearFilter === "all"}>전체</button>
+                        {availableYears.map((year: number) => (
+                          <button key={year} type="button" onClick={() => setCollectionYearFilter(year)} aria-pressed={collectionYearFilter === year}>{year}년</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>회수 상태</span>
+                      <div role="group" aria-label="회수 상태" className="work-switch">
+                        {[
+                          ["all", "전체"],
+                          ["회수", "회수"],
+                          ["미회수", "미회수"],
+                          ["미정", "미정"],
+                        ].map(([value, label]) => (
+                          <button key={value} type="button" onClick={() => setCollectionStatusFilter(value)} aria-pressed={collectionStatusFilter === value}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                   {collectionTab === "integrated" && (
                     <button
@@ -10557,7 +10584,7 @@ export function DashboardShell({
                       onClick={handleCollectionIntegratedPrint}
                       title="PDF 출력"
                       aria-label="PDF 출력"
-                      className="inline-flex h-11 items-center gap-2 rounded-2xl border border-rose-100 bg-white px-4 text-[14px] font-bold text-rose-600 shadow-sm transition hover:border-rose-200 hover:bg-rose-50"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-md border border-rose-100 bg-white px-4 text-[14px] font-bold text-rose-600 transition hover:border-rose-200 hover:bg-rose-50"
                     >
                       <PdfIcon className="h-5 w-5" />
                       <span>PDF</span>
@@ -10566,8 +10593,8 @@ export function DashboardShell({
                 </div>
               </div>
               <div className={`${cardClass} p-4`}>
-                <div className="mb-3 text-[18px] font-bold text-slate-900">업종별 현황</div>
-                <div className="overflow-hidden rounded-2xl border border-slate-200">
+                <div className="mb-3 text-base font-bold text-slate-900">업종별 현황</div>
+                <div className="overflow-x-auto rounded-md border border-slate-200">
                   <table className="w-full table-fixed text-[14px]">
                     <colgroup>
                       <col style={{ width: "88px" }} />
@@ -10599,9 +10626,9 @@ export function DashboardShell({
                   </table>
                 </div>
               </div>
-              <div className={`${cardClass} p-5`}>
-                <div className={`overflow-auto rounded-2xl border border-slate-200 ${collectionYearFilter === "all" ? "max-h-[560px]" : ""}`}>
-                  <table className={`${tableClass} ${collectionYearFilter === "all" ? "text-[12px]" : ""}`}>
+              <div className={`${cardClass} p-3 sm:p-4`}>
+                <div className={`overflow-auto rounded-md border border-slate-200 ${collectionYearFilter === "all" ? "max-h-[560px]" : ""}`}>
+                  <table className={`work-list ${tableClass} ${collectionYearFilter === "all" ? "text-[12px]" : ""}`}>
                     <thead>
                       <tr>
                         {collectionTableColumns.map((column) => (
@@ -10790,13 +10817,14 @@ export function DashboardShell({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <div className="flex items-center gap-2 whitespace-nowrap text-[13px] font-semibold text-slate-700">
                     금주 해지
-                    <strong className="text-lg tabular-nums text-slate-950">{formatNumber(visibleWeeklyTerminationCount)}건</strong>
+                    <strong className="text-xl tabular-nums text-rose-700">{formatNumber(visibleWeeklyTerminationCount)}건</strong>
                   </div>
                   <BillingHoldCount total={holdItems.length} future={futureHoldCount} />
                   <button
                     type="button"
+                    aria-pressed={showTerminationArchive}
                     onClick={() => setShowTerminationArchive((prev) => !prev)}
-                    className="ml-auto flex min-h-9 items-center gap-1.5 rounded-md border border-slate-200 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-8 sm:px-3 sm:text-[13px]"
+                    className="ml-auto flex min-h-9 items-center gap-1.5 rounded-md border border-slate-200 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-200 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 sm:min-h-9 sm:px-3 sm:text-[13px]"
                   >
                     {showTerminationArchive ? (
                       <>
@@ -10814,9 +10842,9 @@ export function DashboardShell({
                 </div>
                 <div className="mt-2 flex items-start gap-4 border-t border-slate-100 py-2 text-[13px] leading-5">
                   <span className="shrink-0 font-semibold text-slate-700">해지 사유</span>
-                  <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+                  <dl className="flex min-w-0 flex-wrap gap-1.5">
                     {reasonSummary.map(([key, value]) => (
-                      <div key={key} className="flex min-w-0 gap-1.5">
+                      <div key={key} className="flex min-w-0 gap-1.5 rounded bg-slate-50 px-2 py-0.5">
                         <dt className="break-words text-slate-600">{key}</dt>
                         <dd className="shrink-0 font-semibold tabular-nums text-slate-950">{formatNumber(value)}건</dd>
                       </div>
@@ -10834,18 +10862,21 @@ export function DashboardShell({
               <div className="space-y-4">
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "hidden" : ""}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <div className="shrink-0 whitespace-nowrap text-[17px] font-bold text-slate-900">해지 리스트</div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="flex items-baseline gap-2 whitespace-nowrap text-base font-bold text-slate-950">
+                      해지 리스트
+                      <span className="text-[13px] font-semibold tabular-nums text-blue-700">{formatNumber(terminationItems.length)}건</span>
+                    </h2>
+                    <div className="work-filters flex flex-wrap items-center gap-2">
                       <input
-                        className="h-9 w-56 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
+                        className="h-9 w-56 rounded-md border border-slate-200 bg-white px-3 text-[13px]"
                         placeholder="고객사/담당자/고객번호 검색"
+                        aria-label="해지 고객사, 담당자, 고객번호 검색"
                         value={terminationQuery}
                         onChange={(e) => setTerminationQuery(e.target.value)}
                       />
                       <select
-                        className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[13px]"
+                        className="h-9 rounded-md border border-slate-200 bg-white px-3 text-[13px]"
+                        aria-label="해지일"
                         value={terminationDateFilter}
                         onChange={(e) => setTerminationDateFilter(e.target.value)}
                       >
@@ -10882,7 +10913,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
+                  <table className={`work-list ${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>No.</th>
@@ -11012,9 +11043,12 @@ export function DashboardShell({
                   </div>
                 </div>
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "" : "hidden"}`}>
-                  <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                    <div className="text-[17px] font-bold text-slate-900">해지확정 리스트</div>
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+                    <h2 className="flex items-baseline gap-2 whitespace-nowrap text-base font-bold text-slate-950">
+                      해지확정 리스트
+                      <span className="text-[13px] font-semibold tabular-nums text-blue-700">{formatNumber(confirmedTerminationItems.length)}건</span>
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleBulkRestoreConfirmed}
@@ -11042,7 +11076,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
+                  <table className={`work-list ${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>
@@ -11167,11 +11201,15 @@ export function DashboardShell({
                 </div>
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "hidden" : ""}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                    <div className="shrink-0 whitespace-nowrap text-[17px] font-bold text-slate-900">청구보류 리스트</div>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-600">
+                    <h2 className="flex items-baseline gap-2 whitespace-nowrap text-base font-bold text-slate-950">
+                      청구보류 리스트
+                      <span className="text-[13px] font-semibold tabular-nums text-blue-700">{formatNumber(filteredHoldItems.length)}건</span>
+                    </h2>
+                    <div className="work-filters flex flex-wrap items-center gap-2 text-[13px] text-slate-600">
                       <input
-                        className="h-9 w-56 rounded-xl border border-slate-200 bg-white px-3 text-[12px]"
+                        className="h-9 w-56 rounded-md border border-slate-200 bg-white px-3 text-[13px]"
                         placeholder="고객사/담당자/고객번호 검색"
+                        aria-label="청구보류 고객사, 담당자, 고객번호 검색"
                         value={holdQuery}
                         onChange={(e) => setHoldQuery(e.currentTarget.value)}
                         onInput={(e) => setHoldQuery(e.currentTarget.value)}
@@ -11184,7 +11222,8 @@ export function DashboardShell({
                         }}
                       />
                       <select
-                        className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[12px]"
+                        className="h-9 rounded-md border border-slate-200 bg-white px-3 text-[13px]"
+                        aria-label="청구보류 접수일"
                         value={holdReceivedDateFilter}
                         onChange={(e) => setHoldReceivedDateFilter(e.target.value)}
                       >
@@ -11195,7 +11234,8 @@ export function DashboardShell({
                         ))}
                       </select>
                       <select
-                        className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-[12px]"
+                        className="h-9 rounded-md border border-slate-200 bg-white px-3 text-[13px]"
+                        aria-label="청구보류 종료일"
                         value={holdEndDateFilter}
                         onChange={(e) => setHoldEndDateFilter(e.target.value)}
                       >
@@ -11233,7 +11273,7 @@ export function DashboardShell({
                     </div>
                   </div>
                   <div className="overflow-x-auto">
-                  <table className={`${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
+                  <table className={`work-list ${tableClass} min-w-full [&_th]:whitespace-nowrap`}>
                     <thead>
                       <tr>
                         <th className={`${thClass} text-center`}>
