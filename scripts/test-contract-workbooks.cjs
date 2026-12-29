@@ -24,7 +24,7 @@ const { parseContractWorkbook } = load('contract-workbook')
 const { planPendingLists, removeArchiveSheet } = load('contract-snapshot-plan')
 const { missingWorkbookRows, matchesWorkbookCodes } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
-const { auditList, workbookViews, failedBatch } = load('workbook-audit')
+const { auditList, workbookViews, adminWorkbookViews, failedBatch } = load('workbook-audit')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
 const { snapshotWeek, groupSnapshotsByWeek } = load('contract-snapshot-weeks')
 const meta = { id: 'example', at: '2026-12-11T01:00:00Z', actor: '테스터', filename: 'example.xlsm' }
@@ -160,6 +160,37 @@ test('audit reflects committed fields, counts customers once and distinguishes s
   assert.match(summary,/A1:N5/)
   for (const value of ['E1','E2','E3','E4','E5','E6','E7','업로드.xlsx','담당자','전략팀','자금팀','위약금','종료일','동시 수정','upload2','해지확정']) assert.ok(details.includes(value),value)
   assert.doesNotMatch(details,/createdBy|actorId|teamId/)
+})
+
+test('paired archive deletion: one admin row, one summary, unchanged per-field customer export', () => {
+  const make = (kind, n) => auditList(kind, Array.from({length:n}, (_,i) =>
+    row(kind+i, {department:'테스트부'})), [])
+  const term = make('termination',79), hold = make('hold',35)
+  const batch = {batch:'test-pair',task:'시트 삭제',createdAt:meta.at,actorName:meta.actor,
+    sheetLabel:'연말 마감',filename:meta.filename,lines:[...term,...hold]}
+  const grouped = adminWorkbookViews(batch)
+  assert.equal(grouped.length,1)
+  assert.equal(grouped[0].pairedDeletion.details.length,114)
+  assert.equal(grouped[0].workbook.counts.removed,114)
+  const {unzipSync,strFromU8} = require('fflate')
+  const workbook = entries => unzipSync(load('contract-activity-xlsx').buildContractActivityWorkbook(entries))
+  const sheet = (book,n) => strFromU8(book['xl/worksheets/sheet'+n+'.xml'])
+  const book = workbook(grouped)
+  for (const n of [1,2]) {
+    const xml = sheet(book,n)
+    assert.equal(xml.match(/<row /g).length,2)
+    for (const value of ['통합 시트 삭제','연말 마감','테스터','2026-12-11 10:00:00','해지 79건','청구보류 35건','성공']) assert.ok(xml.includes(value),value)
+  }
+  assert.equal(sheet(book,3),sheet(workbook(workbookViews(batch)),3))
+  for (const value of ['TERMINATION78','HOLD34','테스트부','test-pair']) assert.ok(sheet(book,3).includes(value))
+  assert.equal(adminWorkbookViews({...batch,lines:term}).length,term.length)
+  assert.equal(adminWorkbookViews({...batch,task:'엑셀 반영'}).length,batch.lines.length)
+  assert.match(adminWorkbookViews({...batch,lines:[...term,...make('hold',0)]})[0].detail,/청구보류 0건/)
+  const failed = adminWorkbookViews(failedBatch(batch,'저장 실패',{},batch.lines))
+  assert.equal(failed.length,1)
+  assert.equal(failed[0].outcome,'실패')
+  assert.equal(failed[0].workbook.counts,undefined)
+  assert.match(sheet(workbook(failed),2),/요청 기준.*저장 실패/)
 })
 
 test('new holds come only from the workbook; ordinary saves may edit and restore', () => {

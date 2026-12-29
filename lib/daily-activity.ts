@@ -104,6 +104,7 @@ export function activityView(row: ActivityLogRecord) {
 
 export type ActivityView = ReturnType<typeof activityView> & {
   workbook?: Pick<import("./workbook-audit").AuditMeta, "batch" | "filename" | "task" | "sheetLabel"> & import("./workbook-audit").AuditLine
+  pairedDeletion?: { termination: number; hold: number; details: ActivityView[] }
 }
 
 export function dailyActivityRows(rows: ActivityLogRecord[], userId: string, canViewAll: boolean, now = new Date()) {

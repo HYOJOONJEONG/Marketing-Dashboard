@@ -23,17 +23,19 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
       activity.operation, activity.idCode, activity.companyName, activity.actorName || "-", activity.outcome, activity.reason,
     ])
   }
-  const sheets = [{ name: "전체 활동로그", values, widths: [23, 22, 18, 30, 14, 22, 55] }]
+  const sheets = [{ name: "전체 활동로그", values, widths: [23, 44, 18, 30, 14, 22, 55] }]
   const common = ["처리시간 (KST)", "처리자", "원본 파일", "작업", "목록", "결과"]
   const summary = [[...common, "반영 전", "추가", "수정", "삭제", "제외", "반영 후", "실패 사유", "작업번호"]]
   const details = [[...common, "고객번호", "고객사", "구분", "항목", "변경 전", "변경 후 (실패 시 요청값)", "실패·제외 사유", "작업번호"]]
-  rows.forEach((row, index) => {
+  function appendAudit(row: ActivityView, time: string) {
     const audit = row.workbook
     if (!audit) return
-    const operation = audit.sheetLabel ? `${audit.task} · ${audit.sheetLabel}` : audit.task
-    const base = [values[index + 1][0], row.actorName, audit.filename, operation, audit.list, row.outcome]
+    const pair = row.pairedDeletion
+    const operation = pair ? row.operation : audit.sheetLabel ? `${audit.task} · ${audit.sheetLabel}` : audit.task
+    const list = pair ? `${audit.counts ? "" : "요청 기준: "}해지 ${pair.termination}건 · 청구보류 ${pair.hold}건` : audit.list
+    const base = [time, row.actorName, audit.filename, operation, list, row.outcome]
     const c = audit.counts
-    if (c || !audit.list) {
+    if (pair || c || !audit.list) {
       const counts = c ? [c.before, c.added, c.updated, c.removed, c.skipped, c.after].map(String) : Array(6).fill("")
       summary.push([...base, ...counts, c ? "" : row.reason, audit.batch])
       return
@@ -41,9 +43,14 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
     for (const change of audit.changes?.length ? audit.changes : [["", "", ""]]) {
       details.push([...base, row.idCode, row.companyName, audit.action, ...change, row.reason, audit.batch])
     }
+  }
+  rows.forEach((row, index) => {
+    const time = values[index + 1][0]
+    appendAudit(row, time)
+    row.pairedDeletion?.details.forEach(item => appendAudit(item, time))
   })
-  sheets.push({ name: "엑셀 반영 요약", values: summary, widths: [23,14,40,16,16,20,12,10,10,10,10,12,50,40] },
-    { name: "고객별 변경 내역", values: details, widths: [23,14,40,16,16,20,16,25,12,18,32,32,55,40] })
+  sheets.push({ name: "엑셀 반영 요약", values: summary, widths: [23,14,40,44,38,20,12,10,10,10,10,12,50,40] },
+    { name: "고객별 변경 내역", values: details, widths: [23,14,40,44,16,20,16,25,12,18,32,32,55,40] })
   return buildWorksheetsXlsx(sheets)
 }
 

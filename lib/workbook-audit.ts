@@ -91,3 +91,36 @@ export function workbookViews(batch: AuditBatch): ActivityView[] {
       workbook: { batch: batch.batch, filename: batch.filename, task: batch.task, sheetLabel: batch.sheetLabel, ...line } }
   })
 }
+
+// Only fold a complete journal entry. The presence feed may contain a truncated batch.
+export function adminWorkbookViews(batch: AuditBatch): ActivityView[] {
+  const rows = workbookViews(batch)
+  if (batch.task !== "시트 삭제") return rows
+  const totals = batch.lines.filter(line => line.counts)
+  const details = rows.filter(row => row.workbook?.action === "삭제")
+  const requested = Boolean(batch.error || batch.uncertain)
+  function count(list: string) {
+    if (!requested) return totals.find(line => line.list === list)?.counts?.removed
+    // Failed batches only contain planned customer changes, never committed counts.
+    return details.filter(row => row.workbook?.list === list).length || undefined
+  }
+  const termination = count(listNames.termination)
+  const hold = count(listNames.hold)
+  if (termination === undefined || hold === undefined || totals.length !== (requested ? 0 : 2)) return rows
+  const first = rows[0]
+  const total = termination + hold
+  const sheet = batch.sheetLabel || batch.filename || "시트명 미기록"
+  const operation = `통합 시트 삭제 · ${sheet}`
+  const summary = `${requested ? "요청 기준: " : ""}해지 ${termination}건 · 청구보류 ${hold}건`
+  const reason = [summary, batch.error].filter(Boolean).join(" · ")
+  return [{
+    ...first, operation, title: operation, label: operation + " · " + first.outcome,
+    reason, detail: reason, idCode: "", companyName: "",
+    pairedDeletion: { termination, hold, details },
+    workbook: {
+      batch: batch.batch, filename: batch.filename, task: batch.task, sheetLabel: batch.sheetLabel,
+      list: "해지·청구보류", action: "집계",
+      counts: requested ? undefined : { before: total, after: 0, added: 0, updated: 0, removed: total, skipped: 0 },
+    },
+  }]
+}

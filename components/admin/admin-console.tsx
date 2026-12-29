@@ -873,7 +873,7 @@ function ActivityLogTable({ rows: general }: { rows: ActivityView[] }) {
   useEffect(() => {
     const controller = new AbortController()
     setFailed(false)
-    fetchJson("/api/admin/workbook-activity", { cache: "no-store", signal: controller.signal })
+    fetchJson("/api/admin/workbook-activity?group=sheet", { cache: "no-store", signal: controller.signal })
       .then(data => {
         if (!Array.isArray(data.rows)) throw new Error("Invalid activity response")
         if (!controller.signal.aborted) setBatchRows(data.rows)
@@ -941,8 +941,23 @@ function ActivityLogTable({ rows: general }: { rows: ActivityView[] }) {
               return (
                 <tr key={row.id} className="border-t border-slate-200 align-top hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <div className="font-extrabold text-slate-950">{row.title}</div>
-                    {row.detail && <div className="mt-1 max-w-[520px] whitespace-pre-wrap break-words text-xs leading-5 text-slate-600">
+                    {row.pairedDeletion ? (
+                      <details>
+                        <summary className="cursor-pointer text-slate-950">
+                          <strong>{row.title}</strong>
+                          <span className="ml-2 font-semibold text-blue-800">{row.detail}</span>
+                          <span className="ml-2 text-xs text-slate-600">고객별 상세</span>
+                        </summary>
+                        <div className="mt-2 max-h-64 overflow-y-auto text-xs leading-5">
+                          {row.pairedDeletion.details.map(item => (
+                            <div key={item.id} className="border-t border-slate-200 py-1">
+                              <strong>{item.workbook?.list} · {item.idCode}</strong> {item.detail}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    ) : <div className="font-extrabold text-slate-950">{row.title}</div>}
+                    {!row.pairedDeletion && row.detail && <div className="mt-1 max-w-[520px] whitespace-pre-wrap break-words text-xs leading-5 text-slate-600">
                       {row.operation.startsWith("업무일지 ") && row.success && row.detail.includes("변경 전:") ?
                         <details><summary className="cursor-pointer text-blue-700">변경 전후 보기</summary>{row.detail}</details> : row.detail}
                     </div>}
