@@ -1,4 +1,5 @@
 import React from "react"
+import { Search, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { OptionBadges } from "./OptionBadges"
 import { OptionRecord, OptionCategory } from "../../hooks/use-option-dashboard-data"
@@ -146,7 +147,8 @@ export function OptionDetailTable({
   const isSignageView = selectedCategoryCode === "SIGNAGE"
   const isSingleIdView = selectedCategoryCode === "SOFR" || selectedCategoryCode === "M365"
   const [limit, setLimit] = React.useState(60)
-  React.useEffect(() => setLimit(60), [selectedCategoryCode, idKind, search])
+  const query = React.useDeferredValue(search.trim().toLowerCase())
+  React.useEffect(() => setLimit(60), [selectedCategoryCode, idKind, query])
   const isStockView = selectedCategoryCode === "STOCK"
   const actionColumnClass = "sticky right-0 w-px whitespace-nowrap border-l border-slate-200"
   const actionButtonClass =
@@ -201,29 +203,32 @@ export function OptionDetailTable({
   }, [selectedCategoryCode, categoryOptions, idKind, newRecord])
 
   // Let names, departments and notes share the remaining width after compact fields.
-  const columns: ColumnDef[] = [
-    { key: "row_no", label: "NO" },
-    { key: "request_date", label: "등록일" },
-    { key: "sub_type", label: "업종" },
-  ]
-  if (isBondView) {
-    columns.push({ key: "user_id", label: "아이디" }, { key: "company_name", label: "기관", flexible: true })
-  } else {
-    columns.push({ key: "company_name", label: "회사명", flexible: true }, { key: "user_id", label: "사용자ID" })
-  }
-  columns.push({ key: "department", label: "부서", flexible: true }, { key: "billing_month", label: "청구월" })
-  if (isBondView) {
-    columns.push(
-      { key: "dedicated", label: "전용여부" },
-      { key: "quantity", label: "수량" },
-      { key: "recommender", label: "권유자" },
-    )
-  } else if (!isSingleIdView) {
-    columns.push({ key: "status", label: "상태" })
-  }
-  columns.push({ key: "note", label: isStockView ? "상품명" : "비고", flexible: true })
+  const columns = React.useMemo(() => {
+    const columns: ColumnDef[] = [
+      { key: "row_no", label: "NO" },
+      { key: "request_date", label: "등록일" },
+      { key: "sub_type", label: "업종" },
+    ]
+    if (isBondView) {
+      columns.push({ key: "user_id", label: "아이디" }, { key: "company_name", label: "기관", flexible: true })
+    } else {
+      columns.push({ key: "company_name", label: "회사명", flexible: true }, { key: "user_id", label: "사용자ID" })
+    }
+    columns.push({ key: "department", label: "부서", flexible: true }, { key: "billing_month", label: "청구월" })
+    if (isBondView) {
+      columns.push(
+        { key: "dedicated", label: "전용여부" },
+        { key: "quantity", label: "수량" },
+        { key: "recommender", label: "권유자" },
+      )
+    } else if (!isSingleIdView) {
+      columns.push({ key: "status", label: "상태" })
+    }
+    columns.push({ key: "note", label: isStockView ? "상품명" : "비고", flexible: true })
+    return columns
+  }, [isBondView, isSingleIdView, isStockView])
 
-  const sortedRecords = React.useMemo(() => {
+  const orderedRecords = React.useMemo(() => {
     const list = [...records]
     list.sort((a, b) => {
       const left = (a as any)[sortKey] ?? ""
@@ -255,27 +260,32 @@ export function OptionDetailTable({
     return (match ? match[0] : String(value ?? "").trim()).toUpperCase()
   }, [])
 
-  const duplicateTrackedUserIds = React.useMemo(() => {
-    if (isStockView) return new Set<string>()
-    const counts = new Map<string, number>()
-    records.forEach((record) => {
+  const sortedRecords = React.useMemo(() => !query ? orderedRecords : orderedRecords.filter(row =>
+    `${row.company_name || ""} ${row.user_id || ""} ${row.department || ""}`.toLowerCase().includes(query)
+  ), [orderedRecords, query])
+
+  // Search must not hide duplicates when validating a new or edited ID.
+  const userIndex = React.useMemo(() => {
+    const index = new Map<string, OptionRecord[]>()
+    if (isStockView) return index
+    for (const record of records) {
       const userId = normalizeUserId(record.user_id)
-      if (!userId) return
-      counts.set(userId, (counts.get(userId) ?? 0) + 1)
-    })
-    return new Set(Array.from(counts.entries()).filter(([, count]) => count > 1).map(([userId]) => userId))
+      if (!userId) continue
+      const matches = index.get(userId)
+      if (matches) matches.push(record)
+      else index.set(userId, [record])
+    }
+    return index
   }, [isStockView, normalizeUserId, records])
 
+  const duplicateTrackedUserIds = React.useMemo(() =>
+    new Set(Array.from(userIndex).filter(([, matches]) => matches.length > 1).map(([id]) => id)),
+    [userIndex],
+  )
   const hasExistingUserId = React.useCallback(
-    (userId: unknown, exceptRecordId?: string) => {
-      const normalized = normalizeUserId(userId)
-      if (!normalized) return false
-      return records.some((record) => {
-        if (exceptRecordId && record.record_id === exceptRecordId) return false
-        return normalizeUserId(record.user_id) === normalized
-      })
-    },
-    [normalizeUserId, records],
+    (userId: unknown, exceptRecordId?: string) =>
+      userIndex.get(normalizeUserId(userId))?.some(record => !exceptRecordId || record.record_id !== exceptRecordId) ?? false,
+    [normalizeUserId, userIndex],
   )
 
   const hasDuplicateUserId = React.useCallback(
@@ -332,10 +342,10 @@ export function OptionDetailTable({
     })
   }, [allSignageNotesExpanded, visibleSignageNoteIds])
 
-  const startEdit = (record: OptionRecord) => {
+  const startEdit = React.useCallback((record: OptionRecord) => {
     setEditingId(record.record_id || null)
     setDraft({ ...record })
-  }
+  }, [])
 
   const startCreate = () => {
     const recordId = `record-${Date.now()}`
@@ -467,7 +477,7 @@ export function OptionDetailTable({
     }
   }
 
-  const handleDelete = async (recordId?: string) => {
+  const handleDelete = React.useCallback(async (recordId?: string) => {
     if (!recordId) return
     if (deletingId) return
     setDeletingId(recordId)
@@ -482,7 +492,7 @@ export function OptionDetailTable({
     } finally {
       setDeletingId(null)
     }
-  }
+  }, [deletingId, editingId, onDeleteRecord])
 
   const renderInput = (key: keyof OptionRecord) => {
     if (!draft) return null
@@ -564,19 +574,123 @@ export function OptionDetailTable({
     )
   }
 
+  // Keep the table stable while editing the entry form or dialog.
+  const tableBody = React.useMemo(() => (
+    <tbody>
+      {sortedRecords.length === 0 ? (
+        <tr>
+          <td colSpan={columns.length + 1} className="px-4 py-6 text-center text-[14px] text-slate-500">
+            표시할 {idKindLabel} 데이터가 없습니다.
+          </td>
+        </tr>
+      ) : (
+        sortedRecords.slice(0, limit).map((row, index) => {
+          const rowKey = getRecordRowKey(row, index)
+          const rowUserId = normalizeUserId(row.user_id)
+          const isDuplicateTrackedUserId = duplicateTrackedUserIds.has(rowUserId)
+          return (
+            <tr key={row.record_id || `${row.user_id}-${index}`} className={isDuplicateTrackedUserId ? "bg-rose-50/70" : "hover:bg-blue-50/50"}>
+              {columns.map((column) => {
+                const value =
+                  column.key === "row_no"
+                    ? index + 1
+                    : column.key === "request_date"
+                      ? formatDisplayDate((row as any)[column.key])
+                    : column.key === "sub_type"
+                      ? normalizeIndustry((row as any)[column.key])
+                      : (row as any)[column.key]
+                const cellClass = `${tdClass} ${column.flexible ? "break-keep leading-5" : "whitespace-nowrap"} ${
+                  isDuplicateTrackedUserId && column.key === "user_id"
+                    ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
+                    : ""
+                }`
+                if (column.key === "row_no") {
+                  return (
+                    <td key={column.key} className={cellClass}>
+                      {index + 1}
+                    </td>
+                  )
+                }
+                return (
+                  <td key={column.key} className={cellClass}>
+                    {column.key === "note" ? (
+                      <div className={`mx-auto max-w-[38rem] ${value ? "min-w-32 text-left" : ""}`}>
+                        <div
+                          className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                            isSignageView && collapsedNoteIds.has(rowKey) ? "line-clamp-2" : ""
+                          }`}
+                          title={String(value ?? "")}
+                        >
+                          {value}
+                        </div>
+                        {isSignageView && String(value ?? "").trim() && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandedNote(rowKey)}
+                            aria-expanded={!collapsedNoteIds.has(rowKey)}
+                            className="mt-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-blue-50"
+                          >
+                            {collapsedNoteIds.has(rowKey) ? "펼치기" : "접기"}
+                          </button>
+                        )}
+                      </div>
+                    ) : column.key === "company_name" ? (
+                      <div className="mx-auto flex w-max max-w-[21rem] items-center">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+                        <OptionBadges labels={[row.category_name_ko]} />
+                      </div>
+                    ) : column.key === "department" ? (
+                      <div className="mx-auto w-max max-w-[19rem] [overflow-wrap:anywhere]">{value}</div>
+                    ) : value}
+                  </td>
+                )
+              })}
+              <td className={`${tdClass} ${actionColumnClass} bg-white align-middle`}>
+                <div
+                  className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
+                >
+                  <button
+                    type="button"
+                    className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
+                    onClick={() => startEdit(row)}
+                    disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
+                  >
+                    수정
+                  </button>
+                  <button
+                    type="button"
+                    className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
+                    onClick={() => handleDelete(row.record_id)}
+                    disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
+                  >
+                    {deletingId === row.record_id ? "삭제 중..." : "삭제"}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          )
+        })
+      )}
+    </tbody>
+  ), [sortedRecords, columns, limit, idKindLabel, getRecordRowKey, normalizeUserId, duplicateTrackedUserIds,
+    normalizeIndustry, isSignageView, collapsedNoteIds, toggleExpandedNote, actionColumnClass, actionButtonClass,
+    startEdit, deletingId, savingEditId, createStatus, handleDelete])
+
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <div className="text-[15px] font-bold text-slate-900">{idKindLabel} 목록</div>
-          <span className="text-[12px] text-slate-500">{records.length}건</span>
+    <div className="min-w-0 p-3 sm:p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-sm font-bold text-slate-900">{idKindLabel} 목록</div>
+          <span role="status" className="text-[13px] font-semibold tabular-nums text-slate-600">
+            {query ? `검색 ${sortedRecords.length} / ${records.length}건` : `${records.length}건`}
+          </span>
           {duplicateTrackedUserIds.size > 0 && (
             <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
               중복 ID {duplicateTrackedUserIds.size}개
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {isSignageView && visibleSignageNoteIds.length > 0 && (
             <button
               type="button"
@@ -586,15 +700,23 @@ export function OptionDetailTable({
               {allSignageNotesExpanded ? "비고 전체 접기" : "비고 전체 펼치기"}
             </button>
           )}
-          <input
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="검색: 회사명, 사용자ID"
-            className="h-9 w-48 rounded-xl border border-slate-200 bg-white px-3 text-[12px] text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-          />
+          <div className="relative min-w-0 flex-1 sm:w-64">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" />
+            <input
+              value={search}
+              onChange={event => onSearchChange(event.target.value)}
+              placeholder="회사명, 사용자 ID, 부서 검색"
+              aria-label="회사명, 사용자 ID, 부서 검색"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-9 text-[13px] text-slate-800 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            />
+            {search && <button type="button" onClick={() => onSearchChange("")} title="검색 지우기" aria-label="검색 지우기"
+              className="absolute right-0 top-0 grid size-10 place-items-center rounded-md text-slate-500 hover:text-slate-900">
+              <X className="size-4" />
+            </button>}
+          </div>
         </div>
       </div>
-      <div className="@container mb-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+      <fieldset disabled={createStatus === "saving" || Boolean(deletingId || savingEditId)} className="@container mb-3 min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
         <div className="mb-3 text-[13px] font-semibold text-slate-700">{idKindLabel} 입력</div>
         {isBondView ? (
           <div className={entryGridClass}>
@@ -749,7 +871,7 @@ export function OptionDetailTable({
         {(!selectedCategoryCode || selectedCategoryCode === "all") && (
           <div className="mt-2 text-[11px] text-slate-500">상단 카드에서 옵션을 먼저 선택해 주세요.</div>
         )}
-      </div>
+      </fieldset>
       <Dialog
         open={Boolean(editingId && draft)}
         onOpenChange={(open) => {
@@ -844,102 +966,7 @@ export function OptionDetailTable({
               </th>
             </tr>
           </thead>
-          <tbody>
-            {records.length === 0 ? (
-              <tr>
-                <td colSpan={columns.length + 1} className="px-4 py-6 text-center text-[14px] text-slate-500">
-                  표시할 {idKindLabel} 데이터가 없습니다.
-                </td>
-              </tr>
-            ) : (
-              sortedRecords.slice(0, limit).map((row, index) => {
-                const rowKey = getRecordRowKey(row, index)
-                const rowUserId = normalizeUserId(row.user_id)
-                const isDuplicateTrackedUserId = duplicateTrackedUserIds.has(rowUserId)
-                return (
-                  <tr key={row.record_id || `${row.user_id}-${index}`} className={isDuplicateTrackedUserId ? "bg-rose-50/70" : undefined}>
-                    {columns.map((column) => {
-                      const value =
-                        column.key === "row_no"
-                          ? index + 1
-                          : column.key === "request_date"
-                            ? formatDisplayDate((row as any)[column.key])
-                          : column.key === "sub_type"
-                            ? normalizeIndustry((row as any)[column.key])
-                            : (row as any)[column.key]
-                      const cellClass = `${tdClass} ${column.flexible ? "break-keep leading-5" : "whitespace-nowrap"} ${
-                        isDuplicateTrackedUserId && column.key === "user_id"
-                          ? "bg-rose-100 font-bold text-rose-700 ring-1 ring-inset ring-rose-200"
-                          : ""
-                      }`
-                      if (column.key === "row_no") {
-                        return (
-                          <td key={column.key} className={cellClass}>
-                            {index + 1}
-                          </td>
-                        )
-                      }
-                      return (
-                        <td key={column.key} className={cellClass}>
-                          {column.key === "note" ? (
-                            <div className={`mx-auto max-w-[38rem] ${value ? "min-w-32 text-left" : ""}`}>
-                              <div
-                                className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${
-                                  isSignageView && collapsedNoteIds.has(rowKey) ? "line-clamp-2" : ""
-                                }`}
-                                title={String(value ?? "")}
-                              >
-                                {value}
-                              </div>
-                              {isSignageView && String(value ?? "").trim() && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandedNote(rowKey)}
-                                  aria-expanded={!collapsedNoteIds.has(rowKey)}
-                                  className="mt-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-blue-50"
-                                >
-                                  {collapsedNoteIds.has(rowKey) ? "펼치기" : "접기"}
-                                </button>
-                              )}
-                            </div>
-                          ) : column.key === "company_name" ? (
-                            <div className="mx-auto flex w-max max-w-[21rem] items-center">
-                              <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
-                              <OptionBadges labels={[row.category_name_ko]} />
-                            </div>
-                          ) : column.key === "department" ? (
-                            <div className="mx-auto w-max max-w-[19rem] [overflow-wrap:anywhere]">{value}</div>
-                          ) : value}
-                        </td>
-                      )
-                    })}
-                    <td className={`${tdClass} ${actionColumnClass} bg-white align-middle`}>
-                      <div
-                        className="mx-auto flex w-fit flex-nowrap items-center justify-center gap-1"
-                      >
-                        <button
-                          type="button"
-                          className={`${actionButtonClass} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}
-                          onClick={() => startEdit(row)}
-                          disabled={Boolean(deletingId || savingEditId)}
-                        >
-                          수정
-                        </button>
-                        <button
-                          type="button"
-                          className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
-                          onClick={() => handleDelete(row.record_id)}
-                          disabled={Boolean(deletingId || savingEditId)}
-                        >
-                          {deletingId === row.record_id ? "삭제 중..." : "삭제"}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
+          {tableBody}
         </table>
       </div>
       {sortedRecords.length > limit && (

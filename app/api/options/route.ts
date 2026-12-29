@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import path from "path"
 import { NextResponse } from "next/server"
 import { requireAnyApiPermission, requireApiPermission } from "@/lib/auth/server"
-import { readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
+import { readOptionDashboardSnapshot, readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
 import seedOptionsMock from "@/data/options-dashboard.mock.json"
 import lmeFreeSeedRecords from "@/data/lme-free-options.seed.json"
 import { buildOptionLabels, filterConfirmedOptions } from "@/lib/option-termination"
@@ -725,13 +725,13 @@ async function hydrateIndexFromBundledMockIfMissing(mock: any) {
   if (!availableBundledRecords.length) return false
 
   const currentIndexRecords = getIndexRecords(mock).filter(isContractOptionRecord)
-  const bundledIds = availableBundledRecords.map((record: any) => getSingleOptionUserId(record)).filter(Boolean)
+  const bundledIds = new Set(availableBundledRecords.map((record: any) => getSingleOptionUserId(record)).filter(Boolean))
   const visibleCurrentIds = new Set(
     currentIndexRecords
       .filter((record: any) => Number(record?.is_active) === 1)
       .filter(isCountableIndexRecord)
       .map((record: any) => getSingleOptionUserId(record))
-      .filter((id: string) => id && bundledIds.includes(id)),
+      .filter((id: string) => id && bundledIds.has(id)),
   )
   const missingBundledRecords = availableBundledRecords.filter((record: any) => {
     const userId = getSingleOptionUserId(record)
@@ -936,23 +936,27 @@ export async function GET(req: Request) {
   const search = (searchParams.get("search") || "").toLowerCase()
   const activeOnly = searchParams.get("activeOnly") !== "0"
   const includeRecords = searchParams.get("includeRecords") !== "0"
+  const optionList = searchParams.get("view") === "options"
 
   try {
-    const [mock, dashboard] = await Promise.all([
-      loadMock(), labelsOnly ? undefined : readDashboardStateSlices<any>(["termination"], APP_STATE_PATH),
-    ])
     if (labelsOnly) {
+      const mock = await loadMock()
       return NextResponse.json({
         labels: buildOptionLabels(mock.optionRecords || [], CATEGORY_LABELS),
         historicalLabels: buildOptionLabels(mock.optionRecords || [], CATEGORY_LABELS, true),
       })
     }
+    const readOnly = searchParams.get("readOnly") === "1"
+    const { mock, termination } = readOnly
+      ? await readOptionDashboardSnapshot(MOCK_PATH, APP_STATE_PATH)
+      : await Promise.all([loadMock(), readDashboardStateSlices<any>(["termination"], APP_STATE_PATH)])
+          .then(([mock, dashboard]) => ({ mock, termination: dashboard?.termination }))
     const privacyScrubbed = scrubOptionPrivacyFields(mock)
     const sofrNormalized = normalizeSofrOptionRecords(mock)
     const sofrHydrated = await hydrateSofrFromBundledMockIfNewer(mock)
     const indexHydrated = await hydrateIndexFromBundledMockIfMissing(mock)
     const lmeFreeSeeded = hydrateLmeFreeSeedOnce(mock)
-    if (searchParams.get("readOnly") !== "1" && (privacyScrubbed || sofrNormalized || sofrHydrated || indexHydrated || lmeFreeSeeded)) {
+    if (!readOnly && (privacyScrubbed || sofrNormalized || sofrHydrated || indexHydrated || lmeFreeSeeded)) {
       await writeOptionsMock(mock, {
         menuLabel: "유료 옵션 정보 현황",
         changeLabel: lmeFreeSeeded
@@ -968,7 +972,7 @@ export async function GET(req: Request) {
       ...cat,
       category_name_ko: cat.category_name_ko || CATEGORY_LABELS[cat.category_code] || cat.category_code,
     }))
-    const optionRecordsRaw = filterConfirmedOptions(mock.optionRecords || [], dashboard?.termination)
+    const optionRecordsRaw = filterConfirmedOptions(mock.optionRecords || [], termination)
     const computedCounts = buildCounts(optionRecordsRaw, categories)
     const historyCounts = mock.historyCounts || []
     const seedCounts = mock.seedCounts || []
@@ -1002,6 +1006,7 @@ export async function GET(req: Request) {
       records = optionRecordsRaw
         .filter((row: any) => {
           const rowCategory = normalizeCategoryCode(row.category_code)
+          if (optionList && rowCategory === "API") return false
           if (activeOnly && rowCategory !== "BOND" && Number(row.is_active) !== 1) return false
           if (activeOnly && rowCategory === "INDEX" && getOptionIdKind(row) === "contract" && !isCountableIndexRecord(row)) return false
           if (categoryFilter !== "all" && rowCategory !== categoryFilter) return false
@@ -1056,9 +1061,15 @@ export async function POST(req: Request) {
   try {
     const payload = await req.json()
     const action = payload?.action
-    const mock = await loadMock()
+    const [mock, appStateIndustryMap] = await Promise.all([
+      loadMock(), action === "upsert" ? loadAppStateIndustryMap() : new Map<string, string>(),
+    ])
+    // Materialize the same rows shown in the read-only preview before looking up record IDs.
     scrubOptionPrivacyFields(mock)
-    const appStateIndustryMap = action === "upsert" ? await loadAppStateIndustryMap() : new Map<string, string>()
+    normalizeSofrOptionRecords(mock)
+    await hydrateSofrFromBundledMockIfNewer(mock)
+    await hydrateIndexFromBundledMockIfMissing(mock)
+    hydrateLmeFreeSeedOnce(mock)
     const categories = optionCategories(mock)
     const optionRecords = mock.optionRecords || []
     const companyIndustryMap = buildCompanyIndustryMap(optionRecords)

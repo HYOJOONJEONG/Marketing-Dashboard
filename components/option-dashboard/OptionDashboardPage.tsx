@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
+import { RefreshCw } from "lucide-react"
 import { OptionDetailTable } from "./OptionDetailTable"
 import { SummaryCards } from "./SummaryCards"
-import { useOptionDashboardData } from "../../hooks/use-option-dashboard-data"
+import { type OptionRecord, useOptionDashboardData } from "../../hooks/use-option-dashboard-data"
 
-const cardClass = "rounded-[20px] border border-slate-200 bg-white shadow-sm"
 const idKindTabs = [
   { value: "contract", label: "계약 ID" },
   { value: "trial", label: "시험 ID" },
@@ -20,29 +20,10 @@ function normalizeOptionIdKind(value: unknown): OptionIdKind {
 }
 
 export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [basis, setBasis] = useState<"seed" | "latest" | "date">("seed")
-  const [date, setDate] = useState("")
   const [categoryFilter, setCategoryFilter] = useState("BOND")
   const [idKind, setIdKind] = useState<OptionIdKind>("contract")
   const [searchInput, setSearchInput] = useState("")
-  const [search, setSearch] = useState("")
-
-  const { data, loading, detailLoading, error } = useOptionDashboardData({
-    basis,
-    date,
-    category: categoryFilter,
-    refreshKey,
-  })
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(searchInput.trim())
-    }, 120)
-    return () => clearTimeout(timer)
-  }, [searchInput])
-
-  const historyDates = data?.historyDates || []
+  const { data, loading, error, refresh } = useOptionDashboardData(categoryFilter)
   const cards = useMemo(() => {
     if (!data?.cards) return []
     return [...data.cards]
@@ -53,39 +34,16 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
     if (!data?.categories) return []
     return data.categories.filter((cat) => cat.category_code !== "API")
   }, [data?.categories])
-  const records = useMemo(() => {
-    if (!data?.records) return []
-    const searchTerm = search.trim().toLowerCase()
-    return data.records
-      .filter((row) => row.category_code !== "API")
-      .filter((row) => categoryFilter === "all" || row.category_code === categoryFilter)
-      .filter((row) => normalizeOptionIdKind(row.id_kind) === idKind)
-      .filter((row) => {
-        if (!searchTerm) return true
-        return `${row.company_name || ""} ${row.user_id || ""} ${row.department || ""}`.toLowerCase().includes(searchTerm)
-      })
-  }, [categoryFilter, data?.records, idKind, search])
-
-  const idKindCounts = useMemo(() => {
-    const counts: Record<OptionIdKind, number> = { contract: 0, trial: 0, free: 0 }
-    ;(data?.records || [])
-      .filter((row) => row.category_code !== "API")
-      .filter((row) => categoryFilter === "all" || row.category_code === categoryFilter)
-      .forEach((row) => {
-        counts[normalizeOptionIdKind(row.id_kind)] += 1
-      })
-    return counts
-  }, [categoryFilter, data?.records])
-
-  const activeCategoryLabel = useMemo(() => {
-    return cards.find((card) => card.category_code === categoryFilter)?.category_name_ko || "옵션"
-  }, [cards, categoryFilter])
-
-  useEffect(() => {
-    if (basis === "date" && !date && historyDates.length) {
-      setDate(historyDates[0])
+  const grouped = useMemo(() => {
+    const groups: Record<OptionIdKind, OptionRecord[]> = {
+      contract: [], trial: [], free: [],
     }
-  }, [basis, date, historyDates])
+    for (const row of data?.records || []) {
+      if (row.category_code === categoryFilter) groups[normalizeOptionIdKind(row.id_kind)].push(row)
+    }
+    return groups
+  }, [categoryFilter, data?.records])
+  const activeCategoryLabel = cards.find(card => card.category_code === categoryFilter)?.category_name_ko || "옵션"
 
   useEffect(() => {
     if (!categories.length) return
@@ -95,16 +53,7 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
     setCategoryFilter(fallback)
   }, [categories, categoryFilter])
 
-  const handleBasisChange = (next: { basis: "seed" | "latest" | "date"; date: string }) => {
-    setBasis(next.basis)
-    if (next.basis === "date") {
-      setDate(next.date)
-    } else {
-      setDate("")
-    }
-  }
-
-  const handleSaveRecord = async (record: any) => {
+  const handleSaveRecord = useCallback(async (record: OptionRecord) => {
     const response = await fetch("/api/options", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -114,10 +63,10 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
     if (!response.ok || !payload?.ok) {
       throw new Error(payload?.error || `옵션 저장 실패 (${response.status})`)
     }
-    setRefreshKey((prev) => prev + 1)
-  }
+    void refresh()
+  }, [refresh])
 
-  const handleDeleteRecord = async (recordId: string) => {
+  const handleDeleteRecord = useCallback(async (recordId: string) => {
     const response = await fetch("/api/options", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -127,71 +76,64 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
     if (!response.ok || !payload?.ok) {
       throw new Error(payload?.error || `옵션 삭제 실패 (${response.status})`)
     }
-    setRefreshKey((prev) => prev + 1)
-  }
+    void refresh()
+  }, [refresh])
 
   return (
-    <div className="space-y-4" id="option-dashboard-section">
-      <div className={`${cardClass} p-4`}>
-        {loading && !data && <div className="mb-2 text-[12px] text-slate-500">옵션 현황 불러오는 중...</div>}
-        {error && <div className="text-[12px] text-rose-500">{error}</div>}
-        {!error && (
-          <SummaryCards
-            cards={cards}
-            activeCode={categoryFilter === "all" ? undefined : categoryFilter}
-            onSelect={(code) => {
-              setCategoryFilter(code)
-            }}
-          />
-        )}
+    <section id="option-dashboard-section" aria-busy={loading} className="min-w-0 rounded-lg border border-slate-200 bg-white shadow-sm">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 sm:px-4">
+        <h2 className="text-sm font-bold text-slate-900">유료 옵션별 현황</h2>
+        <div className="flex items-center gap-2">
+          {loading && <span role="status" className="text-xs text-slate-600">{data ? "목록 갱신 중" : "불러오는 중"}</span>}
+          <button type="button" onClick={() => void refresh()} disabled={loading} title="옵션 새로고침" aria-label="옵션 새로고침"
+            className="inline-flex size-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-blue-700 disabled:text-slate-400">
+            <RefreshCw className={`size-4 ${loading ? "motion-safe:animate-spin" : ""}`} />
+          </button>
+        </div>
       </div>
-
-      <div className={`${cardClass} p-4`}>
-        {detailLoading && !error ? (
-          <div className="mb-2 text-[11.5px] font-semibold text-blue-600">목록 갱신 중...</div>
-        ) : null}
-        <div className="mb-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2">
-            <div className="text-[13px] font-bold text-slate-900">{activeCategoryLabel} ID 구분</div>
-          </div>
-          <div className="grid gap-1.5 md:grid-cols-3">
-            {idKindTabs.map((tab) => {
-              const isActive = idKind === tab.value
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => setIdKind(tab.value)}
-                  className={`flex min-h-14 items-center justify-between gap-3 rounded-xl border px-3 text-left transition ${
-                    isActive
-                      ? "border-blue-300 bg-white text-slate-950 shadow-sm ring-1 ring-blue-100"
-                      : "border-transparent bg-transparent text-slate-700 hover:border-slate-200 hover:bg-white"
-                  }`}
-                >
-                  <span className="min-w-0">
-                    <span className={`block text-[13px] font-bold ${isActive ? "text-blue-700" : "text-slate-700"}`}>
-                      {tab.label}
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[12px] font-black tabular-nums text-slate-800">
-                    {idKindCounts[tab.value]}건
-                  </span>
-                </button>
-              )
-            })}
+      {error && (
+        <div role="alert" className="mx-3 my-2 flex flex-wrap items-center gap-2 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-800 sm:mx-4">
+          {error} {data && "직전 조회 결과입니다."}
+          <button type="button" className="font-semibold underline underline-offset-2" onClick={() => void refresh()}>다시 조회</button>
+        </div>
+      )}
+      {!data && loading && (
+        <div aria-hidden="true" className="space-y-3 p-4 motion-safe:animate-pulse">
+          <div className="h-16 rounded-md bg-slate-100" />
+          <div className="h-9 w-2/3 rounded-md bg-slate-100" />
+          <div className="h-44 rounded-md bg-slate-50" />
+        </div>
+      )}
+      {data && <>
+        <div className="px-3 pb-3 pt-1 sm:px-4">
+          <SummaryCards cards={cards} activeCode={categoryFilter} onSelect={setCategoryFilter} />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-slate-200 bg-slate-50/60 px-3 py-2.5 sm:px-4">
+          <h3 className="text-sm font-bold text-slate-900">{activeCategoryLabel}</h3>
+          <div role="group" aria-label="ID 구분" className="grid w-full grid-cols-3 gap-1 rounded-lg bg-slate-200/70 p-1 sm:w-auto">
+            {idKindTabs.map(tab => (
+              <button key={tab.value} type="button" onClick={() => setIdKind(tab.value)}
+                aria-pressed={idKind === tab.value}
+                className="inline-flex min-h-10 flex-wrap items-center justify-center gap-x-2 rounded-md px-1 py-1 text-xs font-semibold text-slate-600 transition-colors hover:text-blue-700 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm sm:min-h-8 sm:px-4 sm:text-[13px]">
+                <span className="whitespace-nowrap">{tab.label}</span>
+                <span className="tabular-nums">{grouped[tab.value].length}</span>
+              </button>
+            ))}
           </div>
         </div>
-        <OptionDetailTable
-          records={records}
-          categories={categories}
-          search={searchInput}
-          selectedCategoryCode={categoryFilter}
-          idKind={idKind}
-          onSearchChange={setSearchInput}
-          onSaveRecord={handleSaveRecord}
-          onDeleteRecord={handleDeleteRecord}
-        />
-      </div>
-    </div>
+        <fieldset disabled={loading || !!error} className="min-w-0 border-0 p-0">
+          <OptionDetailTable
+            records={grouped[idKind]}
+            categories={categories}
+            search={searchInput}
+            selectedCategoryCode={categoryFilter}
+            idKind={idKind}
+            onSearchChange={setSearchInput}
+            onSaveRecord={handleSaveRecord}
+            onDeleteRecord={handleDeleteRecord}
+          />
+        </fieldset>
+      </>}
+    </section>
   )
 })

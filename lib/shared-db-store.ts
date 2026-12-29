@@ -1033,6 +1033,24 @@ function overlayAnnualReports(data: any, annualRaw: string | null | undefined, k
   return next
 }
 
+// Option counts only depend on the live termination ledger, not the annual report book.
+export async function readOptionDashboardSnapshot(optionsPath: string, dashboardPath: string) {
+  const values = await readRawValues([STORE_KEYS.options, STORE_KEYS.dashboardTermination])
+  const readOnlyFallback = async (key: SharedKey, file: string) => {
+    const raw = values.has(key) ? values.get(key) : await readRawValue(key)
+    if (raw == null && SHARED_DB_ALLOW_SEED) return fs.readFile(file, "utf8")
+    return raw ?? null
+  }
+  const mock = parseJsonObject<any>(await readOnlyFallback(STORE_KEYS.options, optionsPath))
+  if (!Array.isArray(mock?.optionRecords)) throw new Error("옵션 원장을 확인할 수 없습니다.")
+  const rawTermination = values.get(STORE_KEYS.dashboardTermination)
+  const termination = rawTermination == null
+    ? parseJsonObject<any>(await readOnlyFallback(STORE_KEYS.dashboard, dashboardPath))?.termination
+    : parseJsonObject<any>(rawTermination)
+  if (!Array.isArray(termination?.sheets)) throw new Error("해지 원장을 확인할 수 없습니다.")
+  return { mock, termination }
+}
+
 export async function readOptionsMock<T>(fallbackFilePath?: string): Promise<T | null> {
   const raw = await readRawValue(STORE_KEYS.options)
   const parsed = parseJsonObject<T>(raw)

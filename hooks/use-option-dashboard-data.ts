@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 export type OptionCategory = {
   category_code: string
@@ -47,80 +47,57 @@ export type OptionDashboardResponse = {
   records?: OptionRecord[]
 }
 
-type Params = {
-  basis: "seed" | "latest" | "date"
-  date?: string
-  category?: string
-  search?: string
-  refreshKey?: number
-}
+const REUSE_MS = 30_000
 
-function buildDetailQuery(params: Params) {
-  const searchParams = new URLSearchParams()
-  searchParams.set("basis", params.basis)
-  if (params.date) searchParams.set("date", params.date)
-  if (params.category && params.category !== "all") searchParams.set("category", params.category)
-  if (params.search) searchParams.set("search", params.search)
-  searchParams.set("includeRecords", "1")
-  return searchParams.toString()
-}
-
-export function useOptionDashboardData(params: Params) {
-  const responseCache = useMemo(() => new Map<string, OptionDashboardResponse>(), [params.refreshKey])
+// One authenticated snapshot per open menu. Never persist it across users or navigations.
+export function useOptionDashboardData(category: string) {
   const [data, setData] = useState<OptionDashboardResponse | null>(null)
-  const [dataKey, setDataKey] = useState("")
-  const [loading, setLoading] = useState(false)
-  const [detailLoading, setDetailLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const receivedAt = useRef(0)
 
-  const detailQuery = useMemo(
-    () => buildDetailQuery(params),
-    [params.basis, params.date, params.category, params.search],
-  )
-  const detailCacheKey = `${detailQuery}|refresh=${params.refreshKey || 0}`
+  const refresh = useCallback(async () => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    receivedAt.current = 0
+    setLoading(true)
+    setError(null)
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+      const response = await fetch("/api/options?basis=seed&includeRecords=1&readOnly=1&view=options", {
+        signal: controller.signal, cache: "no-store",
+      })
+      if (!response.ok) throw new Error(response.status === 401 ? "로그인이 필요합니다." : "옵션 목록을 불러오지 못했습니다.")
+      const next = await response.json()
+      if (request.current !== controller) return
+      if (!Array.isArray(next.records) || !Array.isArray(next.cards) || !Array.isArray(next.categories)) {
+        throw new Error("옵션 목록을 확인할 수 없습니다.")
+      }
+      setData(next)
+      receivedAt.current = Date.now()
+    } catch (err) {
+      if (request.current !== controller) return
+      setError(controller.signal.aborted ? "옵션 조회가 지연되고 있습니다." :
+        err instanceof Error ? err.message : "옵션 조회에 실패했습니다.")
+    } finally {
+      clearTimeout(timer)
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
-    let mounted = true
-    const cached = responseCache.get(detailCacheKey)
-    if (cached) {
-      setData(cached)
-      setDataKey(detailCacheKey)
-    }
+    if (!request.current && (!receivedAt.current || Date.now() - receivedAt.current >= REUSE_MS)) void refresh()
+  }, [category, refresh])
 
-    setLoading(!cached && !data)
-    setDetailLoading(Boolean(cached || data))
-    setError(null)
-    const controller = new AbortController()
-    fetch(`/api/options?${detailQuery}`, { signal: controller.signal, cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) {
-          const text = await res.text()
-          throw new Error(text || `옵션 데이터를 불러오지 못했습니다. (${res.status})`)
-        }
-        return res.json()
-      })
-      .then((json) => {
-        if (!mounted) return
-        if (responseCache.size >= 8) responseCache.delete(responseCache.keys().next().value ?? "")
-        responseCache.set(detailCacheKey, json)
-        setData(json)
-        setDataKey(detailCacheKey)
-      })
-      .catch((err) => {
-        if (!mounted) return
-        if (err?.name === "AbortError") return
-        setError(err?.message || "데이터를 불러오지 못했습니다.")
-      })
-      .finally(() => {
-        if (!mounted) return
-        setLoading(false)
-        setDetailLoading(false)
-      })
-    return () => {
-      mounted = false
-      controller.abort()
-    }
-  }, [detailCacheKey, detailQuery, responseCache])
+  useEffect(() => () => {
+    request.current?.abort()
+    request.current = null
+  }, [])
 
-  return { data, loading, detailLoading, error, isStale: Boolean(data && dataKey !== detailCacheKey) }
+  return { data, loading, error, refresh }
 }

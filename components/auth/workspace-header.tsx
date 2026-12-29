@@ -146,7 +146,7 @@ export function WorkspaceHeader({ currentPage, currentSection, currentUser, show
     const fetchPresenceSnapshot = async () => {
       if (document.visibilityState === "hidden") return
       try {
-        const response = await fetch("/api/presence/snapshot", { cache: "no-store" })
+        const response = await fetch("/api/presence/snapshot?list=online", { cache: "no-store" })
         const payload = await response.json().catch(() => null)
         if (!alive || !response.ok) return
         setOnlineUsers(Array.isArray(payload?.onlineUsers) ? payload.onlineUsers : [])

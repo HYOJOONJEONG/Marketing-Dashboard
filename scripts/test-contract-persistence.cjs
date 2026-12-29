@@ -97,6 +97,23 @@ function memoryRedis() {
   return { store, values, conflicts: () => conflicts }
 }
 
+test('options use only live ledgers, support legacy termination and never seed on read', async () => {
+  const { store, values } = memoryRedis()
+  values.set('shared-kv:value:options_mock', JSON.stringify({ optionRecords: [{ category_code: 'M365' }] }))
+  values.set('shared-kv:value:dashboard_annual_reports', 'must not parse')
+  values.set('shared-kv:value:dashboard_state', JSON.stringify({ termination: { sheets: [{ id: 'legacy' }] } }))
+  const before = new Map(values)
+  const read = () => store.readOptionDashboardSnapshot('unused', 'unused')
+  assert.equal((await read()).termination.sheets[0].id, 'legacy')
+  assert.deepEqual(values, before)
+  values.set('shared-kv:value:dashboard_termination', JSON.stringify({ sheets: [{ id: 'live' }] }))
+  const result = await read()
+  assert.equal(result.termination.sheets[0].id, 'live')
+  assert.equal(result.mock.optionRecords[0].category_code, 'M365')
+  values.set('shared-kv:value:dashboard_termination', 'bad data')
+  await assert.rejects(read(), /해지 원장/)
+})
+
 test('workbook journal and data share the same revision check; failures only append audit', async () => {
   const { store, values } = memoryRedis()
   const snapshot = await store.readContractUploadState()

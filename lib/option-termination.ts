@@ -17,8 +17,10 @@ export function filterConfirmedOptions(records: any[], termination: any) {
       if (!confirmed.has(id) || date > confirmed.get(id)!) confirmed.set(id, date)
     }
   }
+  if (!confirmed.size) return records
   return records.flatMap((row) => {
-    const ids = optionCustomerIds(row.apply_ids).length ? optionCustomerIds(row.apply_ids) : optionCustomerIds(row.user_id)
+    const applied = optionCustomerIds(row.apply_ids)
+    const ids = applied.length ? applied : optionCustomerIds(row.user_id)
     const requested = dateKey(row.request_date)
     const remaining = ids.filter((id) => !confirmed.has(id) || (requested && confirmed.get(id) && requested > confirmed.get(id)!))
     if (!ids.length || remaining.length === ids.length) return [row]

@@ -1,4 +1,4 @@
-import { listOnlinePresence, listPresenceUsers, readAuthState } from "@/lib/auth/store"
+import { listPresenceUsers } from "@/lib/auth/store"
 import { resolveRequestSession } from "@/lib/auth/session"
 import { buildPermissionIndex, hasPermission } from "@/lib/auth/permissions"
 import { dailyActivityRows } from "@/lib/daily-activity"
@@ -9,15 +9,21 @@ import { workbookViews } from "@/lib/workbook-audit"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await resolveRequestSession()
   if (!session) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 })
   }
 
-  const state = await readAuthState()
-  const onlineUsers = listOnlinePresence(state)
-  const presenceUsers = listPresenceUsers(state)
+  const { state } = session
+  const presenceUsers = listPresenceUsers(state).map(
+    ({ userId, userName, teamName, title, avatarEmoji, currentPage, currentSection, status, color }) =>
+      ({ userId, userName, teamName, title, avatarEmoji, currentPage, currentSection, status, color }),
+  )
+  const list = new URL(request.url).searchParams.get("list")
+  if (list === "people") return Response.json({ ok: true, presenceUsers })
+  const onlineUsers = presenceUsers.filter(user => user.status !== "offline")
+  if (list === "online") return Response.json({ ok: true, onlineUsers })
   const currentUserPresence = presenceUsers.find((row) => row.userId === session.user.id)
   const samePageUsers = presenceUsers.filter(
     (user) =>

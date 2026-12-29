@@ -18,6 +18,7 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
     '@/lib/auth/server': { requireAnyApiPermission: () => ({ ok: true }), requireApiPermission: () => ({ ok: true }) },
     '@/lib/shared-db-store': {
       readOptionsMock: () => structuredClone(db),
+      readOptionDashboardSnapshot: () => ({ mock: structuredClone(db), termination }),
       writeOptionsMock: value => { db = structuredClone(value) },
       readDashboardStateSlices: () => ({ termination }),
     },
@@ -47,7 +48,15 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
   }
   assert.equal((await save('5','contract','e160279')).http, 409)
   assert.equal(await count(), 1)
+  const readOnly = async () => route.GET({ url: 'https://example.test/api/options?readOnly=1&view=options' })
+  const before = structuredClone(db)
+  const all = await readOnly()
+  assert.equal(all.http, 200)
+  assert.equal(all.cards.find(card => card.category_code === 'M365').count_value, 1)
+  assert.equal(all.records.filter(row => row.category_code === 'M365').length, 3)
+  assert.deepEqual(db, before)
   termination = state([{ customerId: 'E160279' }])
+  assert.equal((await readOnly()).cards.find(card => card.category_code === 'M365').count_value, 0)
   assert.equal(await count(), 0)
 })
 const clean = (value) => JSON.parse(JSON.stringify(value))

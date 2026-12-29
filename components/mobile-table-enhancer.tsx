@@ -21,11 +21,10 @@ function getTableHeaders(table: HTMLTableElement) {
   return headerCells.map((cell, index) => cleanLabel(cell.textContent || "", index))
 }
 
-function shouldKeepScrollable(table: HTMLTableElement, headers: string[]) {
+function shouldKeepScrollable(table: HTMLTableElement, headers: string[], inputCount: number) {
   const className = typeof table.className === "string" ? table.className : ""
   const monthCount = headers.filter((header) => MONTH_LABEL_PATTERN.test(header)).length
   const hasActionColumn = headers.some((header) => ACTION_LABEL_PATTERN.test(header))
-  const inputCount = table.querySelectorAll("input, textarea, select").length
 
   return (
     REPORT_CLASS_PATTERN.test(className) ||
@@ -35,19 +34,13 @@ function shouldKeepScrollable(table: HTMLTableElement, headers: string[]) {
   )
 }
 
-function shouldUseCompactTable(table: HTMLTableElement, headers: string[]) {
+function shouldUseCompactTable(table: HTMLTableElement, headers: string[], inputCount: number) {
   const monthCount = headers.filter((header) => MONTH_LABEL_PATTERN.test(header)).length
-  const inputCount = table.querySelectorAll("input, textarea, select").length
   const rowCount = table.tBodies.length
     ? Array.from(table.tBodies).reduce((sum, tbody) => sum + tbody.rows.length, 0)
     : table.rows.length
 
   return inputCount === 0 && monthCount >= 4 && headers.length <= 8 && rowCount <= 6
-}
-
-function shouldUseWideScroll(table: HTMLTableElement, headers: string[]) {
-  const inputCount = table.querySelectorAll("input, textarea, select").length
-  return inputCount >= 8 || headers.length >= 12
 }
 
 function annotateCells(table: HTMLTableElement, headers: string[]) {
@@ -58,12 +51,10 @@ function annotateCells(table: HTMLTableElement, headers: string[]) {
   bodyRows.forEach((row) => {
     Array.from(row.cells).forEach((cell, index) => {
       const label = cleanLabel(headers[index] || headers[headers.length - 1] || "", index)
-      cell.dataset.mobileLabel = label
-
-      const hasInteractiveContent = Boolean(cell.querySelector("a, button, input, select, textarea, [role='button']"))
-      if (!hasInteractiveContent && !cell.textContent?.trim()) {
-        cell.dataset.mobileEmpty = "true"
-      } else {
+      if (cell.dataset.mobileLabel !== label) cell.dataset.mobileLabel = label
+      if (!cell.textContent?.trim() && !cell.querySelector("a, button, input, select, textarea, [role='button']")) {
+        if (!cell.dataset.mobileEmpty) cell.dataset.mobileEmpty = "true"
+      } else if (cell.dataset.mobileEmpty) {
         delete cell.dataset.mobileEmpty
       }
     })
@@ -76,10 +67,11 @@ function enhanceTable(table: HTMLTableElement) {
   const headers = getTableHeaders(table)
   if (headers.length === 0) return
 
-  const useCompact = shouldUseCompactTable(table, headers)
-  const keepScrollable = !useCompact && shouldKeepScrollable(table, headers)
+  const inputCount = table.querySelectorAll("input, textarea, select").length
+  const useCompact = shouldUseCompactTable(table, headers, inputCount)
+  const keepScrollable = !useCompact && shouldKeepScrollable(table, headers, inputCount)
   table.classList.toggle("mobile-scroll-table", keepScrollable)
-  table.classList.toggle("mobile-wide-scroll-table", keepScrollable && shouldUseWideScroll(table, headers))
+  table.classList.toggle("mobile-wide-scroll-table", keepScrollable && (inputCount >= 8 || headers.length >= 12))
   table.classList.toggle("mobile-compact-table", useCompact)
   table.classList.toggle("mobile-card-table", !keepScrollable && !useCompact)
   table.dataset.mobileEnhanced = "true"
@@ -89,33 +81,49 @@ function enhanceTable(table: HTMLTableElement) {
     wrapper.classList.add("mobile-table-viewport")
   }
 
-  annotateCells(table, headers)
+  if (!keepScrollable && !useCompact) annotateCells(table, headers)
 }
 
 export function MobileTableEnhancer() {
   useEffect(() => {
+    const mobile = window.matchMedia("screen and (max-width: 720px)")
+    const pending = new Set<HTMLTableElement>()
     let frame = 0
-
-    const enhanceAllTables = () => {
-      frame = 0
-      document.querySelectorAll<HTMLTableElement>("table").forEach(enhanceTable)
+    const schedule = () => {
+      if (!pending.size || frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        for (const table of pending) if (table.isConnected) enhanceTable(table)
+        pending.clear()
+      })
     }
-
-    const scheduleEnhancement = () => {
-      if (frame) return
-      frame = window.requestAnimationFrame(enhanceAllTables)
+    const observer = new MutationObserver((changes) => {
+      for (const change of changes) {
+        const target = change.target instanceof Element ? change.target : change.target.parentElement
+        const owner = target?.closest("table")
+        if (owner) pending.add(owner)
+        change.addedNodes.forEach(node => {
+          if (node instanceof HTMLTableElement) pending.add(node)
+          else if (node instanceof Element) node.querySelectorAll("table").forEach(table => pending.add(table))
+        })
+      }
+      schedule()
+    })
+    const syncViewport = () => {
+      observer.disconnect()
+      pending.clear()
+      if (!mobile.matches) return
+      document.querySelectorAll("table").forEach(table => pending.add(table))
+      schedule()
+      observer.observe(document.body, { childList: true, characterData: true, subtree: true })
     }
-
-    scheduleEnhancement()
-
-    const observer = new MutationObserver(scheduleEnhancement)
-    observer.observe(document.body, { childList: true, subtree: true })
-    window.addEventListener("resize", scheduleEnhancement)
+    syncViewport()
+    mobile.addEventListener("change", syncViewport)
 
     return () => {
       if (frame) window.cancelAnimationFrame(frame)
       observer.disconnect()
-      window.removeEventListener("resize", scheduleEnhancement)
+      mobile.removeEventListener("change", syncViewport)
     }
   }, [])
 

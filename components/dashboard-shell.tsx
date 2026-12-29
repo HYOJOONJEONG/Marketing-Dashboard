@@ -10,16 +10,10 @@ import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
-import { useRouter } from "next/navigation"
 import { ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, UserRound, X } from "lucide-react"
 import { OptionDashboardPage } from "./option-dashboard/OptionDashboardPage"
 import { OptionBadges } from "./option-dashboard/OptionBadges"
 import { DailyReportPage } from "./daily-report/daily-report-page"
-import { PersonalDashboard } from "./me/personal-dashboard"
-import { AdminConsole } from "./admin/admin-console"
-import { ContractWorkbookPanel } from "./contract-workbook-panel"
-import { TypeAnalysisDashboard } from "./type-analysis/type-analysis-dashboard"
-import { SalesWatchPreview } from "./sales-watch-preview"
 import dynamic from "next/dynamic"
 
 import { getIndustryGroupLabel } from "@/lib/industry-groups"
@@ -34,7 +28,16 @@ import type { UserTestIdEntry } from "@/lib/auth/model"
 import typeAnalysisSource from "@/data/type-analysis-source.json"
 import { typeAnalysisForYear, analysisRecordBelongsToYear } from "@/lib/type-analysis-year"
 
-const DocumentWorkspace = dynamic(() => import("./documents/document-workspace").then(module => module.DocumentWorkspace), { ssr: false })
+function MenuLoading() {
+  return <div role="status" className="px-3 py-4 text-sm text-slate-600">화면을 불러오는 중입니다.</div>
+}
+
+const PersonalDashboard = dynamic(() => import("./me/personal-dashboard").then(m => m.PersonalDashboard), { loading: MenuLoading })
+const AdminConsole = dynamic(() => import("./admin/admin-console").then(m => m.AdminConsole), { loading: MenuLoading })
+const ContractWorkbookPanel = dynamic(() => import("./contract-workbook-panel").then(m => m.ContractWorkbookPanel), { loading: MenuLoading })
+const TypeAnalysisDashboard = dynamic(() => import("./type-analysis/type-analysis-dashboard").then(m => m.TypeAnalysisDashboard), { loading: MenuLoading })
+const SalesWatchPreview = dynamic(() => import("./sales-watch-preview").then(m => m.SalesWatchPreview), { loading: MenuLoading })
+const DocumentWorkspace = dynamic(() => import("./documents/document-workspace").then(module => module.DocumentWorkspace), { ssr: false, loading: MenuLoading })
 
 type ViewKey =
   | "documents"
@@ -3546,7 +3549,6 @@ export function DashboardShell({
   headerActions?: React.ReactNode
   readOnly?: boolean
 }) {
-  const router = useRouter()
   const isAnnualReportView = ["manual-input", "weekly-report", "type-analysis"].includes(initialView)
   const readOnly = readOnlyProp || (isAnnualReportView && Boolean(initialData?.annual?.closedAt))
   const [data, setData] = useState<any>(initialData)
@@ -3599,6 +3601,7 @@ export function DashboardShell({
   const [presencePanelTab, setPresencePanelTab] = useState<"people" | "activity">("people")
   const [dailyActivities, setDailyActivities] = useState<Array<{ id: string; actorName: string; createdAt: string; success: boolean; label: string; detail?: string }>>([])
   const [activityScope, setActivityScope] = useState("own")
+  const [activityStatus, setActivityStatus] = useState<"loading" | "ready" | "error">("loading")
   const [manualPresenceStatus, setManualPresenceStatus] = useState<"away" | null>(null)
   const [manualDraft, setManualDraft] = useState<any>(() =>
     buildManualDraftFromWeekly(
@@ -3970,10 +3973,6 @@ export function DashboardShell({
   }
 
   useEffect(() => {
-    router.prefetch("/me")
-  }, [router])
-
-  useEffect(() => {
     if (typeof window === "undefined") return
     if (lastViewRestoredRef.current) return
     lastViewRestoredRef.current = true
@@ -3995,17 +3994,18 @@ export function DashboardShell({
   }, [view, collectionTab, initialData?.annual?.activeYear])
   const includedContracts = useMemo(() => contracts.filter((row: any) => row.includedInWeekly), [contracts])
   const typeAnalysisTotalContracts = data?.weeklyReport?.manualSummary?.totalContracts
+  const needsAnalysis = isContractsView || view === "type-analysis"
   const typeAnalysisConfirmedItems = useMemo(
-    () => confirmedForReportYear(pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet), Number(currentYear)),
-    [termination.sheets, selectedSheet, currentYear],
+    () => needsAnalysis ? confirmedForReportYear(pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet), Number(currentYear)) : [],
+    [needsAnalysis, termination.sheets, selectedSheet, currentYear],
   )
   const typeAnalysis = useMemo(
-    () => normalizeTypeAnalysisState(data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, Number(currentYear)),
-    [data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, currentYear],
+    () => needsAnalysis ? normalizeTypeAnalysisState(data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, Number(currentYear)) : null,
+    [needsAnalysis, data?.typeAnalysis, typeAnalysisTotalContracts, typeAnalysisConfirmedItems, currentYear],
   )
   const reflectedContractDuplicateRowIds = useMemo(
-    () => buildReflectedContractDuplicateRowIds(contracts, typeAnalysis),
-    [contracts, typeAnalysis],
+    () => isContractsView ? buildReflectedContractDuplicateRowIds(contracts, typeAnalysis) : new Set<string>(),
+    [isContractsView, contracts, typeAnalysis],
   )
   const typeAnalysisTerminationAudit = useMemo(
     () => buildTypeAnalysisTerminationAudit(typeAnalysisConfirmedItems, typeAnalysis?.terminationType?.records || []),
@@ -4060,7 +4060,6 @@ export function DashboardShell({
     if (!currentUser?.id) return
     let alive = true
     let heartbeatTimer: ReturnType<typeof setTimeout> | null = null
-    let snapshotTimer: ReturnType<typeof setTimeout> | null = null
 
     const markActivity = () => {
       if (manualPresenceStatus === "away") return
@@ -4087,24 +4086,6 @@ export function DashboardShell({
       }
     }
 
-    const fetchPresenceSnapshot = async () => {
-      if (document.visibilityState === "hidden") return
-      try {
-        const response = await fetch("/api/presence/snapshot", { cache: "no-store" })
-        if (alive && response.status === 401) {
-          logoutExpiredSession()
-          return
-        }
-        const payload = await response.json().catch(() => null)
-        if (!alive || !response.ok) return
-        setPresenceUsers(Array.isArray(payload?.presenceUsers) ? payload.presenceUsers : [])
-        setDailyActivities(Array.isArray(payload?.dailyActivities) ? payload.dailyActivities : [])
-        setActivityScope(payload?.activityScope === "all" ? "all" : "own")
-      } catch {
-        // Keep the last known presence state when a short polling request fails.
-      }
-    }
-
     const handleActivity = () => {
       markActivity()
     }
@@ -4113,7 +4094,6 @@ export function DashboardShell({
       if (document.visibilityState === "visible") {
         markActivity()
         void sendHeartbeat()
-        void fetchPresenceSnapshot()
       }
     }
 
@@ -4130,32 +4110,67 @@ export function DashboardShell({
       }, getPresenceHeartbeatIntervalMs())
     }
 
-    const scheduleSnapshot = () => {
-      if (!alive) return
-      snapshotTimer = setTimeout(() => {
-        if (!alive) return
-        if (document.visibilityState !== "hidden") void fetchPresenceSnapshot()
-        scheduleSnapshot()
-      }, getPresenceSnapshotIntervalMs())
-    }
-
     const activityEvents: Array<keyof WindowEventMap> = ["mousemove", "mousedown", "keydown", "scroll", "touchstart"]
     activityEvents.forEach((eventName) => window.addEventListener(eventName, handleActivity, { passive: true }))
     document.addEventListener("visibilitychange", handleVisibilityChange)
 
     void sendHeartbeat()
-    void fetchPresenceSnapshot()
     scheduleHeartbeat()
-    scheduleSnapshot()
 
     return () => {
       alive = false
       activityEvents.forEach((eventName) => window.removeEventListener(eventName, handleActivity))
       document.removeEventListener("visibilitychange", handleVisibilityChange)
       if (heartbeatTimer) clearTimeout(heartbeatTimer)
-      if (snapshotTimer) clearTimeout(snapshotTimer)
     }
   }, [currentUser?.id, manualPresenceStatus, view])
+
+  // Navigation changes the heartbeat, not the list of people or activity being viewed.
+  useEffect(() => {
+    if (!currentUser?.id) return
+    const showActivity = presencePanelTab === "activity"
+    if (showActivity) setActivityStatus("loading")
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let pending: AbortController | undefined
+    const refresh = async () => {
+      if (disposed || pending || document.hidden) return
+      clearTimeout(timer)
+      const controller = new AbortController()
+      pending = controller
+      const timeout = setTimeout(() => controller.abort(), 15000)
+      try {
+        const url = showActivity ? "/api/presence/snapshot" : "/api/presence/snapshot?list=people"
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal })
+        if (disposed) return
+        if (response.status === 401) return logoutExpiredSession()
+        if (!response.ok) throw new Error("접속 현황 조회 실패")
+        const payload = await response.json()
+        if (disposed) return
+        const people = Array.isArray(payload?.presenceUsers) ? payload.presenceUsers : []
+        setPresenceUsers(previous => JSON.stringify(previous) === JSON.stringify(people) ? previous : people)
+        if (showActivity) {
+          setDailyActivities(Array.isArray(payload?.dailyActivities) ? payload.dailyActivities : [])
+          setActivityScope(payload?.activityScope === "all" ? "all" : "own")
+          setActivityStatus("ready")
+        }
+      } catch {
+        if (!disposed && showActivity) setActivityStatus("error")
+      } finally {
+        clearTimeout(timeout)
+        pending = undefined
+        if (!disposed) timer = setTimeout(refresh, getPresenceSnapshotIntervalMs())
+      }
+    }
+    document.addEventListener("visibilitychange", refresh)
+    void refresh()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+      pending?.abort()
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [currentUser?.id, manualPresenceStatus, presencePanelTab])
 
   function logoutExpiredSession() {
     if (expiredSessionRef.current) return
@@ -4242,27 +4257,31 @@ export function DashboardShell({
     return nextSummary
   }
   const contractStatusOptions = useMemo(() => {
+    if (!isContractsView) return []
     const values = new Set<string>()
     contracts.forEach((row: any) => {
       if (row?.documentStatus) values.add(String(row.documentStatus))
     })
     return ["all", ...Array.from(values)]
-  }, [contracts])
+  }, [contracts, isContractsView])
   const contractReplacementOptions = useMemo(() => {
+    if (!isContractsView) return []
     const values = new Set<string>()
     contracts.forEach((row: any) => {
       if (row?.replacementType) values.add(String(row.replacementType))
     })
     return ["all", ...Array.from(values)]
-  }, [contracts])
+  }, [contracts, isContractsView])
   const contractMonthOptions = useMemo(() => {
+    if (!isContractsView) return []
     const values = new Set<string>()
     contracts.forEach((row: any) => {
       if (row?.contractMonth) values.add(String(row.contractMonth))
     })
     return ["all", ...Array.from(values).sort((a, b) => parseContractMonthKey(b) - parseContractMonthKey(a))]
-  }, [contracts])
+  }, [contracts, isContractsView])
   const filteredContracts = useMemo(() => {
+    if (!isContractsView) return []
     const rawQuery = contractQuery.trim()
     const query = rawQuery.toLowerCase()
     const identifierQuery = normalizeSearchIdentifier(rawQuery)
@@ -4275,7 +4294,7 @@ export function DashboardShell({
         .filter(Boolean)
         .some((value) => matchesSearchQuery(value, query, identifierQuery))
     })
-  }, [contracts, contractQuery, contractStatusFilter, contractReplacementFilter, contractMonthFilter])
+  }, [contracts, contractQuery, contractStatusFilter, contractReplacementFilter, contractMonthFilter, isContractsView])
   const sortedContracts = useMemo(
     () => sortContractsByKey(filteredContracts, contractSort.key, contractSort.dir),
     [filteredContracts, contractSort],
@@ -8295,7 +8314,10 @@ export function DashboardShell({
     [manualDisplayDraft.terminationOverviewRows, legacyReasons],
   )
   const reportIndustryColumns = [...reportIndustryColumnsStatic]
-  const reportIndustryRows = buildWeeklyIndustryOverviewRows(weeklyReport.weeklyIndustryOverviewRows || [])
+  const reportIndustryRows = useMemo(
+    () => buildWeeklyIndustryOverviewRows(weeklyReport.weeklyIndustryOverviewRows || []),
+    [weeklyReport.weeklyIndustryOverviewRows],
+  )
   const currentMenuUpdatedAt = data?.ui?.menuUpdatedAt?.[view]
   const currentViewDirty = Boolean(dirtyViews[view])
   const hasUnsavedChanges = Object.values(dirtyViews).some(Boolean)
@@ -8323,8 +8345,9 @@ export function DashboardShell({
         ? "bg-rose-600 text-white shadow-[0_8px_18px_rgba(225,29,72,0.18)] hover:bg-rose-700"
         : "bg-blue-600 text-white shadow-[0_8px_18px_rgba(37,99,235,0.2)] hover:bg-blue-700"
 
+  const showManualSections = view === "manual-input"
   const manualRevenueSection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
@@ -8463,6 +8486,7 @@ export function DashboardShell({
       </div>
     ),
     [
+      showManualSections,
       manualRevenueHeaderText,
       manualRevenueSubtitleOne,
       manualRevenueSubtitleTwo,
@@ -8478,7 +8502,7 @@ export function DashboardShell({
   )
 
   const manualSummaryMatrixSection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="space-y-3">
         {manualSummaryMatrixRows.map((section) => (
           <div key={section.title} className="overflow-hidden rounded-2xl border border-slate-200">
@@ -8537,11 +8561,11 @@ export function DashboardShell({
         ))}
       </div>
     ),
-    [manualSummary],
+    [showManualSections, manualSummary],
   )
 
   const manualGoalSection = useMemo(
-    () => (
+    () => showManualSections && (
       <ManualGoalInputTable
         currentYear={currentYear}
         rows={manualDisplayDraft.goalRows || []}
@@ -8549,11 +8573,11 @@ export function DashboardShell({
         onDirty={markManualInputDirty}
       />
     ),
-    [currentYear, manualDisplayDraft.goalRows],
+    [showManualSections, currentYear, manualDisplayDraft.goalRows],
   )
 
   const manualPaidOptionSection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
         <table className={tableClass}>
           <thead>
@@ -8598,11 +8622,11 @@ export function DashboardShell({
         </table>
       </div>
     ),
-    [manualPaidOptionColumns, paidOptionDisplayImportStatus, reloadPaidOptionInfo],
+    [showManualSections, manualPaidOptionColumns, paidOptionDisplayImportStatus, reloadPaidOptionInfo],
   )
 
   const manualTerminationOverviewSection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
         {!legacyReasons && <WeeklyTerminationWarning rows={manualTerminationOverviewRows} />}
         <table className={tableClass}>
@@ -8665,11 +8689,11 @@ export function DashboardShell({
         </table>
       </div>
     ),
-    [currentYear, displayBaseDate, manualTerminationOverviewRows],
+    [showManualSections, currentYear, displayBaseDate, manualTerminationOverviewRows],
   )
 
   const manualWeeklyIndustrySection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
         <table className={tableClass}>
           <colgroup>
@@ -8724,11 +8748,11 @@ export function DashboardShell({
         </table>
       </div>
     ),
-    [displayBaseDate, manualDisplayDraft.weeklyIndustryOverviewRows],
+    [showManualSections, displayBaseDate, manualDisplayDraft.weeklyIndustryOverviewRows],
   )
 
   const manualAdditionalSalesSection = useMemo(
-    () => (
+    () => showManualSections && (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
         <div className="overflow-x-auto">
           <table className={`${tableClass} ${Number(currentYear) >= 2027 ? "min-w-[1040px]" : "min-w-[760px]"}`}>
@@ -8815,7 +8839,7 @@ export function DashboardShell({
         </div>
       </div>
     ),
-    [manualDisplayDraft.additionalSales, currentYear],
+    [showManualSections, manualDisplayDraft.additionalSales, currentYear],
   )
 
   return (
@@ -9371,7 +9395,11 @@ export function DashboardShell({
                     </div>
                   </div>
                 </div>
-                </> : <>
+                </> : activityStatus !== "ready" ? (
+                  <p role="status" className="py-5 text-center text-xs text-slate-600">
+                    {activityStatus === "loading" ? "활동 내역 조회 중…" : "활동 내역을 불러오지 못했습니다."}
+                  </p>
+                ) : <>
                   <div className="mb-2 text-[11px] font-semibold text-slate-500">오늘 · {activityScope === "all" ? "전체 활동" : "내 활동"} · 최근 {dailyActivities.length}건</div>
                   {dailyActivities.length ? dailyActivities.map(activity => (
                     <div key={activity.id} className="border-b border-slate-100 py-2 last:border-0">
@@ -9391,7 +9419,7 @@ export function DashboardShell({
         </aside>
 
         <main className="min-w-0 flex-1 px-3 py-3 sm:px-4 sm:py-4 lg:px-5 lg:py-5">
-          <div className={`${cardClass} dashboard-header ${view === "daily-report" ? "mb-3 px-5 py-3" : "mb-5 px-5 py-4"} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}>
+          <div className="dashboard-header mb-3 flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -9401,7 +9429,7 @@ export function DashboardShell({
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <h1 className={`${view === "daily-report" ? "text-[18px]" : "text-[20px]"} font-black tracking-[-0.04em] text-slate-950`}>{viewTitles[view]}</h1>
+              <h1 className="break-keep text-[18px] font-bold text-slate-950">{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
               {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={canChangeAnnualReport} onYearChange={onReportYearChange} />)}
