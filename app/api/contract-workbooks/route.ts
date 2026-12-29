@@ -6,7 +6,7 @@ import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { archiveKinds, WorkbookRowError, parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
 import { auditList, failedBatch, listNames, type AuditLine, type AuditMeta } from "@/lib/workbook-audit"
-import { workbookPreviewLists, archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
+import { workbookPreviewLists, archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, matchesWorkbookCodes, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
 import { commitContractUpload, recordWorkbookFailure, readContractUploadSnapshots, readContractUploadState } from "@/lib/shared-db-store"
 
@@ -229,6 +229,9 @@ export async function POST(request: Request) {
     const requested = cancelled.size + cancelledHolds.size
     if (requested && !canRemove) return fail("삭제 권한이 필요합니다.", 403)
     if (requested !== removals.length) return fail("삭제 후보가 변경됐습니다. 다시 확인해주세요.", 409)
+    if (mode === "commit" && removals.length !== candidates.length) {
+      return fail("엑셀에 없는 항목의 제거 확인이 필요합니다. 새로고침 후 다시 검토해주세요.", 409)
+    }
     if (removals.length) plan.snapshot.cancellations = removals
     if (pending) {
       const changes = planPendingLists(current.state.termination as Record<string, any>, upload, id, cancelled, cancelledHolds)
@@ -252,6 +255,9 @@ export async function POST(request: Request) {
         ...result, lists: workbookPreviewLists(lines), candidates, canRemove })
       if (conflicts.length) return fail("충돌 항목을 먼저 확인해주세요.", 409)
       if (moved.size && !canRemove) return fail("청구보류에서 해지로 이동하려면 삭제 권한이 필요합니다.", 403)
+      if (skipped.length || !matchesWorkbookCodes(upload, { termination: next.items, hold: next.holdItems })) {
+        return fail("해지·청구보류 고객번호가 엑셀과 일치하지 않아 반영하지 않았습니다.", 409)
+      }
       if (adjustments.length && form?.get("reviewedAdjustments") !== revision) {
         return fail("회사명 정정과 해지 이동 내역을 미리보기에서 확인해주세요.", 409)
       }
@@ -274,6 +280,9 @@ export async function POST(request: Request) {
       comparison: report.comparison, lists: workbookPreviewLists(lines), revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return fail("미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요.", 409)
     if (plan.summary.conflicts.length) return fail("서로 다른 회사의 같은 고객번호를 먼저 확인해주세요.", 409)
+    if (!matchesWorkbookCodes(upload, { contracts: plan.contracts })) {
+      return fail("신규계약 고객번호가 엑셀과 일치하지 않아 반영하지 않았습니다.", 409)
+    }
     const changed = plan.summary.added + plan.summary.updated + removals.length > 0
     const selected = new Set(form?.getAll("carryover").map(String))
     const carryRows = carryovers.filter(row => selected.has(row.code))

@@ -22,7 +22,7 @@ function load(name) {
 }
 const { parseContractWorkbook } = load('contract-workbook')
 const { planPendingLists, removeArchiveSheet } = load('contract-snapshot-plan')
-const { missingWorkbookRows } = load('contract-snapshot-plan')
+const { missingWorkbookRows, matchesWorkbookCodes } = load('contract-snapshot-plan')
 const { buildWorksheetsXlsx } = load('contract-activity-xlsx')
 const { auditList, workbookViews, failedBatch } = load('workbook-audit')
 const { buildContractSnapshotPlan, getCarryoverCandidates, appendCarryovers, replaceArchiveSnapshot, getCarryoverCorrections, buildCarryoverCorrection } = load('contract-snapshot-plan')
@@ -34,6 +34,19 @@ const row = (code, fields = {}) => ({
 })
 
 const { inspectWorkbook, filterCrmCompanyFlags } = load('workbook-review')
+
+test('Excel reconciliation requires the exact active customer IDs per supplied list', () => {
+  const upload = {termination:[row('A1')],hold:[row('B1'),row('B2')]}
+  const termination = [{customerId:'A1'}]
+  const hold = [{customerId:'b2'},{customerId:'B1'}]
+  assert.ok(matchesWorkbookCodes(upload,{termination,hold}))
+  assert.ok(!matchesWorkbookCodes(upload,{termination,hold:[...hold,{customerId:'OLD'}]}))
+  assert.ok(!matchesWorkbookCodes(upload,{termination,hold:[hold[0],hold[0]]}))
+  assert.ok(!matchesWorkbookCodes(upload,{termination,hold:[hold[0],termination[0]]}))
+  assert.ok(matchesWorkbookCodes({termination:upload.termination},{termination,hold}))
+  assert.ok(matchesWorkbookCodes({contracts:[row('A1')]},{contracts:[{idCode:'a1'}]}))
+  assert.ok(!matchesWorkbookCodes({contracts:[row('A1')]},{contracts:[{idCode:'A2'}]}))
+})
 
 test('CRM spellings clear only exact company alerts, preserving review coverage and other fields', () => {
   const rows = Array.from({length:32}, (_,i) => ({company:i < 4 ? '가상생명보험' : i < 9 ? 'ABC증권' : '가상생명보헙'}))

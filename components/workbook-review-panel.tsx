@@ -77,15 +77,21 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
   const { lists = [], review, candidates = [], summary, snapshot, carryovers } = preview
   const { adjustments = [], conflicts } = summary
   const ai = useWorkbookReview(review)
-  const [tab, setTab] = useState(conflicts.length ? "checks" : "changes")
+  const [chosenTab, setTab] = useState<string>()
   const [filter, setFilter] = useState("")
-  const [selected, setSelected] = useState<string[]>([])
   const [carry, setCarry] = useState<string[]>([])
-  const [confirm, setConfirm] = useState<"all" | "manual" | null>(null)
+  const [confirm, setConfirm] = useState(false)
   const [accepted, setAccepted] = useState(false)
-  const bulk = confirm === "all"
-  const removals = candidates.filter(row => bulk || selected.includes(rowKey(row)))
-  const total = (kind: ArchiveKind, after: number) => after - removals.filter(r => r.kind === kind).length
+  if (ai.waiting) return <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 py-4 text-center">
+    <div role="status" className="flex flex-col items-center gap-2">
+      <LoaderCircle aria-hidden="true" size={32} className="mb-2 animate-spin text-emerald-700 motion-reduce:animate-none"/>
+      <strong className="text-lg text-slate-900">AI 검수 중</strong>
+      <p className="text-sm text-slate-600">기본 검수 {review?.rows}건 완료 · AI 검수 대상 {review?.targets.length}건</p>
+      <p className="text-sm text-slate-600">검수가 끝나면 결과가 자동으로 표시됩니다.</p>
+    </div>
+    <button type="button" className={secondary} disabled={busy} onClick={onCancel}>미리보기 취소</button>
+  </div>
+  const total = (kind: ArchiveKind, after: number) => after - candidates.filter(r => r.kind === kind).length
   const changes = lists.flatMap(l => l.details.map(d => ({ ...d, list: l.name })))
   const visible = filter ? changes.filter(row => row.label === filter) : changes
   const skipped = lists.reduce((n, l) => n + l.skipped, 0)
@@ -93,9 +99,9 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
     : conflicts.length ? "충돌 " + conflicts.length + "건 · 원장 수정 필요"
     : !preview.canRemove && adjustments.some(r => r.move) ? "해지 이동 권한이 없습니다."
     : saving ? "저장 완료 후 반영할 수 있습니다." : ""
-  const bulkReason = !preview.canRemove && candidates.length ? "전체 제거 권한 없음"
-    : skipped || lists.some(l => l.after - candidates.filter(c => c.kind === l.kind).length !== snapshot.counts[l.kind])
-      ? "원장과 일치하지 않는 항목이 있어 개별 검토가 필요합니다." : ""
+  const bulkReason = !preview.canRemove && candidates.length ? "엑셀에서 빠진 건을 제거하려면 삭제 권한이 필요합니다."
+    : skipped || lists.some(l => total(l.kind, l.after) !== snapshot.counts[l.kind])
+      ? "엑셀과 일치하지 않는 항목이 있습니다. 원장을 확인한 뒤 다시 올려주세요." : ""
   const flagged = ai.flags.flatMap(({ index, field }) => {
     const row = review?.targets[index]
     if (!row) return []
@@ -111,11 +117,11 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
     ...(carryovers.length ? [["carry", "유형분석 이월", carryovers.length]] : []),
     ["history", "직전 파일 비교", null],
   ] as const
-  const critical = !!(removals.length || adjustments.length)
-  const resultLabel = !candidates.length ? "반영 후" : bulk || selected.length === candidates.length ? "일괄 반영 후" : "개별 반영 후"
+  const tab = chosenTab ?? (conflicts.length || findings.length ? "checks" : "changes")
+  const critical = !!(candidates.length || adjustments.length)
   const preserved = !summary.counts ? "기존 권유자·빈칸 유지" : lists.length === 1
     ? (lists[0].kind === "hold" ? "해지" : "청구보류") + " 미포함 · 기존 목록 유지" : "해지확정 유지"
-  const disabled = busy || !!blocked
+  const disabled = busy || !!blocked || !!bulkReason
   const status = review ? ai.status : "검수 결과 없음"
   return <div className="flex min-h-0 flex-1 flex-col text-sm text-slate-900">
     <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
@@ -126,14 +132,14 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
         </div>
         <button type="button" disabled={busy} onClick={onCancel} className="min-h-9 text-slate-600 underline underline-offset-4">파일 변경</button>
         <span role="status" className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 sm:ml-auto">
-          {ai.waiting ? <LoaderCircle size={15} className="animate-spin"/> : <ClipboardCheck size={15}/>}
+          <ClipboardCheck size={15}/>
           {review && "기본 검수 " + review.rows + "건 · "}{status}
         </span>
       </div>
       <div className="mx-4 overflow-x-auto rounded-md border border-slate-200 sm:mx-6">
         <table aria-label="대시보드 예상 건수" className="w-full min-w-[550px] text-center tabular-nums">
           <thead className="bg-slate-50 text-xs text-slate-600">
-            <tr>{["목록","현재","엑셀","추가","수정","이동","제거",resultLabel].map(label =>
+            <tr>{["목록","현재","엑셀","추가","수정","이동","제거","반영 후"].map(label =>
               <th key={label} className="px-2 py-2 font-medium">{label}</th>)}</tr>
           </thead>
           <tbody>{lists.map(l => {
@@ -177,23 +183,16 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
                 </div>) : d.detail}</div>
             </li>)}</ul>
         </>}
-        {tab === "missing" && <fieldset disabled={busy || !preview.canRemove}>
+        {tab === "missing" && <section>
           {!candidates.length ? <p>엑셀에서 빠진 건이 없습니다.</p> : <>
-            <label className="flex min-h-11 items-center gap-3 bg-rose-50 px-3 font-semibold text-rose-900">
-              <input className={check} type="checkbox" checked={selected.length === candidates.length}
-                ref={el => { if (el) el.indeterminate = selected.length > 0 && selected.length < candidates.length }}
-                onChange={event => setSelected(event.target.checked ? candidates.map(rowKey) : [])}/>
-              {preview.canRemove ? "전체 제거 선택" : "삭제 권한 없음"} · 선택 {selected.length} / {candidates.length}
-            </label>
-            {candidates.map(row => <label key={rowKey(row)} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-2 hover:bg-slate-50">
-              <input className={check} type="checkbox" checked={selected.includes(rowKey(row))}
-                onChange={() => setSelected(prev => toggle(prev, rowKey(row)))}/>
+            <p className="bg-rose-50 px-3 py-2 font-semibold text-rose-900">엑셀 기준 반영 시 아래 {candidates.length}건이 현재 목록에서 제거됩니다.</p>
+            {candidates.map(row => <div key={rowKey(row)} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-2 hover:bg-slate-50">
               {names[row.kind]} <b className="font-mono">{row.code}</b> <strong>{row.company}</strong>
               <span className="text-slate-600">{row.department} · {row.owner}</span>
-              {selected.includes(rowKey(row)) && <b className="ml-auto text-rose-700">제거 예정</b>}
-            </label>)}
+              <b className="ml-auto text-rose-700">제거 예정</b>
+            </div>)}
           </>}
-        </fieldset>}
+        </section>}
         {tab === "checks" && <>
           {!!conflicts.length && <p className="py-2 font-semibold text-rose-800">충돌 · {conflicts.join(", ")}</p>}
           {review && review.eligible > review.targets.length && <p className="py-2">AI 우선 검수 {review.targets.length} / {review.eligible}건</p>}
@@ -224,16 +223,13 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
           : preserved}
       </div>
       <button type="button" className={secondary} disabled={busy} onClick={onCancel}>취소</button>
-      {(!!candidates.length || !!bulkReason) && <button type="button" className={secondary} disabled={disabled} onClick={() => setConfirm("manual")}>
-        {selected.length ? "선택 " + selected.length + "건 제거 후 반영" : candidates.length ? "빠진 건 유지하고 반영" : "반영 가능 건 검토"}
-      </button>}
-      <button type="button" className={primary} disabled={disabled || !!bulkReason} onClick={() => setConfirm("all")}>
+      <button type="button" className={primary} disabled={disabled} onClick={() => setConfirm(true)}>
         <FileSpreadsheet size={16}/>엑셀 기준 일괄 반영
       </button>
     </footer>
-    <Dialog open={!!confirm} onOpenChange={open => { if (!open) { setConfirm(null); setAccepted(false) } }}>
+    <Dialog open={confirm} onOpenChange={open => { if (!open) { setConfirm(false); setAccepted(false) } }}>
       <DialogContent className="flex max-h-[90dvh] flex-col bg-white sm:max-w-xl">
-        <DialogTitle>{bulk ? "엑셀 기준 일괄 반영" : "변경 사항 반영"}</DialogTitle>
+        <DialogTitle>엑셀 기준 일괄 반영</DialogTitle>
         <DialogDescription className="break-all">{filename}</DialogDescription>
         <div className="min-h-0 space-y-3 overflow-auto text-sm [overflow-wrap:anywhere]">
           {lists.map(l => <div key={l.kind} className="flex flex-wrap items-center gap-2 border-b pb-2">
@@ -245,8 +241,8 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
             <b className="text-blue-800">{row.move ? "청구보류 → 해지" : "회사명 정정"}</b> {row.code} · {row.previousCompany !== row.company && row.previousCompany + " → "}{row.company}
           </li>)}</ul>}
           {!!candidates.length && <div className="rounded-md bg-rose-50 p-3 text-rose-900">
-            <b>엑셀에 없는 {candidates.length}건 중 제거 {removals.length} · 유지 {candidates.length - removals.length}</b>
-            {removals.map(row => <div key={rowKey(row)} className="mt-1">{names[row.kind]} · {row.code} · {row.company} {row.department}</div>)}
+            <b>엑셀에 없는 {candidates.length}건 제거 예정</b>
+            {candidates.map(row => <div key={rowKey(row)} className="mt-1">{names[row.kind]} · {row.code} · {row.company} {row.department}</div>)}
           </div>}
           {!!carry.length && <p>유형분석 별도 이월 {carry.length}건 · {carry.join(", ")}</p>}
           <p className="text-slate-600">{preserved}</p>
@@ -254,12 +250,12 @@ export function WorkbookReviewPanel({ preview, filename, busy, saving, onCancel,
         </div>
         {critical && <label className="flex min-h-10 items-center gap-2 text-sm font-semibold">
           <input type="checkbox" className={check} checked={accepted} onChange={e => setAccepted(e.target.checked)}/>
-          {removals.length ? "제거 " + removals.length + "건을 포함한 " : ""}변경 내역을 확인했습니다.
+          {candidates.length ? "제거 " + candidates.length + "건을 포함한 " : ""}변경 내역을 확인했습니다.
         </label>}
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" className={secondary} disabled={busy} onClick={() => { setConfirm(null); setAccepted(false) }}>돌아가기</button>
-          <button type="button" className={primary} disabled={disabled || (critical && !accepted) || (bulk && !!bulkReason)}
-            onClick={() => onConfirm({ removals, carry })}>
+          <button type="button" className={secondary} disabled={busy} onClick={() => { setConfirm(false); setAccepted(false) }}>돌아가기</button>
+          <button type="button" className={primary} disabled={disabled || (critical && !accepted)}
+            onClick={() => onConfirm({ removals: candidates, carry })}>
             {busy ? "저장 중…" : "반영 및 스냅샷 저장"}
           </button>
         </div>

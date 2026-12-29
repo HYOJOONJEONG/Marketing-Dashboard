@@ -123,6 +123,18 @@ export function missingWorkbookRows(state: Record<string, any>, upload: ImportSh
     missingSheetRows(state, upload, kind))
 }
 
+// Only supplied ledgers are authoritative. Never infer a deletion from an absent sheet.
+export function matchesWorkbookCodes(upload: ImportSheets, active: Partial<Record<ArchiveKind, unknown>>) {
+  return archiveKinds.every(kind => {
+    const incoming = upload[kind]
+    if (!incoming?.length) return true
+    const remaining = new Set(incoming.map(row => contractCode(row.code)))
+    const rows = list(active[kind])
+    return !remaining.has("") && rows.length === incoming.length && remaining.size === rows.length &&
+      rows.every(row => remaining.delete(contractCode(kind === "contracts" ? row.idCode || row.customerId : row.customerId || row.idCode)))
+  })
+}
+
 function missingSheetRows(state: Record<string, any>, upload: ImportSheets, kind: ArchiveKind) {
   const pending = kind !== "contracts"
   const incoming = upload[kind]
