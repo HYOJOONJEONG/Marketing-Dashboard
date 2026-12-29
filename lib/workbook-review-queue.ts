@@ -13,9 +13,9 @@ export async function previewReview(actor: string, ...args: Parameters<typeof in
     const queued = run(`
       if redis.call('EXISTS', KEYS[2]) == 0 or redis.call('ZCARD',KEYS[1]) >= 32 then return nil end
       redis.call('HSET',KEYS[3],'actor',ARGV[1],'rows',ARGV[2],'size',ARGV[3],'pendingList',ARGV[4])
-      redis.call('EXPIRE',KEYS[3],150)
+      redis.call('EXPIRE',KEYS[3],360)
       redis.call('ZADD',KEYS[1],ARGV[5],ARGV[6])
-      redis.call('EXPIRE',KEYS[1],160)
+      redis.call('EXPIRE',KEYS[1],370)
       return 'ok'`, id, [actor, JSON.stringify(input), String(input.length), args[0].contracts ? "0" : "1", String(Date.now()), id])
     if (await Promise.race([queued.catch(() => null), new Promise<null>(resolve => setTimeout(resolve, 1200, null))])) {
       review.ticket = id
@@ -42,6 +42,16 @@ export async function claimReview() {
     redis.call('ZADD',KEYS[1],tonumber(ARGV[2])+85000,ARGV[1])
     return rows`, id, [id, now, token])
   return rows ? { id, token, payload: { kind: "workbook-review-v1", rows: JSON.parse(rows) } } : null
+}
+
+// Renew only the active claim, without extending the lifetime of the review data.
+export async function renewReview(id: string, token: string) {
+  if (!uuid(id) || !uuid(token)) return false
+  return !!await run(`
+    if redis.call('HGET',KEYS[3],'token') ~= ARGV[2] then return nil end
+    redis.call('SET',KEYS[2],'1','EX',45)
+    redis.call('ZADD',KEYS[1],ARGV[3],ARGV[1])
+    return 'ok'`, id, [id, token, String(Date.now() + 85000)])
 }
 
 export async function finishReview(id: string, token: string, result: ReviewResult) {

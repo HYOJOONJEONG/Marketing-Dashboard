@@ -1,5 +1,5 @@
 import {claim,finish} from "@/lib/sales-watch-queue"
-import { claimReview, finishReview } from "@/lib/workbook-review-queue"
+import { claimReview, finishReview, renewReview } from "@/lib/workbook-review-queue"
 import {createHash,timingSafeEqual} from "node:crypto"
 export async function POST(req:Request){
   const key=process.env.SW_WORKER_KEY
@@ -7,6 +7,10 @@ export async function POST(req:Request){
   if(!key || key.length<32 || !timingSafeEqual(hash(req.headers.get("authorization")||""),hash("Bearer "+key)))return new Response(null,{status:403})
   try {
     const b=await req.json()
+    if (b.op === "review-claim") return Response.json(await claimReview())
+    if (b.op === "review-renew") {
+      return Response.json(null, { status: await renewReview(b.id, b.token) ? 200 : 409 })
+    }
     if (b.op === "claim") {
       const review = b.workbookReview === true ? await claimReview().catch(() => null) : null
       return Response.json(review ?? await claim())

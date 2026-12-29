@@ -18,7 +18,7 @@ export function useWorkbookReview(review?: PreviewReview) {
       controller.abort()
       clearTimeout(timer)
       setAnswer({ ticket })
-    }, 105000)
+    }, 320000)
     async function poll(id: string) {
       try {
         const response = await fetch("/api/contract-workbooks?review=" + encodeURIComponent(id),
