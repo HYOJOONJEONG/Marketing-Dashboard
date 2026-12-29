@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
-import { BillingHoldCount, summarizeTerminationReasons, useWeeklyM365 } from "./weekly-summary"
+import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
+import { analysisReasons, classifyTermination, summarizeTerminationReasons, terminationCounts, terminationReasons, terminationWarning, weeklyTerminationCounts } from "@/lib/termination-reasons"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
@@ -1171,6 +1172,7 @@ function applyOptionDashboardPayloadToPaidOptionColumns(columns: any[], payload:
 
 function buildTerminationOverviewRows(rows: any[]) {
   return (Array.isArray(rows) && rows.length ? rows : weeklyTerminationOverviewRows).map((row: any, index: number) => ({
+    ...(row?.otherCount != null ? { otherCount: row.otherCount } : {}),
     label: sanitizeSummaryText(row?.label, weeklyTerminationOverviewRows[index]?.label || `행 ${index + 1}`),
     values: Array.from({ length: reportTerminationColumnsStatic.length }, (_, valueIndex) =>
       sanitizeCellValue(row?.values?.[valueIndex], weeklyTerminationOverviewRows[index]?.values?.[valueIndex] || ""),
@@ -1192,20 +1194,6 @@ function buildWeeklyIndustryOverviewRows(rows: any[]) {
 const reportTerminationColumnsStatic = ["계약만료", "비용절감", "퇴사", "조직개편", "휴직,장기출장", "합병매각", "활용도 저조", "타사대체", "비용미납", "합계"] as const
 const reportIndustryColumnsStatic = ["국내증권", "국내은행", "외국계", "자산운용", "보험사", "일반기업", "공사/정부", "연기금", "기타금융", "합계"] as const
 
-const terminationReasonAlias: Record<string, string> = {
-  "사용자퇴사": "퇴사",
-  "사용자이동퇴사": "퇴사",
-  "휴직/장기출장": "휴직,장기출장",
-  "휴직·장기출장": "휴직,장기출장",
-  "휴직,장기출장": "휴직,장기출장",
-  "활용지조": "활용도 저조",
-  "활용저조": "활용도 저조",
-  "활용저하": "활용도 저조",
-  "타사교체": "타사대체",
-  "타사대체": "타사대체",
-  "타사 대체": "타사대체",
-}
-
 function parseLooseNumber(value: unknown) {
   const cleaned = String(value ?? "").replace(/[^\d.-]/g, "")
   if (!cleaned) return 0
@@ -1221,34 +1209,6 @@ async function fetchNoStoreWithTimeout(url: string, timeoutMs = 12000) {
   } finally {
     if (timeout) window.clearTimeout(timeout)
   }
-}
-
-function normalizeTerminationReason(reason: unknown) {
-  const raw = String(reason ?? "").trim()
-  if (!raw) return ""
-  const withoutDetail = raw.replace(/^기타\((.+)\)$/g, "기타")
-  const compact = withoutDetail.replace(/\s+/g, "").replace(/\//g, ",")
-  if (terminationReasonAlias[compact]) return terminationReasonAlias[compact]
-  if ((reportTerminationColumnsStatic as readonly string[]).includes(compact as any)) return compact
-  if (compact.includes("휴직") && compact.includes("장기출장")) return "휴직,장기출장"
-  if (compact.includes("타사")) return "타사대체"
-  if (compact.includes("활용")) return "활용도 저조"
-  return ""
-}
-
-function buildTerminationWeeklyCounts(items: any[]) {
-  const sourceItems = Array.isArray(items) ? items : []
-  const columns = reportTerminationColumnsStatic.slice(0, -1)
-  const indexMap = new Map<string, number>(columns.map((column, index) => [column, index]))
-  const counts = Array.from({ length: columns.length }, () => 0)
-  sourceItems.forEach((item: any) => {
-    const reason = normalizeTerminationReason(item?.reason)
-    const index = reason ? indexMap.get(reason) : undefined
-    if (index == null) return
-    counts[index] += 1
-  })
-  const total = sourceItems.length
-  return [...counts.map((value) => String(value)), String(total)]
 }
 
 function buildTerminationRatioValues(values: string[]) {
@@ -1279,7 +1239,7 @@ function buildTerminationOverviewRowsWithComputedTotals(rows: any[]) {
     )
     if (!String(values[reportTerminationColumnsStatic.length - 1] ?? "").trim()) {
       values[reportTerminationColumnsStatic.length - 1] = computeTerminationRowTotal(
-        values.slice(0, reportTerminationColumnsStatic.length - 1),
+        [...values.slice(0, reportTerminationColumnsStatic.length - 1), row.otherCount ?? ""],
       )
     }
     return { ...row, values }
@@ -1293,6 +1253,30 @@ function buildTerminationOverviewRowsWithComputedTotals(rows: any[]) {
     }
   }
   return normalizedRows
+}
+
+function confirmedForReportYear(rows: any[], year: number) {
+  if (year === 2026) return rows
+  return rows.filter(row => analysisRecordBelongsToYear({ date: row.reflectedDate || row.terminationDate }, year))
+}
+
+function displayedTerminationRows(rows: any[], legacy: boolean) {
+  const stored = buildTerminationOverviewRowsWithComputedTotals(rows)
+  if (legacy) return stored
+  const cumulative = stored.find(row => row.label === "누적")
+  const total = parseLooseNumber(cumulative?.values.at(-1))
+  const ratio = total ? Math.round(parseLooseNumber(cumulative?.otherCount) * 100 / total) : 0
+  return stored.map(row => ({
+    ...row,
+    values: [...row.values.slice(0, -1), row.label === "비율" ? `${ratio}%` : String(row.otherCount ?? 0), row.values.at(-1) ?? ""],
+  }))
+}
+
+function WeeklyTerminationWarning({ rows }: { rows: { label: string; values: string[] }[] }) {
+  const messages = rows.filter(row => row.label !== "비율").map(({ label, values }) =>
+    terminationWarning(`${label} 해지`, parseLooseNumber(values.at(-1)), values.slice(0, -1).map(parseLooseNumber)),
+  ).filter(Boolean)
+  return messages.length ? <div role="alert" className="bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900">{messages.join(" ")}</div> : null
 }
 
 function computeIndustryRowTotal(values: any[]) {
@@ -1749,7 +1733,7 @@ function getTypeAnalysisTerminationCompareKey(record: any) {
 function buildTypeAnalysisTerminationRecordFromConfirmed(item: any, sourceRecord: any, index: number) {
   const base = sourceRecord ? { ...sourceRecord } : {}
   const companyName = String(base.companyName || item?.companyName || "").trim()
-  const reason = normalizeTypeAnalysisTerminationReason(base.reason || item?.reason)
+  const reason = legacyTerminationReason(base.reason || item?.reason)
   const group = normalizeTypeAnalysisIndustryGroup(base.group || base.industry || item?.industry, companyName)
   const areaGroup = normalizeTypeAnalysisRecordAreaGroup(
     {
@@ -1831,7 +1815,7 @@ function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride
       ? buildTypeAnalysisNewReplacementState(state?.newReplacement || {}, newRecords, state?.newReplacement?.asOf || asOf)
       : state?.newReplacement,
     terminationType: annual || terminationRecords.length
-      ? buildTypeAnalysisTerminationState(state?.terminationType || {}, terminationRecords, state?.terminationType?.asOf || asOf)
+      ? buildTypeAnalysisTerminationState(state?.terminationType || {}, terminationRecords, state?.terminationType?.asOf || asOf, !annual)
       : state?.terminationType,
     areaNetGrowth: buildTypeAnalysisAreaNetGrowthState(
       state?.areaNetGrowth || {},
@@ -1839,6 +1823,7 @@ function normalizeTypeAnalysisAreaAssignments(state: any, totalContractsOverride
       terminationRecords,
       asOf,
       totalContractsOverride,
+      !annual,
     ),
     personalPerformance: buildTypeAnalysisPersonalPerformanceState(
       state?.personalPerformance || {},
@@ -2325,6 +2310,11 @@ function buildTypeAnalysisNewReplacementState(baseNewReplacement: any, records: 
 }
 
 function normalizeTypeAnalysisTerminationReason(value: unknown) {
+  return classifyTermination(value).analysis
+}
+
+// Preserve the original classifications when reconstructing the closed 2026 report.
+function legacyTerminationReason(value: unknown) {
   const compact = String(value || "").replace(/\s+/g, "")
   if (compact.includes("퇴사") || compact.includes("이직") || compact.includes("사용자이동")) return "사용자퇴사·이직"
   if (compact.includes("비용") || compact.includes("예산")) return "비용절감·예산삭감"
@@ -2338,59 +2328,19 @@ function normalizeTypeAnalysisTerminationReason(value: unknown) {
 }
 
 function createTypeAnalysisTerminationReasonFlags(reason: string) {
-  return {
-    "사용자퇴사·이직": reason === "사용자퇴사·이직" ? 1 : 0,
-    "비용절감·예산삭감": reason === "비용절감·예산삭감" ? 1 : 0,
-    "활용도저조·불필요": reason === "활용도저조·불필요" ? 1 : 0,
-    "콘텐츠불만·타사대체": reason === "콘텐츠불만·타사대체" ? 1 : 0,
-    "조직개편·업무변경": reason === "조직개편·업무변경" ? 1 : 0,
-    "휴직·장기출장": reason === "휴직·장기출장" ? 1 : 0,
-    "회사합병매각": reason === "회사합병매각" ? 1 : 0,
-    "계약만료": reason === "계약만료" ? 1 : 0,
-    "구독료 미수": reason === "구독료 미수" ? 1 : 0,
-  }
+  return Object.fromEntries(terminationReasons.map(({ analysis }) => [analysis, Number(reason === analysis)]))
 }
 
 function createTypeAnalysisCompetitorFlags() {
   return { "체크": 0, "마켓포인트": 0, "블룸버그": 0, "로이터": 0, "한경·기타": 0, "아웃": 1 }
 }
 
-function buildTypeAnalysisTerminationReasonSummary(records: any[]) {
-  const counts = {
-    userMove: 0,
-    costCut: 0,
-    lowUsage: 0,
-    contentOrCompetitor: 0,
-    contractEnd: 0,
-    reorg: 0,
-    leave: 0,
-    merger: 0,
-    unpaid: 0,
-  }
-  ;(Array.isArray(records) ? records : []).forEach((record: any) => {
-    const reason = normalizeTypeAnalysisTerminationReason(record?.reason)
-    if (reason === "사용자퇴사·이직") counts.userMove += 1
-    else if (reason === "비용절감·예산삭감") counts.costCut += 1
-    else if (reason === "활용도저조·불필요") counts.lowUsage += 1
-    else if (reason === "콘텐츠불만·타사대체") counts.contentOrCompetitor += 1
-    else if (reason === "조직개편·업무변경") counts.reorg += 1
-    else if (reason === "휴직·장기출장") counts.leave += 1
-    else if (reason === "회사합병매각") counts.merger += 1
-    else if (reason === "구독료 미수") counts.unpaid += 1
-    else counts.contractEnd += 1
-  })
-  const total = Object.values(counts).reduce((sum, value) => sum + value, 0)
+function buildTypeAnalysisTerminationReasonSummary(records: any[], legacy = false) {
+  const counts = terminationCounts(records)
   return [
-    { label: "사용자퇴사·이직", value: counts.userMove },
-    { label: "비용절감·예산삭감", value: counts.costCut },
-    { label: "활용도저조·불필요", value: counts.lowUsage },
-    { label: "콘텐츠불만·타사대체", value: counts.contentOrCompetitor },
-    { label: "계약만료", value: counts.contractEnd },
-    { label: "조직개편·업무변경", value: counts.reorg },
-    { label: "휴직·장기출장", value: counts.leave },
-    { label: "회사합병매각", value: counts.merger },
-    { label: "구독료 미수", value: counts.unpaid },
-    { label: "합 계", value: total },
+    ...analysisReasons.filter(item => !legacy || item.key !== "other")
+      .map(({ analysis, key }) => ({ label: analysis, value: counts[key] })),
+    { label: "합 계", value: records.length },
   ]
 }
 
@@ -2408,79 +2358,28 @@ function buildTypeAnalysisCompetitorSummary(records: any[]) {
 }
 
 function buildTypeAnalysisTerminationIndustrySummary(records: any[]) {
-  const buckets = new Map(
-    TYPE_ANALYSIS_INDUSTRY_LABELS.map((label) => [
-      label,
-      {
-        label,
-        userMove: 0,
-        costCut: 0,
-        lowUsage: 0,
-        contentOrCompetitor: 0,
-        contractEnd: 0,
-        reorg: 0,
-        leave: 0,
-        merger: 0,
-        unpaid: 0,
-        total: 0,
-      },
-    ]),
-  )
-  ;(Array.isArray(records) ? records : []).forEach((record: any) => {
-    const group = normalizeTypeAnalysisIndustryGroup(record?.group || record?.industry, record?.companyName)
-    const bucket = buckets.get(group as any) || buckets.get(TYPE_ANALYSIS_OTHER_FINANCE_LABEL)
-    if (!bucket) return
-    const reason = normalizeTypeAnalysisTerminationReason(record?.reason)
-    if (reason === "사용자퇴사·이직") bucket.userMove += 1
-    else if (reason === "비용절감·예산삭감") bucket.costCut += 1
-    else if (reason === "활용도저조·불필요") bucket.lowUsage += 1
-    else if (reason === "콘텐츠불만·타사대체") bucket.contentOrCompetitor += 1
-    else if (reason === "조직개편·업무변경") bucket.reorg += 1
-    else if (reason === "휴직·장기출장") bucket.leave += 1
-    else if (reason === "회사합병매각") bucket.merger += 1
-    else if (reason === "구독료 미수") bucket.unpaid += 1
-    else bucket.contractEnd += 1
-    bucket.total += 1
+  const buckets = new Map<string, any[]>()
+  for (const row of records) {
+    const group = normalizeTypeAnalysisIndustryGroup(row?.group || row?.industry, row?.companyName)
+    const bucket = buckets.get(group) ?? []
+    bucket.push(row)
+    buckets.set(group, bucket)
+  }
+  const rows = TYPE_ANALYSIS_INDUSTRY_LABELS.flatMap(label => {
+    const items = buckets.get(label)
+    return items ? [{ label, ...terminationCounts(items), total: items.length }] : []
   })
-  const rows = TYPE_ANALYSIS_INDUSTRY_LABELS.map((label) => buckets.get(label)!).filter((row) => row.total > 0)
-  const totals = rows.reduce(
-    (acc, row) => {
-      acc.userMove += row.userMove
-      acc.costCut += row.costCut
-      acc.lowUsage += row.lowUsage
-      acc.contentOrCompetitor += row.contentOrCompetitor
-      acc.contractEnd += row.contractEnd
-      acc.reorg += row.reorg
-      acc.leave += row.leave
-      acc.merger += row.merger
-      acc.unpaid += row.unpaid
-      acc.total += row.total
-      return acc
-    },
-    {
-      label: "계",
-      userMove: 0,
-      costCut: 0,
-      lowUsage: 0,
-      contentOrCompetitor: 0,
-      contractEnd: 0,
-      reorg: 0,
-      leave: 0,
-      merger: 0,
-      unpaid: 0,
-      total: 0,
-    },
-  )
-  return [...rows, totals]
+  return [...rows, { label: "계", ...terminationCounts(records), total: records.length }]
 }
 
-function buildTypeAnalysisTerminationState(baseTerminationType: any, records: any[], asOf: string) {
+function buildTypeAnalysisTerminationState(baseTerminationType: any, records: any[], asOf: string, legacy = false) {
+  const classified = legacy ? records.map(row => ({ ...row, reason: legacyTerminationReason(row.reason) })) : records
   return {
     ...baseTerminationType,
     asOf,
-    reasonSummary: buildTypeAnalysisTerminationReasonSummary(records),
+    reasonSummary: buildTypeAnalysisTerminationReasonSummary(classified, legacy),
     competitorSummary: buildTypeAnalysisCompetitorSummary(records),
-    industrySummary: buildTypeAnalysisTerminationIndustrySummary(records),
+    industrySummary: buildTypeAnalysisTerminationIndustrySummary(classified),
     records,
   }
 }
@@ -2524,6 +2423,7 @@ function buildTypeAnalysisAreaNetGrowthState(
   terminationRecords: any[],
   asOf: string,
   totalContractsOverride?: unknown,
+  legacy = false,
 ) {
   const buckets = new Map<string, { no: string; area: string; manager: string; newCount: number; terminationCount: number; netCount: number }>(
     TYPE_ANALYSIS_AREA_ROWS.map((row) => [
@@ -2584,7 +2484,7 @@ function buildTypeAnalysisAreaNetGrowthState(
     }),
     ...(Array.isArray(terminationRecords) ? terminationRecords : []).map((record: any) => {
       const area = normalizeTypeAnalysisRecordAreaGroup(record, "termination")
-      const reason = normalizeTypeAnalysisTerminationReason(record?.reason)
+      const reason = legacy ? legacyTerminationReason(record?.reason) : normalizeTypeAnalysisTerminationReason(record?.reason)
       return {
         ...record,
         kind: "termination",
@@ -4096,7 +3996,7 @@ export function DashboardShell({
   const includedContracts = useMemo(() => contracts.filter((row: any) => row.includedInWeekly), [contracts])
   const typeAnalysisTotalContracts = data?.weeklyReport?.manualSummary?.totalContracts
   const typeAnalysisConfirmedItems = useMemo(
-    () => pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet).filter((row: any) => currentYear === 2026 || analysisRecordBelongsToYear({ date: row.reflectedDate || row.terminationDate }, Number(currentYear))),
+    () => confirmedForReportYear(pickConfirmedTerminationItemsForAudit(termination.sheets || [], selectedSheet), Number(currentYear)),
     [termination.sheets, selectedSheet, currentYear],
   )
   const typeAnalysis = useMemo(
@@ -4735,24 +4635,13 @@ export function DashboardShell({
       if (terminationDateFilter !== "all" && normalizeDate(row.terminationDate) !== terminationDateFilter) {
         return false
       }
-      if (terminationReasonFilter !== "all") {
-        if (terminationReasonFilter === "기타") {
-          if (!String(row.reason || "").includes("기타")) return false
-        } else {
-          const normalized = normalizeTerminationReason(row.reason)
-          if (normalized !== terminationReasonFilter) return false
-        }
-      }
+      if (terminationReasonFilter !== "all" && classifyTermination(row.reason).label !== terminationReasonFilter) return false
       if (!query && !identifierQuery) return true
       return getTerminationSearchText(row)
         .filter(Boolean)
         .some((value) => matchesSearchQuery(value, query, identifierQuery))
       })
     }, [selectedSheet, terminationQuery, terminationReasonFilter, terminationDateFilter, isTerminationView])
-  const terminationReasonOptions = useMemo(() => {
-    const base = reportTerminationColumnsStatic.slice(0, -1)
-    return ["all", ...base, "기타"]
-  }, [])
     const terminationDateOptions = useMemo(() => {
       if (!isTerminationView) return ["all"]
       const dates = new Set<string>()
@@ -4838,6 +4727,7 @@ export function DashboardShell({
     [selectedSheet],
   )
   const reasonSummary = useMemo(() => summarizeTerminationReasons(selectedSheet?.items ?? []), [selectedSheet])
+  const reasonWarning = terminationWarning("해지", visibleWeeklyTerminationCount, reasonSummary.map(([, count]) => count))
 
   async function sendDashboardUpdate(body: string, keepalive = false) {
     const controller = keepalive ? null : new AbortController()
@@ -5516,6 +5406,7 @@ export function DashboardShell({
   }
 
   function loadTerminationOverviewFromWeeklyList() {
+    if (readOnly || Number(currentYear) === 2026) return
     const latestData = pendingDataRef.current || data
     const latestTermination = latestData?.termination || termination
     const latestSheet = Array.isArray(latestTermination?.sheets) && latestTermination.sheets.length
@@ -5525,16 +5416,8 @@ export function DashboardShell({
     const weeklySelected = Array.isArray(latestSheet?.items)
       ? latestSheet.items.filter((row: any) => row?.selected)
       : []
-    const weeklyValues = buildTerminationWeeklyCounts(weeklySelected)
-    const confirmedValues = buildTerminationWeeklyCounts(confirmedItems)
-    const combineValues = (base: string[], extra: string[]) => {
-      const totalIndex = base.length - 1
-      const combined = base.map((value, index) =>
-        String(parseLooseNumber(value) + parseLooseNumber(extra[index])),
-      )
-      return combined
-    }
-    const cumulativeValues = combineValues(confirmedValues, weeklyValues)
+    const weeklyCounts = weeklyTerminationCounts(weeklySelected)
+    const cumulativeCounts = weeklyTerminationCounts([...confirmedForReportYear(confirmedItems, Number(currentYear)), ...weeklySelected])
     markManualInputDirty()
     const sourceDraft = manualPreviewDraftRef.current || manualDraftRef.current || manualDraft
     const nextDraft = (() => {
@@ -5544,9 +5427,9 @@ export function DashboardShell({
       const cumulativeIndex = terminationOverviewRows.findIndex((row: any) => row.label === "누적")
       const ratioIndex = terminationOverviewRows.findIndex((row: any) => row.label === "비율")
       if (weeklyIndex === -1 && cumulativeIndex === -1) return prev
-      if (weeklyIndex !== -1) terminationOverviewRows[weeklyIndex].values = weeklyValues
-      if (cumulativeIndex !== -1) terminationOverviewRows[cumulativeIndex].values = cumulativeValues
-      if (ratioIndex !== -1) terminationOverviewRows[ratioIndex].values = buildTerminationRatioValues(cumulativeValues)
+      if (weeklyIndex !== -1) Object.assign(terminationOverviewRows[weeklyIndex], weeklyCounts)
+      if (cumulativeIndex !== -1) Object.assign(terminationOverviewRows[cumulativeIndex], cumulativeCounts)
+      if (ratioIndex !== -1) terminationOverviewRows[ratioIndex].values = buildTerminationRatioValues(cumulativeCounts.values)
       return { ...prev, terminationOverviewRows }
     })()
     manualDraftRef.current = nextDraft
@@ -8401,14 +8284,15 @@ export function DashboardShell({
     },
     [manualPaidOptionColumns, paidOptionImportStatus],
   )
-  const reportTerminationColumns = [...reportTerminationColumnsStatic]
+  const legacyReasons = Number(currentYear) === 2026
+  const reportTerminationColumns = legacyReasons ? [...reportTerminationColumnsStatic] : [...terminationReasons.map(item => item.label), "합계"]
   const reportTerminationRows = useMemo(
-    () => buildTerminationOverviewRowsWithComputedTotals(weeklyReport.terminationOverviewRows || []),
-    [weeklyReport.terminationOverviewRows],
+    () => displayedTerminationRows(weeklyReport.terminationOverviewRows || [], legacyReasons),
+    [weeklyReport.terminationOverviewRows, legacyReasons],
   )
   const manualTerminationOverviewRows = useMemo(
-    () => buildTerminationOverviewRowsWithComputedTotals(manualDisplayDraft.terminationOverviewRows || []),
-    [manualDisplayDraft.terminationOverviewRows],
+    () => displayedTerminationRows(manualDisplayDraft.terminationOverviewRows || [], legacyReasons),
+    [manualDisplayDraft.terminationOverviewRows, legacyReasons],
   )
   const reportIndustryColumns = [...reportIndustryColumnsStatic]
   const reportIndustryRows = buildWeeklyIndustryOverviewRows(weeklyReport.weeklyIndustryOverviewRows || [])
@@ -8720,16 +8604,17 @@ export function DashboardShell({
   const manualTerminationOverviewSection = useMemo(
     () => (
       <div className="overflow-hidden rounded-2xl border border-slate-200">
+        {!legacyReasons && <WeeklyTerminationWarning rows={manualTerminationOverviewRows} />}
         <table className={tableClass}>
           <colgroup>
             <col style={{ width: "88px" }} />
-            {reportTerminationColumnsStatic.map((column) => (
+            {reportTerminationColumns.map((column) => (
               <col key={`manual-termination-col-${column}`} />
             ))}
           </colgroup>
           <thead>
             <tr>
-              <th colSpan={reportTerminationColumnsStatic.length + 1} className={manualTableTitleRowClass}>
+              <th colSpan={reportTerminationColumns.length + 1} className={manualTableTitleRowClass}>
                 <div className="flex items-center justify-between gap-3">
                   <span>
                     {currentYear}년 해지 현황 ({String(displayBaseDate || "").replace(/^\d{4}-(\d{2})-(\d{2})$/, "$1/$2")} 기준)
@@ -8746,7 +8631,7 @@ export function DashboardShell({
               </th>
             </tr>
             <tr>
-              {["구분", ...reportTerminationColumnsStatic].map((head) => (
+              {["구분", ...reportTerminationColumns].map((head) => (
                 <th key={head} className={manualHeaderCellClass}>{head}</th>
               ))}
             </tr>
@@ -8755,11 +8640,11 @@ export function DashboardShell({
             {manualTerminationOverviewRows.map((row: any, rowIndex: number) => (
               <tr key={`manual-termination-overview-${row.label}`}>
                 <td className={`${tdClass} whitespace-nowrap text-center font-semibold`}>{row.label}</td>
-                {reportTerminationColumnsStatic.map((column, valueIndex) => {
+                {reportTerminationColumns.map((column, valueIndex) => {
                   const isTotalColumn = column === "합계"
                   const storedTotalValue = row.values?.[valueIndex]
                   const totalValue = isTotalColumn
-                    ? String(storedTotalValue ?? "").trim() || computeTerminationRowTotal((row.values || []).slice(0, reportTerminationColumnsStatic.length - 1))
+                    ? String(storedTotalValue ?? "").trim() || computeTerminationRowTotal((row.values || []).slice(0, reportTerminationColumns.length - 1))
                     : null
                   return (
                     <td key={`${row.label}-${column}`} className={`${tdClass} p-1`}>
@@ -9916,6 +9801,7 @@ export function DashboardShell({
               </section>
               <section className={`${cardClass} p-5 space-y-3 print-report-sheet-section`}>
                 <div className="overflow-hidden rounded-2xl border border-slate-200">
+                  {!legacyReasons && <WeeklyTerminationWarning rows={reportTerminationRows} />}
                   <table className={`${weeklyReportTableClass} print-industry-table print-termination-table`}>
                     <thead>
                       <tr>
@@ -10682,21 +10568,11 @@ export function DashboardShell({
                               </div>
                               <select
                                 className="col-span-2 h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[12px] font-semibold text-slate-700 lg:col-span-1"
-                                value={row.reason || "계약만료"}
+                                value={row.reason || "기타"}
                                 onChange={(event) => updateTypeAnalysisReviewTerminationRow(row.tempId, { reason: event.target.value })}
                                 aria-label="해지 사유"
                               >
-                                {[
-                                  "계약만료",
-                                  "사용자퇴사·이직",
-                                  "비용절감·예산삭감",
-                                  "활용도저조·불필요",
-                                  "콘텐츠불만·타사대체",
-                                  "조직개편·업무변경",
-                                  "휴직·장기출장",
-                                  "회사합병매각",
-                                  "구독료 미수",
-                                ].map((item) => (
+                                {terminationReasons.map(({ analysis: item }) => (
                                   <option key={item} value={item}>{item}</option>
                                 ))}
                               </select>
@@ -11263,6 +11139,7 @@ export function DashboardShell({
                     {!reasonSummary.length && <div><dt className="sr-only">해지</dt><dd>내역 없음</dd></div>}
                   </dl>
                 </div>
+                {reasonWarning && <p role="alert" className="bg-amber-50 px-3 py-2 text-sm text-amber-900">{reasonWarning}</p>}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-2 text-xs leading-5 text-slate-600">
                   <span className="font-semibold">{getSafeTerminationTeamLabel(selectedSheet.teamLabel)}</span>
                   {getSafeTerminationGuidelines(selectedSheet.guidelines).map((line: string) => <span key={line}>{line}</span>)}

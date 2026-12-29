@@ -9,7 +9,7 @@ const file = ts.createSourceFile('shell.tsx', fs.readFileSync(require.resolve('.
 const names = ['normalizeTypeAnalysisState', 'normalizeTypeAnalysisAreaAssignments']
 const source = file.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node => node.getText(file)).join('\n')
 const context = {
-  ...helpers, typeAnalysisSource: template, cloneData: structuredClone,
+  ...helpers, ...require('../lib/termination-reasons.ts'), typeAnalysisSource: template, cloneData: structuredClone,
   normalizeTypeAnalysisNewPlacementRecords: rows => rows,
   normalizeTypeAnalysisTerminationPlacementRecords: rows => rows,
   reconcileTypeAnalysisTerminationsWithConfirmed: () => { throw new Error('New year must not auto-import operational confirmations') },

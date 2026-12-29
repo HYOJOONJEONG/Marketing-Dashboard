@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { analysisReasons, terminationWarning } from "@/lib/termination-reasons"
 import { Check, FileText, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react"
 
 type TabKey = "summary" | "new" | "termination" | "area" | "personal"
@@ -261,6 +262,7 @@ function tableSortValue(row: any, key: string) {
     "leave",
     "merger",
     "unpaid",
+    "other",
     "newCount",
     "terminationCount",
     "netCount",
@@ -519,17 +521,13 @@ function buildMoveOptions(options: string[] = [], current: unknown) {
 
 const NEW_REPLACEMENT_TYPE_OPTIONS = ["신규", "체크", "마켓포인트", "블룸버그", "로이터", "한경머니·기타"] as const
 const NEW_BUSINESS_TYPE_OPTIONS = ["외환", "주식", "채권", "기타"] as const
-const TERMINATION_REASON_OPTIONS = [
-  "사용자퇴사·이직",
-  "비용절감·예산삭감",
-  "활용도저조·불필요",
-  "콘텐츠불만·타사대체",
-  "계약만료",
-  "조직개편·업무변경",
-  "휴직·장기출장",
-  "회사합병매각",
-  "구독료 미수",
-] as const
+const TERMINATION_REASON_OPTIONS = analysisReasons.map(item => item.analysis)
+
+function reasonMetrics(rows: any[], year: number | string) {
+  const metrics = analysisReasons.filter(item => item.key !== "other" || Number(year) !== 2026)
+    .map(({ label, analysis }) => ({ label, title: analysis, value: exactSummaryValueByLabel(rows, [analysis]) ?? 0 }))
+  return [...metrics, { label: "합계", value: summaryTotalValue(rows), total: true }]
+}
 
 function editableRecordKey(kind: "new" | "termination", row: any, index = 0) {
   const source = String(row?.sourceId || row?.id || "").trim()
@@ -561,7 +559,7 @@ function terminationRecordDraft(row: any, groupLabel: string) {
     companyName: String(row?.companyName || "").trim(),
     departmentName: String(row?.departmentName || "").trim(),
     recommender: String(row?.recommender || "").trim(),
-    reason: String(row?.reason || "계약만료").trim(),
+    reason: String(row?.reason || "기타").trim(),
     penalty: String(row?.penalty ?? "").trim(),
     note: String(row?.note || "").trim(),
     group: String(row?.group || groupLabel || "").trim(),
@@ -1484,19 +1482,14 @@ function GroupedNewRecordsTable({
   )
 }
 
-const terminationIndustryColumns = [
-  { key: "label", label: "구분", className: "w-[230px] text-left" },
-  { key: "userMove", label: "퇴사/이직", className: "w-[105px] text-center tabular-nums" },
-  { key: "costCut", label: "비용절감", className: "w-[105px] text-center tabular-nums" },
-  { key: "lowUsage", label: "활용저조", className: "w-[105px] text-center tabular-nums" },
-  { key: "contentOrCompetitor", label: "타사대체", className: "w-[105px] text-center tabular-nums" },
-  { key: "contractEnd", label: "계약만료", className: "w-[105px] text-center tabular-nums" },
-  { key: "reorg", label: "조직개편", className: "w-[105px] text-center tabular-nums" },
-  { key: "leave", label: "휴직/출장", className: "w-[105px] text-center tabular-nums" },
-  { key: "merger", label: "합병매각", className: "w-[105px] text-center tabular-nums" },
-  { key: "unpaid", label: "미수", className: "w-[95px] text-center tabular-nums" },
-  { key: "total", label: "합계", className: "w-[95px] text-center font-medium tabular-nums text-rose-700" },
-]
+function industryColumns(year: number | string) {
+  return [
+    { key: "label", label: "구분", className: "w-[230px] text-left" },
+    ...analysisReasons.filter(item => item.key !== "other" || Number(year) !== 2026)
+      .map(({ key, label }) => ({ key, label, className: "w-[105px] text-center tabular-nums" })),
+    { key: "total", label: "합계", className: "w-[95px] text-center font-medium tabular-nums text-rose-700" },
+  ]
+}
 
 function TerminationMatrixTable({
   year,
@@ -1515,18 +1508,8 @@ function TerminationMatrixTable({
   industrySort?: TableSortState | null
   onIndustrySort?: (key: string) => void
 }) {
-  const reasonColumns = [
-    { label: "퇴사/이직", value: summaryValueByLabel(reasonSummary, ["사용자퇴사", "이직"]), title: "사용자 퇴사/이직" },
-    { label: "비용절감", value: summaryValueByLabel(reasonSummary, ["비용절감", "예산삭감"]) },
-    { label: "활용저조", value: summaryValueByLabel(reasonSummary, ["활용"]) },
-    { label: "타사대체", value: summaryValueByLabel(reasonSummary, ["콘텐츠", "타사대체"]), title: "콘텐츠 불만/타사대체" },
-    { label: "계약만료", value: summaryValueByLabel(reasonSummary, ["계약만료"]) },
-    { label: "조직개편", value: summaryValueByLabel(reasonSummary, ["조직개편"]) },
-    { label: "휴직/출장", value: summaryValueByLabel(reasonSummary, ["휴직", "출장"]) },
-    { label: "합병매각", value: summaryValueByLabel(reasonSummary, ["합병", "매각"]) },
-    { label: "미수", value: summaryValueByLabel(reasonSummary, ["미수"]), title: "구독료 미수" },
-    { label: "합계", value: summaryValueByLabel(reasonSummary, ["합계", "합"]), total: true },
-  ]
+  const reasonColumns = reasonMetrics(reasonSummary, year)
+  const terminationIndustryColumns = industryColumns(year)
   const competitorColumns = [
     { label: "체크", value: summaryValueByLabel(competitorSummary, ["체크"]) },
     { label: "마켓", value: summaryValueByLabel(competitorSummary, ["마켓포인트", "마켓"]), title: "마켓포인트" },
@@ -1552,7 +1535,7 @@ function TerminationMatrixTable({
             <CompactMetricBand title="경쟁사 변경" tone="indigo" fit items={competitorColumns.map((item) => ({ ...item, dashZero: true }))} />
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
               <div className="text-[13px] font-bold text-slate-900">업종별 해지 현황</div>
               <div className="text-[11px] font-semibold text-slate-400">업종 기준</div>
@@ -1716,7 +1699,7 @@ function GroupedTerminationRecordsTable({
                     </td>
                     <td className="truncate border-r border-slate-100 px-1.5 py-1.5 font-medium text-slate-700" title={String(row.reason || "")}>
                       {isEditing ? (
-                        <InlineEditSelect value={draft.reason || "계약만료"} options={TERMINATION_REASON_OPTIONS} onChange={(value) => updateDraft("reason", value)} ariaLabel="해지 사유" />
+                        <InlineEditSelect value={draft.reason || "기타"} options={TERMINATION_REASON_OPTIONS} onChange={(value) => updateDraft("reason", value)} ariaLabel="해지 사유" />
                       ) : row.reason}
                     </td>
                     <td className="border-r border-slate-100 px-1.5 py-1.5 text-right tabular-nums text-slate-600">
@@ -2221,18 +2204,10 @@ export function TypeAnalysisDashboard({
     { label: "신규", value: pureNewTotal },
     { label: "합계", value: newTotal, total: true },
   ]
-  const summaryTerminationMetrics = [
-    { label: "퇴사/이직", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["사용자퇴사", "이직"]), title: "사용자 퇴사/이직" },
-    { label: "비용절감", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["비용절감", "예산삭감"]) },
-    { label: "활용저조", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["활용"]) },
-    { label: "타사대체", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["콘텐츠", "타사대체"]), title: "콘텐츠 불만/타사대체" },
-    { label: "계약만료", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["계약만료"]) },
-    { label: "조직개편", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["조직개편"]) },
-    { label: "휴직/출장", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["휴직", "출장"]) },
-    { label: "합병매각", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["합병", "매각"]) },
-    { label: "미수", value: summaryValueByLabel(data?.terminationType?.reasonSummary || [], ["미수"]) },
-    { label: "합계", value: terminationTotal, total: true },
-  ]
+  const summaryTerminationMetrics = reasonMetrics(data?.terminationType?.reasonSummary || [], currentYear)
+  const reasonWarning = Number(currentYear) === 2026 ? "" :
+    terminationWarning("해지", terminationTotal, summaryTerminationMetrics.slice(0, -1).map(item => item.value)) ||
+    terminationWarning("해지 목록", terminationRecords.length, [terminationTotal])
   const summaryCompetitorMetrics = [
     { label: "체크", value: summaryValueByLabel(data?.terminationType?.competitorSummary || [], ["체크"]) },
     { label: "마켓", value: summaryValueByLabel(data?.terminationType?.competitorSummary || [], ["마켓포인트", "마켓"]), title: "마켓포인트" },
@@ -2313,16 +2288,11 @@ export function TypeAnalysisDashboard({
       { label: "비고", width: "20%", get: (row) => row.note },
     ]
     const terminationIndustryColumnsForReport: ReportColumn[] = [
-      { label: "업종", width: "27%", get: (row) => row.label },
-      { label: "퇴사/이직", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.userMove) },
-      { label: "비용절감", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.costCut) },
-      { label: "활용저조", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.lowUsage) },
-      { label: "타사대체", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.contentOrCompetitor) },
-      { label: "계약만료", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.contractEnd) },
-      { label: "조직개편", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.reorg) },
-      { label: "휴직/출장", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.leave) },
-      { label: "합병매각", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.merger) },
-      { label: "미수", width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row.unpaid) },
+      { label: "업종", width: Number(currentYear) === 2026 ? "27%" : "20%", get: (row) => row.label },
+      ...analysisReasons.filter(item => item.key !== "other" || Number(currentYear) !== 2026)
+        .map(({ label, key }): ReportColumn => ({
+          label, width: "7.3%", align: "right", noWrap: true, get: (row) => formatNumber(row[key]),
+        })),
       { label: "합계", width: "7%", align: "right", noWrap: true, get: (row) => formatNumber(row.total) },
     ]
     const terminationDetailColumns: ReportColumn[] = [
@@ -2601,6 +2571,7 @@ export function TypeAnalysisDashboard({
         </div>
       </section>
 
+      {reasonWarning && <div role="alert" className="rounded-md bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900">{reasonWarning}</div>}
       {tab === "summary" ? (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <AnalysisCardHeader

@@ -36,23 +36,6 @@ export function useWeeklyM365(year: number | null, saved: OptionColumn[], source
   return imported?.total ?? (live?.year === year ? live.total : "조회 중")
 }
 
-export function summarizeTerminationReasons(items: readonly { reason?: unknown }[]): [string, number][] {
-  const groups = new Map<string, { label: string; count: number }>()
-  for (const item of items) {
-    const label = String(item.reason ?? "").trim() || "기타"
-    const key = label.replace(/\s+/g, "")
-    // Prefer an existing compact spelling without stripping spaces from free-text notes.
-    const group = groups.get(key)
-    if (group) {
-      group.count++
-      if (label === key) group.label = label
-    } else {
-      groups.set(key, { label, count: 1 })
-    }
-  }
-  return [...groups.values()].sort((a, b) => b.count - a.count).map(({ label, count }) => [label, count])
-}
-
 export function BillingHoldCount({ total, future }: { total: number; future: number }) {
   const [showAll, setShowAll] = useState(false)
   const weekly = total - future

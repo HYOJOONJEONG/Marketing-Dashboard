@@ -16,19 +16,85 @@ new Function('exports', 'require', ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 }
 }).outputText)(api, require)
 
-test('termination summary combines spacing variants only and preserves each source row', () => {
+const reasons = {}
+new Function('exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/termination-reasons.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText)(reasons)
+
+function loadReportFunctions() {
+  const files = ['components/dashboard-shell.tsx', 'components/type-analysis/type-analysis-dashboard.tsx', 'lib/type-analysis-year.ts']
+  const names = new Set([
+    'sanitizeSummaryText', 'sanitizeCellValue', 'parseLooseNumber', 'computeTerminationRowTotal',
+    'weeklyTerminationOverviewRows', 'reportTerminationColumnsStatic', 'buildTerminationOverviewRows',
+    'buildTerminationOverviewRowsWithComputedTotals', 'buildTerminationRatioValues',
+    'displayedTerminationRows', 'WeeklyTerminationWarning', 'confirmedForReportYear', 'analysisRecordBelongsToYear',
+    'buildTypeAnalysisTerminationReasonSummary', 'buildTypeAnalysisTerminationIndustrySummary',
+    'buildTypeAnalysisTerminationState', 'legacyTerminationReason', 'buildTypeAnalysisCompetitorSummary',
+    'toNumber', 'normalizeSummaryLabel', 'exactSummaryValueByLabel', 'summaryTotalValue', 'reasonMetrics',
+  ])
+  const snippets = files.flatMap(file => {
+    const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
+    const doc = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
+    return doc.statements.filter(s => names.has(s.name?.text || s.declarationList?.declarations?.[0]?.name?.text))
+      .map(s => s.getText(doc))
+  })
+  const compiled = ts.transpileModule(snippets.join('\n'), {
+    fileName:'test.tsx', compilerOptions:{module:ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.ReactJSX, target:ts.ScriptTarget.ES2022},
+  }).outputText
+  const deps = { exports:{}, require, ...reasons, formatNumber:String, TYPE_ANALYSIS_INDUSTRY_LABELS:['예시'], normalizeTypeAnalysisIndustryGroup:()=> '예시' }
+  return new Function(...Object.keys(deps), compiled + ';return {displayedTerminationRows,WeeklyTerminationWarning,buildTypeAnalysisTerminationState,reasonMetrics,confirmedForReportYear}')( ...Object.values(deps))
+}
+
+const reports = loadReportFunctions()
+
+test('all three views count each termination exactly once without changing the source', () => {
   const rows = [
     ['사용자 퇴사', 2], ['사용자퇴사', 26], ['계약만료', 32], ['비용절감', 6], ['활용저조', 4],
     ['조직개편', 2], ['합병매각', 2], [' 사용자 퇴사, 계약만료 ', 1], ['사용자퇴사,계약만료', 1],
     ['기타(로비 전광판 중단)', 1], ['사용자이동', 1], ['기타(폐업)', 1],
   ].flatMap(([reason, n]) => Array.from({length:n}, () => Object.freeze({reason})))
-  const summary = api.summarizeTerminationReasons(Object.freeze(rows))
-  assert.equal(summary.length, 10)
-  assert.deepEqual(summary.slice(0, 2), [['계약만료', 32], ['사용자퇴사', 28]])
-  assert.equal(new Map(summary).get('사용자퇴사,계약만료'), 2)
-  assert.equal(new Map(summary).get('기타(로비 전광판 중단)'), 1)
+  const summary = reasons.summarizeTerminationReasons(Object.freeze(rows))
+  assert.deepEqual(summary, [['계약만료',32],['퇴사/이직',31],['비용절감',6],['활용저조',4],['합병매각',3],['조직개편',2],['기타',1]])
   assert.equal(summary.reduce((sum, [, count]) => sum + count, 0), 79)
-  assert.deepEqual(api.summarizeTerminationReasons([{reason:'  '}, {}, {reason:'기타'}]), [['기타', 3]])
+  assert.deepEqual(reasons.summarizeTerminationReasons([{reason:'  '}, {}, {reason:'기타'}, {reason:'분류 불명'}]), [['기타', 4]])
+  assert.deepEqual(reasons.weeklyTerminationCounts(rows), { values: ['32','6','31','2','0','3','4','0','0','79'], otherCount: 1 })
+  const canonical = rows.map(({reason})=>({reason:reasons.classifyTermination(reason).analysis}))
+  assert.deepEqual(reasons.summarizeTerminationReasons(canonical),summary)
+  const source = ['주간','누적','비율'].map(label=>({label,...reasons.weeklyTerminationCounts(rows)}))
+  const display = reports.displayedTerminationRows(source,false)
+  assert.deepEqual(display[1].values,['32','6','31','2','0','3','4','0','0','1','79'])
+  assert.equal(display[2].values.at(-2),'1%')
+  assert.equal(reports.WeeklyTerminationWarning({rows:display}),null)
+  const result = reports.buildTypeAnalysisTerminationState({},canonical,'test')
+  const metrics = reports.reasonMetrics(result.reasonSummary,2027)
+  assert.equal(metrics.at(-1).value,79)
+  for (const {key,label} of reasons.terminationReasons) {
+    const n = new Map(summary).get(label) ?? 0
+    assert.equal(metrics.find(m=>m.label===label).value,n)
+    assert.equal(result.industrySummary.at(-1)[key],n)
+  }
+  assert.equal(reasons.terminationWarning('해지',79,summary.map(([,n])=>n)),'')
+  assert.match(reasons.terminationWarning('해지',79,[32,42]),/79건.*74건/)
+  for (const {label,analysis,key} of reasons.terminationReasons) {
+    for (const variant of [label,analysis,analysis.split('').join(' ')]) assert.equal(reasons.classifyTermination(variant).key,key)
+  }
+  for (const reason of ['비용미납','비용 미납','구독료 미수']) assert.equal(reasons.classifyTermination(reason).key,'unpaid')
+})
+
+test('legacy report is untouched, active mismatches warn, annual totals respect reflection dates', () => {
+  const values = ['89','11','87','6','1','6','10','0','1','221']
+  const saved = [{label:'누적',values}]
+  const before = JSON.stringify(saved)
+  assert.deepEqual(reports.displayedTerminationRows(saved,true)[0].values,values)
+  const rows = reports.displayedTerminationRows(saved,false)
+  const html = require('react-dom/server').renderToStaticMarkup(createElement(reports.WeeklyTerminationWarning,{rows}))
+  assert.match(html,/role="alert".*221건.*211건/)
+  assert.equal(JSON.stringify(saved),before)
+  const closed = reports.buildTypeAnalysisTerminationState({},[{reason:'비용미납'}],'test',true)
+  assert.equal(closed.industrySummary[0].costCut,1)
+  assert.equal(closed.reasonSummary.length,10)
+  const confirmed = [{reflectedDate:'2026.12.31'}, {reflectedDate:'2027-01-01',terminationDate:'2026-11-30'}]
+  assert.deepEqual(reports.confirmedForReportYear(confirmed,2027),[confirmed[1]])
 })
 
 test('hold toggle exposes the weekly exclusion and full count without changing the list', async () => {
