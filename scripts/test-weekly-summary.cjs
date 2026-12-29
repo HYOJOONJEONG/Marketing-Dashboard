@@ -16,6 +16,21 @@ new Function('exports', 'require', ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 }
 }).outputText)(api, require)
 
+test('termination summary combines spacing variants only and preserves each source row', () => {
+  const rows = [
+    ['사용자 퇴사', 2], ['사용자퇴사', 26], ['계약만료', 32], ['비용절감', 6], ['활용저조', 4],
+    ['조직개편', 2], ['합병매각', 2], [' 사용자 퇴사, 계약만료 ', 1], ['사용자퇴사,계약만료', 1],
+    ['기타(로비 전광판 중단)', 1], ['사용자이동', 1], ['기타(폐업)', 1],
+  ].flatMap(([reason, n]) => Array.from({length:n}, () => Object.freeze({reason})))
+  const summary = api.summarizeTerminationReasons(Object.freeze(rows))
+  assert.equal(summary.length, 10)
+  assert.deepEqual(summary.slice(0, 2), [['계약만료', 32], ['사용자퇴사', 28]])
+  assert.equal(new Map(summary).get('사용자퇴사,계약만료'), 2)
+  assert.equal(new Map(summary).get('기타(로비 전광판 중단)'), 1)
+  assert.equal(summary.reduce((sum, [, count]) => sum + count, 0), 79)
+  assert.deepEqual(api.summarizeTerminationReasons([{reason:'  '}, {}, {reason:'기타'}]), [['기타', 3]])
+})
+
 test('hold toggle exposes the weekly exclusion and full count without changing the list', async () => {
   const el = document.querySelector('main')
   const root = createRoot(el)

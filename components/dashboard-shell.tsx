@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
-import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
+import { BillingHoldCount, summarizeTerminationReasons, useWeeklyM365 } from "./weekly-summary"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
 import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
@@ -4837,13 +4837,7 @@ export function DashboardShell({
     () => (selectedSheet?.items || []).length,
     [selectedSheet],
   )
-  const reasonSummary = useMemo(() => {
-    const map = new Map<string, number>()
-    ;(selectedSheet?.items || []).forEach((row: any) => {
-      map.set(row.reason || "기타", (map.get(row.reason || "기타") || 0) + 1)
-    })
-    return [...map.entries()].sort((a, b) => b[1] - a[1])
-  }, [selectedSheet])
+  const reasonSummary = useMemo(() => summarizeTerminationReasons(selectedSheet?.items ?? []), [selectedSheet])
 
   async function sendDashboardUpdate(body: string, keepalive = false) {
     const controller = keepalive ? null : new AbortController()
