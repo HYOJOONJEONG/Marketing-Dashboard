@@ -50,7 +50,8 @@ export function useWorkbookReview(review?: PreviewReview) {
     : waiting ? "AI 검수 중"
     : !checked ? "AI 검수 불가 · 기본 검수만 진행"
     : (checked < review.eligible ? "AI 일부 검수 " : "AI 검수 완료 ") +
-      checked + "/" + review.eligible + "건 · 확인 항목 " + flags.length + "개"
+      checked + "/" + review.eligible + "건 · 확인 항목 " + flags.length + "개" +
+      (result?.crmUnavailable ? " · CRM 대조 불가" : result?.crmCleared ? " · CRM 일치로 회사명 경고 " + result.crmCleared + "건 제외" : "")
   const warning = !review ? "사전 검수 결과를 불러오지 못했습니다."
     : [review.findings.length ? "기본 검수 확인 사항 " + review.findings.length + "건" : "",
       checked < review.eligible || flags.length ? status : ""].filter(Boolean).join("\n")

@@ -5,7 +5,12 @@ import { dashboardDate as dateKey } from "./contract-snapshot-plan"
 export type ReviewFinding = { list: string; code: string; company: string; message: string }
 export type ReviewInput = { list: string; company: string; department: string; industry: string; priorCompany?: string; priorDepartment?: string }
 export type ReviewTarget = ReviewInput & { code: string }
-export type ReviewResult = { checked: number; flags: { index: number; field: "company" | "department" | "industry" }[] }
+export type ReviewResult = {
+  checked: number
+  flags: { index: number; field: "company" | "department" | "industry" }[]
+  crmCleared?: number
+  crmUnavailable?: boolean
+}
 export type PreviewReview = {
   rows: number
   findings: ReviewFinding[]
@@ -17,7 +22,32 @@ export type PreviewReview = {
 
 const clean = (value: unknown) => String(value ?? "").trim()
 const normalize = (value: string) => value.replace(/\s+|㈜|\(주\)/g, "").toLowerCase()
-const compact = (value: string) => clean(value).slice(0, 48)
+const inputLimit = 48
+const compact = (value: string) => clean(value).slice(0, inputLimit)
+
+// Match registered spellings, never a fuzzy news alias or a truncated worker value.
+function registeredName(value: string) {
+  return value.normalize("NFKC").replace(/\s+/g, "").toLowerCase()
+    .replace(/^(?:주식회사|\(주\))|(?:주식회사|\(주\))$/g, "")
+}
+
+export function filterCrmCompanyFlags(result: ReviewResult, rows: Pick<ReviewInput, "company">[],
+  records: readonly { company: string }[] | undefined): ReviewResult {
+  const registered = new Set<string>()
+  for (const record of records ?? []) {
+    const name = registeredName(record.company)
+    if (name) registered.add(name)
+  }
+  if (!registered.size) return { ...result, crmUnavailable: true }
+  const cleared = new Set<number>()
+  const flags = result.flags.filter(({ index, field }) => {
+    const company = rows[index]?.company
+    if (field !== "company" || !company || company.length >= inputLimit || !registered.has(registeredName(company))) return true
+    cleared.add(index)
+    return false
+  })
+  return { checked: result.checked, flags, crmCleared: cleared.size }
+}
 
 // Propose a reference spelling only for a single edit in a reasonably distinctive name.
 function similar(name: string, known: Map<string, string>) {

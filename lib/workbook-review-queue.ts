@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { workbookReviewEval as run } from "./shared-db-store"
-import { inspectWorkbook, type ReviewResult } from "./workbook-review"
+import { readSalesWatchCrmSnapshot, workbookReviewEval as run } from "./shared-db-store"
+import { filterCrmCompanyFlags, inspectWorkbook, type ReviewResult } from "./workbook-review"
 
 const uuid = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
 
@@ -57,11 +57,27 @@ export async function renewReview(id: string, token: string) {
 export async function finishReview(id: string, token: string, result: ReviewResult) {
   if (!uuid(id) || !uuid(token) || !Number.isInteger(result?.checked) || result.checked < 0 ||
       result.checked > 48 || !Array.isArray(result.flags) || result.flags.length > result.checked * 3) return false
-  const flags = []
+  const flags: ReviewResult["flags"] = []
   for (const flag of result.flags) {
     if (!Number.isInteger(flag?.index) || flag.index < 0 || flag.index >= result.checked ||
         !["company", "department", "industry"].includes(flag.field)) return false
     flags.push({ index: flag.index, field: flag.field })
+  }
+  let verified: ReviewResult = { checked: result.checked, flags }
+  if (flags.some(flag => flag.field === "company")) {
+    try {
+      const raw = await run(`
+        if redis.call('HGET',KEYS[3],'token') ~= ARGV[1] then return nil end
+        return redis.call('HGET',KEYS[3],'rows')`, id, [token])
+      if (!raw) return false
+      const snapshot = await Promise.race([
+        readSalesWatchCrmSnapshot(),
+        new Promise<null>(resolve => setTimeout(resolve, 3000, null)),
+      ])
+      verified = filterCrmCompanyFlags(verified, JSON.parse(raw), snapshot?.records)
+    } catch {
+      verified.crmUnavailable = true
+    }
   }
   return !!await run(`
     if redis.call('HGET',KEYS[3],'token') ~= ARGV[2] then return nil end
@@ -69,7 +85,7 @@ export async function finishReview(id: string, token: string, result: ReviewResu
     redis.call('HDEL',KEYS[3],'rows','token')
     redis.call('HSET',KEYS[3],'result',ARGV[4])
     redis.call('ZREM',KEYS[1],ARGV[1])
-    return 'ok'`, id, [id, token, String(result.checked), JSON.stringify({ checked: result.checked, flags })])
+    return 'ok'`, id, [id, token, String(result.checked), JSON.stringify(verified)])
 }
 
 export async function readReview(id: string, actor: string, canEditPending: boolean) {

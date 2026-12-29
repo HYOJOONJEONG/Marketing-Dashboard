@@ -33,7 +33,31 @@ const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
 })
 
-const { inspectWorkbook } = load('workbook-review')
+const { inspectWorkbook, filterCrmCompanyFlags } = load('workbook-review')
+
+test('CRM spellings clear only exact company alerts, preserving review coverage and other fields', () => {
+  const rows = Array.from({length:32}, (_,i) => ({company:i < 4 ? '가상생명보험' : i < 9 ? 'ABC증권' : '가상생명보헙'}))
+  const flags = rows.slice(0,10).map((_,index)=>({index,field:'company'}))
+  flags.push({index:0,field:'department'},{index:5,field:'industry'})
+  const result = {checked:32,flags}
+  const verified = filterCrmCompanyFlags(result, rows, [{company:'㈜가상생명보험'}, {company:'ＡＢＣ 증권 주식회사'}])
+  assert.equal(verified.checked,32)
+  assert.equal(verified.crmCleared,9)
+  assert.deepEqual(verified.flags,flags.slice(9))
+  assert.equal(result.flags.length,12)
+})
+
+test('unavailable CRM, incomplete names and substrings cannot hide company warnings', () => {
+  const rows = [{company:'가상'}, {company:' '}, {company:'가'.repeat(48)}]
+  const result = {checked:3,flags:rows.map((_,index)=>({index,field:'company'}))}
+  for (const records of [undefined,[]]) {
+    const verified = filterCrmCompanyFlags(result,rows,records)
+    assert.equal(verified.crmUnavailable,true)
+    assert.deepEqual(verified.flags,result.flags)
+  }
+  const verified = filterCrmCompanyFlags(result,rows,[{company:'가상증권'},{company:'가'.repeat(48)}])
+  assert.deepEqual(verified.flags,result.flags)
+})
 
 test('preview reviews the entire ledger, separates excluded IDs and limits the worker to changed business fields', () => {
   const old = { id:'old', idCode:'E1', companyName:'테스트금융', departmentName:'채권운용팀', recommender:'기존담당자', contractMonth:'27년 1월' }
