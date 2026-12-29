@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { useWorkbookReview, WorkbookReviewPanel } from "./workbook-review-panel"
+import type { PreviewReview } from "@/lib/workbook-review"
 import { ArrowRight, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
@@ -101,6 +103,7 @@ function PendingChanges({ comparisons, heading }: {
 }
 
 type Preview = {
+  review?: PreviewReview
   comparisons?: PendingComparisons
   comparison?: FileComparison
   dashboardChanges?: ContractChange[]
@@ -430,6 +433,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [historyLoading, setHistoryLoading] = useState(false)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  const aiReview = useWorkbookReview(open && mode === "upload" ? preview?.review : undefined)
   const [cancelIds, setCancelIds] = useState<string[]>([])
   const [reviewed, setReviewed] = useState(false)
   const adjustments = preview?.summary?.adjustments ?? []
@@ -516,13 +520,19 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
 
   async function upload(mode: "preview" | "commit", source: File) {
     if (mode === "preview") { setCancelIds([]); setPreview(null); setReviewed(false) }
-    if (mode === "commit" && preview && (preview.candidates?.length || adjustments.length)) {
+    if (mode === "commit" && preview && !target && (preview.candidates?.length || adjustments.length || aiReview.warning)) {
       if ((adjustments.length && !reviewed) || moveBlocked) return
       const candidates = preview.candidates ?? []
       const removing = candidates.filter(row => cancelIds.includes(rowKey(row)))
       const names = removing.map(row => [listName(row.kind), row.code, row.company, row.department].join(" · "))
-      const review = adjustments.length ? [`회사명 정정 ${correctionsCount}건 · 청구보류 → 해지 이동 ${moves}건`] : []
-      if (!window.confirm([...review, `원장에 없는 ${candidates.length}건 중 ${removing.length}건 제거 · ${candidates.length - removing.length}건 유지`, ...names, "반영하고 스냅샷을 저장할까요?"].join("\n"))) return
+      const confirmation = [
+        aiReview.warning,
+        adjustments.length ? `회사명 정정 ${correctionsCount}건 · 청구보류 → 해지 이동 ${moves}건` : "",
+        candidates.length ? `원장에 없는 ${candidates.length}건 중 ${removing.length}건 제거 · ${candidates.length - removing.length}건 유지` : "",
+        ...names,
+        "반영하고 스냅샷을 저장할까요?",
+      ]
+      if (!window.confirm(confirmation.filter(Boolean).join("\n"))) return
     }
     setBusy(true)
     setError("")
@@ -694,6 +704,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
             </button>
             {preview?.comparison && <ComparisonPanel comparison={preview.comparison} heading={file ? "업로드 미리보기" : "저장한 파일"}/>}
           </div>
+          {preview && file && !replacement && (preview.review
+            ? <WorkbookReviewPanel review={preview.review} ai={aiReview}/>
+            : <p role="alert" className="text-sm text-amber-800">{aiReview.warning}</p>)}
           {preview?.summary?.counts && <section aria-label="엑셀 원장 대조" className="space-y-2 border-y border-slate-200 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <h3 className="font-bold">엑셀 원장</h3>

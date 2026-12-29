@@ -33,6 +33,57 @@ const row = (code, fields = {}) => ({
   code, company: '테스트금융', department: '', industry: '', month: '', owner: '', status: '', replacement: '', note: '', ...fields,
 })
 
+const { inspectWorkbook } = load('workbook-review')
+
+test('preview reviews the entire ledger, separates excluded IDs and limits the worker to changed business fields', () => {
+  const old = { id:'old', idCode:'E1', companyName:'테스트금융', departmentName:'채권운용팀', recommender:'기존담당자', contractMonth:'27년 1월' }
+  const state = {contracts:[old], collection:{integrated:[{idCode:'E3'}]}}
+  const upload = { contracts:[row('E1',{owner:'바뀐담당자'}), row('E2',{company:'테스트금융사',owner:'권유자',note:'메모',month:'2027.02',department:'자금부'}),row('E3')] }
+  const plan = buildContractSnapshotPlan(state,upload,meta,user,[])
+  const lines = auditList('contracts', state.contracts, plan.contracts, plan.issues)
+  const {review,input} = inspectWorkbook(upload,lines,[],state,[{at:meta.at,sources:{contracts:'excel'},sheets:{contracts:Array(12)}}])
+  assert.equal(review.rows,3)
+  assert.equal(review.counts[0].added,1)
+  assert.equal(review.targets[0].code,'E2')
+  assert.equal(input.length,1)
+  assert.equal(input[0].priorCompany,'테스트금융')
+  assert.doesNotMatch(JSON.stringify(input), /E[123]|담당자|권유자|메모/)
+  assert.match(review.findings.find(f=>!f.code).message,/25%/)
+  assert.match(review.findings.find(f=>f.code==='E1').message,/기존 담당자 유지/)
+  assert.match(review.findings.find(f=>f.code==='E3').message,/통합관리/)
+  assert.equal(old.recommender,'기존담당자')
+})
+
+test('preflight checks dates, fees, moves and missing candidates without changing the ledger', () => {
+  const sheet = {items:[{id:'t',customerId:'E1',companyName:'테스트금융',penalty:10000}],
+    holdItems:[{id:'h',customerId:'E2',companyName:'이전금융'}]}
+  const state = {termination:{sheets:[sheet]}}
+  const original = JSON.stringify(state)
+  const upload = {termination:[row('E1',{month:'2027.01.02',receivedDate:'2027.01.03',penalty:'100,000'}),
+    row('E2',{month:'2027.02.01',receivedDate:'2027.01.01'})],hold:[row('E3',{month:'27년 2월',endDate:'27년 1월'})]}
+  const changes = planPendingLists(state.termination, upload, 'preview')
+  const next = changes.termination.sheets[0]
+  const lines = [...auditList('termination',sheet.items,next.items),...auditList('hold',sheet.holdItems,next.holdItems)]
+  lines.find(l=>l.code==='E2' && l.action==='추가').action = '청구보류에서 이동'
+  const {review,input} = inspectWorkbook(upload,lines,[{kind:'hold',code:'E4'}],state,[])
+  assert.equal(review.counts[0].moved,1)
+  assert.equal(review.counts[0].added,0)
+  assert.equal(review.counts[1].missing,1)
+  assert.equal(input[0].priorCompany,'이전금융')
+  assert.match(review.findings.find(f=>f.code==='E1').message,/해지일이 접수일보다.*10배/)
+  assert.match(review.findings.find(f=>f.code==='E3').message,/종료월이 시작월보다/)
+  assert.equal(JSON.stringify(state), original)
+})
+
+test('only the AI queue is capped; deterministic checks never truncate', () => {
+  const contracts = Array.from({length:50},(_,i)=>row('E'+i))
+  const {review,input} = inspectWorkbook({contracts},auditList('contracts',[],contracts),[],{},[])
+  assert.equal(review.eligible,50)
+  assert.equal(review.findings.length,50)
+  assert.equal(input.length,48)
+  assert.equal(inspectWorkbook({contracts},[],[],{},[]).input.length,0)
+})
+
 test('audit reflects committed fields, counts customers once and distinguishes skips across lists', () => {
   const old = {id:'old',companyName:'테스트금융',departmentName:'전략팀',note:'보존'}
   const state = {contracts:[{...old,idCode:'E1',industry:'증권'}, {...old,id:'remove',idCode:'E2'}],

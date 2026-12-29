@@ -89,7 +89,7 @@ export function buildContractSnapshotPlan(state: Record<string, any>, upload: Im
   return { snapshot, contracts, issues, summary: { added: additions.length, updated: updates.size, unchanged, alreadyIntegrated, conflicts } }
 }
 
-function dashboardDate(value = "", monthOnly = false) {
+export function dashboardDate(value = "", monthOnly = false) {
   if (!value.trim()) return ""
   const match = value.trim().match(/^(\d{4}|\d{2})[.년\/-]\s*(\d{1,2})(?:[.월\/-]\s*(\d{1,2}))?[일월.]?$/)
   if (!match || (!monthOnly && !match[3])) return null

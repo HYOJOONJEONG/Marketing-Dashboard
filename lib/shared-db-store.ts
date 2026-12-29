@@ -22,9 +22,17 @@ const KV_REST_API_TOKEN =
   ""
 const REDIS_URL = process.env.REDIS_URL?.trim() || ""
 const SHARED_DB_READ_ONLY = process.env.SHARED_DB_READ_ONLY === "1"
-export async function salesWatchQueueEval(script:string,args:string[]) {
+export function salesWatchQueueEval(script:string,args:string[]) {
+  return runQueueScript(script, ["saleswatch:{pull}:jobs","saleswatch:{pull}:pending"], args)
+}
+
+export function workbookReviewEval(script: string, ticket: string, args: string[]) {
+  return runQueueScript(script, ["workbook:{review}:pending", "workbook:{review}:online", "workbook:{review}:job:" + ticket], args)
+}
+
+async function runQueueScript(script: string, keys: string[], args: string[]) {
   if(process.env.VERCEL!=="1" || SHARED_DB_READ_ONLY) throw Error("Queue disabled")
-  const cmd=["EVAL",script,"2","saleswatch:{pull}:jobs","saleswatch:{pull}:pending",...args]
+  const cmd=["EVAL",script,String(keys.length),...keys,...args]
   if(kvConfigured()) return kvCommand<string|null>(cmd)
   if(redisConfigured()) return redisCommand<string|null>(REDIS_URL,cmd)
   throw Error("Queue storage unavailable")

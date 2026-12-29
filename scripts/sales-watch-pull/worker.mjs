@@ -1,4 +1,5 @@
 import {validateEntities} from './entity-evidence.mjs'
+import { reviewRows } from './workbook-review.mjs'
 import {setTimeout as sleep} from 'node:timers/promises'
 const endpoint=process.env.SW_LOCAL_ENDPOINT
 const live=endpoint==='https://info-biz.vercel.app/api/sales-watch/worker'
@@ -43,9 +44,15 @@ do {
   let jobId = ''
   let started = Date.now()
   try {
-    const job=await post({op:'claim'})
+    const job=await post({op:'claim',workbookReview:true})
     if(!job){if(process.argv.includes('--once')) break;await sleep(3000);continue}
     jobId = job.id
+    if (job.payload.kind === 'workbook-review-v1') {
+      stage = 'workbook-review'
+      const result = await reviewRows(job.payload.rows)
+      await post({op:'review-finish', id:job.id, token:job.token, result})
+      continue
+    }
     stage = 'source'
     started = Date.now()
     process.send?.({claimed:job.id})

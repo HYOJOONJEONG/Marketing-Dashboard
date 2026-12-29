@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { previewReview, readReview } from "@/lib/workbook-review-queue"
 import { after, NextResponse } from "next/server"
 import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
@@ -48,6 +49,14 @@ async function authorize(edit = false) {
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams
+  const ticket = params.get("review")
+  if (ticket !== null) {
+    const auth = await authorize(true)
+    if (!auth.ok) return auth.response
+    const { user, permissionIndex } = auth.context
+    return json(await readReview(ticket, user.id, hasPermission(permissionIndex, "terminationManagement", "edit"))
+      .catch(() => ({ state: "unavailable" })))
+  }
   const kind = params.get("sheet")
   if (kind === "contracts" || kind === "termination" || kind === "hold") {
     const auth = await requireApiPermission(kind === "contracts" ? "newContractsList" : "terminationManagement", "view")
@@ -238,7 +247,9 @@ export async function POST(request: Request) {
       const result = { revision, summary, snapshot: snapshotSummary(plan.snapshot), carryovers: [],
         comparisons: pendingComparisons(current.snapshots, upload) }
       if (mode === "preview" && conflicts.length) await validationFailure(meta, lines)
-      if (mode === "preview") return json({ ...result, candidates, canRemove })
+      if (mode === "preview") return json({
+        review: await previewReview(user.id, upload, lines, candidates, current.state, current.snapshots),
+        ...result, candidates, canRemove })
       if (conflicts.length) return fail("충돌 항목을 먼저 확인해주세요.", 409)
       if (moved.size && !canRemove) return fail("청구보류에서 해지로 이동하려면 삭제 권한이 필요합니다.", 403)
       if (adjustments.length && form?.get("reviewedAdjustments") !== revision) {
@@ -258,7 +269,9 @@ export async function POST(request: Request) {
       comparison: contractComparisons(current.snapshots)(plan.snapshot.sheets.contracts),
       dashboardChanges: contractChangeDetails(lines),
     }
-    if (mode === "preview") return json({ ...report, revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
+    if (mode === "preview") return json({
+      review: await previewReview(user.id, upload, lines, candidates, current.state, current.snapshots),
+      ...report, revision, summary: plan.summary, snapshot: snapshotSummary(plan.snapshot), candidates, canRemove, carryovers, carryoverYear: current.annual?.activeYear })
     if (form?.get("revision") !== revision) return fail("미리보기 이후 목록이 바뀌었습니다. 다시 미리보기로 확인해주세요.", 409)
     if (plan.summary.conflicts.length) return fail("서로 다른 회사의 같은 고객번호를 먼저 확인해주세요.", 409)
     const changed = plan.summary.added + plan.summary.updated + removals.length > 0
