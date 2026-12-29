@@ -41,25 +41,23 @@ export function BillingHoldCount({ total, future }: { total: number; future: num
   const weekly = total - future
   const count = (n: number) => n.toLocaleString("ko-KR") + "건"
   return (
-    <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold text-slate-700">청구보류</span>
-        <div role="group" aria-label="청구보류 집계 기준" className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
-          {["금주", "전체"].map(label => (
-            <button key={label} type="button" aria-pressed={showAll === (label === "전체")}
-              onClick={() => setShowAll(label === "전체")}
-              className="min-h-9 min-w-12 rounded-md px-2 text-xs font-semibold text-slate-600 hover:text-blue-700 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm">
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div aria-live="polite" aria-atomic="true">
-        <div className="mt-1 text-[20px] font-extrabold tabular-nums">{count(showAll ? total : weekly)}</div>
-        <div className="mt-1 text-xs text-slate-600">
+    <div className="order-last flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 @min-[760px]:order-none @min-[760px]:w-auto @min-[760px]:border-l @min-[760px]:border-slate-200 @min-[760px]:pl-4">
+      <span className="whitespace-nowrap text-[13px] font-semibold text-slate-700">청구보류</span>
+      <div aria-live="polite" aria-atomic="true" className="contents tabular-nums">
+        <strong className="min-w-[4ch] whitespace-nowrap text-lg text-blue-700">{count(showAll ? total : weekly)}</strong>
+        <div className="order-last break-keep text-xs text-slate-600 @max-[500px]:w-full">
           {showAll ? "금주 " + count(weekly) + " + 다음 달 이후 " + count(future)
             : "전체 " + count(total) + " 중 다음 달 이후 " + count(future) + " 제외"}
         </div>
+      </div>
+      <div role="group" aria-label="청구보류 집계 기준" className="inline-flex rounded-lg bg-slate-100 p-0.5 @max-[500px]:ml-auto">
+        {["금주", "전체"].map(label => (
+          <button key={label} type="button" aria-pressed={showAll === (label === "전체")}
+            onClick={() => setShowAll(label === "전체")}
+            className="min-h-9 min-w-11 rounded-md px-2 text-xs font-semibold text-slate-600 hover:text-blue-700 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm sm:min-h-7">
+            {label}
+          </button>
+        ))}
       </div>
     </div>
   )

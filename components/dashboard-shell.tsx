@@ -3592,14 +3592,18 @@ function ContractExcelNotice({ kind }: { kind: "contracts" | "termination" }) {
     }
   }
   return (
-    <aside className="min-w-0 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm text-slate-800">
+    <aside className={isNew
+      ? "min-w-0 rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm text-slate-800"
+      : "mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 rounded-md bg-emerald-50/60 px-2.5 py-1.5 text-xs leading-5 text-slate-800"}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <FileSpreadsheet size={17} className="text-emerald-700" aria-hidden="true" />
         <strong>{isNew ? "신규계약은" : "해지·청구보류는"} 엑셀 업로드로만 등록합니다.</strong>
         <span>공유폴더의 <b className="text-emerald-800">{isNew ? "신규 계약 리스트" : "단말기 해지 진행사항"}</b>에 입력해 주세요.</span>
       </div>
-      <p className="mt-1">이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-emerald-100 pt-2 text-xs">
+      <p className={isNew ? "mt-1" : "break-keep"}>이동처리·실적대체 건은 <b>단말기 이동 처리, 실적 대체 리스트</b>에도 꼭 입력해 주세요.</p>
+      <div className={isNew
+        ? "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-emerald-100 pt-2 text-xs"
+        : "flex w-full flex-wrap items-center gap-x-2"}>
         <span className="select-all break-all text-slate-600">{contractFolder}</span>
         <button type="button" onClick={copyFolder} className="inline-flex items-center gap-1 rounded px-1.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
           <Copy size={14} aria-hidden="true" /><span aria-live="polite">{copied ? "복사 완료" : "경로 복사"}</span>
@@ -4838,7 +4842,7 @@ export function DashboardShell({
     ;(selectedSheet?.items || []).forEach((row: any) => {
       map.set(row.reason || "기타", (map.get(row.reason || "기타") || 0) + 1)
     })
-    return [...map.entries()]
+    return [...map.entries()].sort((a, b) => b[1] - a[1])
   }, [selectedSheet])
 
   async function sendDashboardUpdate(body: string, keepalive = false) {
@@ -11227,46 +11231,17 @@ export function DashboardShell({
           {view === "termination" && selectedSheet && (
             <div className="space-y-4">
               {terminationOptionError && <div role="status" className="text-[12px] text-rose-700">{terminationOptionError}</div>}
-              <div className={`${cardClass} p-5`}>
-                <div className="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div>
-                    <div className="text-[18px] font-bold">단말기 해지 진행사항</div>
-                    <div className="mt-2 text-[13px] text-slate-500">{getSafeTerminationTeamLabel(selectedSheet.teamLabel)}</div>
-                    <div className="mt-1 space-y-1 text-[13px] text-slate-600">{getSafeTerminationGuidelines(selectedSheet.guidelines).map((line: string) => <div key={line}>{line}</div>)}</div>
+              <section aria-label="단말기 해지 진행사항" className="@container rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:px-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <div className="flex items-center gap-2 whitespace-nowrap text-[13px] font-semibold text-slate-700">
+                    금주 해지
+                    <strong className="text-lg tabular-nums text-slate-950">{formatNumber(visibleWeeklyTerminationCount)}건</strong>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(9rem,1fr)_minmax(16rem,auto)]">
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <div className="flex min-h-10 items-center text-[13px] font-semibold text-slate-700">금주 해지 건수</div>
-                      <div className="mt-1 text-[20px] font-extrabold tabular-nums">{formatNumber(visibleWeeklyTerminationCount)}건</div>
-                    </div>
-                    <BillingHoldCount total={holdItems.length} future={futureHoldCount} />
-                  </div>
-                </div>
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-                  <div className="mb-2 text-[13px] font-semibold text-slate-700">해지 현황 구분</div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center rounded-full bg-slate-900 px-3 py-1.5 text-[12px] font-semibold text-white">
-                      합계 {formatNumber(reasonSummary.reduce((sum, [, value]) => sum + Number(value), 0))}건
-                    </span>
-                    {reasonSummary.map(([key, value]) => (
-                      <span
-                        key={key}
-                        className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-700"
-                      >
-                        <span className="mr-2 text-slate-500">{key}</span>
-                        <span className="font-semibold text-slate-900">{formatNumber(value)}건</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <ContractExcelNotice kind="termination" />
-              </div>
-              <div className="space-y-4">
-                <div className="flex items-center justify-end">
+                  <BillingHoldCount total={holdItems.length} future={futureHoldCount} />
                   <button
                     type="button"
                     onClick={() => setShowTerminationArchive((prev) => !prev)}
-                    className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                    className="ml-auto flex min-h-9 items-center gap-1.5 rounded-md border border-slate-200 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-8 sm:px-3 sm:text-[13px]"
                   >
                     {showTerminationArchive ? (
                       <>
@@ -11282,6 +11257,25 @@ export function DashboardShell({
                     ) : "해지확정 리스트 보기"}
                   </button>
                 </div>
+                <div className="mt-2 flex items-start gap-4 border-t border-slate-100 py-2 text-[13px] leading-5">
+                  <span className="shrink-0 font-semibold text-slate-700">해지 사유</span>
+                  <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+                    {reasonSummary.map(([key, value]) => (
+                      <div key={key} className="flex min-w-0 gap-1.5">
+                        <dt className="break-words text-slate-600">{key}</dt>
+                        <dd className="shrink-0 font-semibold tabular-nums text-slate-950">{formatNumber(value)}건</dd>
+                      </div>
+                    ))}
+                    {!reasonSummary.length && <div><dt className="sr-only">해지</dt><dd>내역 없음</dd></div>}
+                  </dl>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-2 text-xs leading-5 text-slate-600">
+                  <span className="font-semibold">{getSafeTerminationTeamLabel(selectedSheet.teamLabel)}</span>
+                  {getSafeTerminationGuidelines(selectedSheet.guidelines).map((line: string) => <span key={line}>{line}</span>)}
+                </div>
+                <ContractExcelNotice kind="termination" />
+              </section>
+              <div className="space-y-4">
                 <div className={`${cardClass} overflow-hidden p-0 ${showTerminationArchive ? "hidden" : ""}`}>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
                     <div className="flex items-center gap-2">
