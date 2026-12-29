@@ -265,6 +265,76 @@ test('archive export keeps a filterable change log, dated sheets and a clean cur
   assert.deepEqual(Array.from(parsed.hold,r=>r.code),['H1'])
 })
 
+test('renamed tabs survive reload, stay scoped, and leave the live workbook import unchanged', () => {
+  const {sheetNameError} = load('contract-snapshot-weeks')
+  const {archiveSheetLabels, contractComparisons} = load('contract-snapshot-plan')
+  const {buildArchiveWorkbook} = load('contract-activity-xlsx')
+  for (const bad of ['', '2026.12.01 (2)', '해지 리스트','신규 계약','변경 이력','History','x'.repeat(32),"'a","b'", ...'[]:/?*\\']) {
+    assert.ok(sheetNameError(bad,[]), bad)
+  }
+  assert.ok(sheetNameError('weekly',['WEEKLY']))
+  const name = '1주차 & 최종'
+  assert.equal(sheetNameError(name,[]),'')
+  const source = buildContractSnapshotPlan({}, {contracts:[row('ARCHIVE')],termination:[row('T')],hold:[row('H')]},meta,user,[]).snapshot
+  const original = {...source,tabNames:{contracts:name,pending:'통합본'}}
+  const saved = JSON.parse(JSON.stringify([original,{...source,id:'later',at:'2026-12-11T03:00:00Z'}]))
+  const labels = archiveSheetLabels(saved,'contracts')
+  assert.equal(labels.get('later'),'2026.12.11 (2)')
+  for (const list of ['hold','termination']) assert.equal(archiveSheetLabels(saved,list).get(meta.id),'통합본')
+  const comparison = contractComparisons(saved,'contracts')(source.sheets.contracts,saved[1])
+  assert.ok(comparison.baseline.includes(name))
+  const template = {widths:[20,20], values:[['회사명','ID'],['예시','LIVE']]}
+  const data = buildArchiveWorkbook([{...template,name:'신규계약'},
+    {...template,name:labels.get(meta.id),values:[template.values[0],['예시','ARCHIVE']]}],
+    [{label:labels.get(meta.id),list:'신규계약',comparison}])
+  const files = require('fflate').unzipSync(data)
+  for (const filename of ['xl/workbook.xml','xl/worksheets/sheet2.xml'])
+    assert.match(Buffer.from(files[filename]).toString(),/1주차 &amp; 최종/)
+  assert.deepEqual(Array.from(parseContractWorkbook(data).contracts,r=>r.code),['LIVE'])
+})
+
+test('rename endpoint requires edit access and an unchanged target; only archive metadata and audit are written', async () => {
+  const snapshot = buildContractSnapshotPlan({}, {termination:[row('A')],hold:[row('B')]},meta,user,[]).snapshot
+  const current = {snapshots:[snapshot]}
+  let allowPending = false
+  const commits = []
+  const deps = {
+    'node:crypto':require('node:crypto'),
+    'next/server':{NextResponse:{json:(body,{status})=>({body,status})}},
+    '@/lib/auth/server':{requireApiPermission:async (menu,access)=>{
+      assert.equal(menu,'newContractsList')
+      assert.equal(access,'edit')
+      return {ok:true,context:{user:{...user,name:'검증'},permissionIndex:{}}}
+    }},
+    '@/lib/auth/permissions':{getContractAccessScope:()=>'all',hasPermission:(_,menu,access)=>access==='view'||allowPending},
+    '@/lib/shared-db-store':{readContractUploadState:async()=>current,recordWorkbookFailure:async()=>{},
+      commitContractUpload:async(...args)=>{ commits.push(args);return true }},
+    '@/lib/contract-snapshot-weeks':load('contract-snapshot-weeks'),
+    '@/lib/contract-snapshot-plan':load('contract-snapshot-plan'),
+    '@/lib/workbook-audit':load('workbook-audit')
+  }
+  const route = {}
+  const source = fs.readFileSync(path.join(__dirname,'../app/api/contract-workbooks/route.ts'),'utf8')
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+    {exports:route,require:key=>deps[key]||{}})
+  const put = async patch => (await route.PUT({json:async()=>({id:meta.id,sheet:'hold',label:'2026.12.11',version:meta.at,name:'마감',...patch})})).status
+  assert.equal(await put(),403)
+  allowPending = true
+  assert.equal(await put({version:'stale'}),409)
+  assert.equal(await put({name:'해지'}),400)
+  assert.equal(commits.length,0)
+  assert.equal(await put(),200)
+  assert.equal(commits.length,1)
+  const [guard,next,contracts,annual,replace,termination,audit] = commits[0]
+  assert.equal(guard,current)
+  assert.equal(replace,true)
+  assert.deepEqual([contracts,annual,termination],[undefined,undefined,undefined])
+  assert.equal(next.sheets,snapshot.sheets)
+  assert.equal(next.at,snapshot.at)
+  assert.equal(next.tabNames.pending,'마감')
+  assert.equal(audit.lines[0].changes[0].join('|'),'시트명|2026.12.11|마감')
+})
+
 test('snapshot weeks use Korean Monday boundaries and the correct week-year', () => {
   assert.equal(snapshotWeek('2026-12-06T14:59:59Z').key, '2026-11-30')
   assert.equal(snapshotWeek('2026-12-06T15:00:00Z').label, '2026년 50주차 (12.7 ~ 12.13)')

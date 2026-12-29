@@ -5,6 +5,7 @@ import { getContractAccessScope, hasPermission } from "@/lib/auth/permissions"
 import { getRequestIp, requireApiPermission } from "@/lib/auth/server"
 import { appendActivityLog, updateAuthState } from "@/lib/auth/store"
 import { archiveKinds, WorkbookRowError, parseContractWorkbook, snapshotSummary } from "@/lib/contract-workbook"
+import { sheetNameError } from "@/lib/contract-snapshot-weeks"
 import { auditList, failedBatch, listNames, type AuditLine, type AuditMeta } from "@/lib/workbook-audit"
 import { workbookPreviewLists, archiveDifferences, archiveSheetLabels, pendingComparisons, contractChangeDetails, contractComparisons, matchesWorkbookCodes, missingWorkbookRows, planPendingLists, removeArchiveSheet } from "@/lib/contract-snapshot-plan"
 import { appendCarryovers, buildCarryoverCorrection, buildContractSnapshotPlan, getCarryoverCandidates, getCarryoverCorrections, importRevision, replaceArchiveSnapshot } from "@/lib/contract-snapshot-plan"
@@ -295,6 +296,49 @@ export async function POST(request: Request) {
     const detail = error instanceof Error ? error.message : ""
     console.error("contract_workbook_save_failed", detail)
     return fail(detail.startsWith("스냅샷 보관 용량") || detail.startsWith("현재 ") ? detail : "엑셀 저장 결과를 확인하지 못했습니다. 스냅샷 목록을 확인해주세요.", 503)
+  }
+}
+
+export async function PUT(request: Request) {
+  const auth = await authorize(true)
+  if (!auth.ok) return auth.response
+  const { user, permissionIndex } = auth.context
+  const body = await request.json().catch(() => null)
+  const kind: unknown = body?.sheet
+  if (!body?.id || typeof body.name !== "string" ||
+      (kind !== "contracts" && kind !== "termination" && kind !== "hold"))
+    return json({ error: "변경할 시트와 이름을 확인해주세요." }, 400)
+  if (kind !== "contracts" && !hasPermission(permissionIndex, "terminationManagement", "edit"))
+    return json({ error: "해지 시트 관리 권한이 없습니다." }, 403)
+  const meta: AuditMeta = { actorId: user.id, actorName: user.name, batch: randomUUID(),
+    createdAt: new Date().toISOString(), filename: "", task: "시트 이름 변경" }
+  const lines: AuditLine[] = []
+  const fail = (reason: string, status: number) => failedResponse(meta, reason, status, {}, lines)
+  try {
+    const current = await readContractUploadState()
+    const snapshot = current.snapshots.find(item => item.id === body.id && !item.deletedAt)
+    if (!snapshot) return fail("해당 시트가 없습니다.", 404)
+    meta.filename = snapshot.filename
+    const labels = archiveSheetLabels(current.snapshots, kind)
+    const before = labels.get(snapshot.id)
+    if (!before || snapshot.sources[kind] !== "excel" || body.label !== before ||
+        body.version !== (snapshot.updatedAt || snapshot.at))
+      return fail("시트가 변경되었습니다. 창을 다시 열어주세요.", 409)
+    const name = body.name.trim().normalize("NFC")
+    if (name === before) return json({ name })
+    labels.delete(snapshot.id)
+    const error = sheetNameError(name, labels.values())
+    if (error) return fail(error, 400)
+    const group = kind === "contracts" ? "contracts" : "pending"
+    const next = { ...snapshot, tabNames: { ...snapshot.tabNames, [group]: name },
+      updatedAt: new Date().toISOString(), updatedBy: user.name }
+    const paired = group === "pending" && snapshot.sources.termination === "excel" && snapshot.sources.hold === "excel"
+    lines.push({ list: paired ? "해지·청구보류" : listNames[kind], action: meta.task, changes: [["시트명", before, name]] })
+    if (!await commitContractUpload(current, next, undefined, undefined, true, undefined, { ...meta, lines }))
+      return fail("다른 변경이 있습니다. 창을 다시 열어주세요.", 409)
+    return json({ name })
+  } catch {
+    return fail("시트 이름 변경 결과를 확인하지 못했습니다. 목록을 다시 열어주세요.", 503)
   }
 }
 

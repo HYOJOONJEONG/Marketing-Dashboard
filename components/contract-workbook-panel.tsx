@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react"
 import { WorkbookReviewPanel, type Approval } from "./workbook-review-panel"
 import type { PreviewReview } from "@/lib/workbook-review"
-import { ArrowRight, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
+import { ArrowRight, Ellipsis, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import type { PendingAdjustment, workbookPreviewLists } from "@/lib/contract-snapshot-plan"
 import type { WorkbookHistoryEntry } from "@/lib/contract-activity-xlsx"
 import type { ArchiveKind, ArchiveRow, ContractSnapshot, SnapshotSummary } from "@/lib/contract-workbook"
-import { groupSnapshotsByWeek, sheetLabels } from "@/lib/contract-snapshot-weeks"
+import { groupSnapshotsByWeek, sheetLabels, sheetNameError } from "@/lib/contract-snapshot-weeks"
 
 const endpoint = "/api/contract-workbooks"
 const tabs = [
@@ -231,6 +232,7 @@ async function pendingDownload(current: Partial<Record<ArchiveKind, Record<strin
       if (t && h && (t.updatedAt !== h.updatedAt || t.label !== h.label)) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
       if (t) log.push({ list: listName("termination"), ...t, comparison: withCurrentStatus(t.comparison, "termination", lookup) })
       if (h) log.push({ list: listName("hold"), ...h, comparison: withCurrentStatus(h.comparison, "hold", lookup) })
+      // Single-sheet files are import templates: keep their internal table name recognizable.
       sheets.push(pendingSheet(single ? "해지·청구보류" : item.label,
         t?.rows?.filter(row => matchesRow(row, "termination", owner, term)),
         h?.rows?.filter(row => matchesRow(row, "hold", owner, term)),
@@ -241,12 +243,73 @@ async function pendingDownload(current: Partial<Record<ArchiveKind, Record<strin
   saveWorkbook(buildArchiveWorkbook(sheets, log), single ? "해지_청구보류_현재목록.xlsx" : "해지_청구보류_통합.xlsx")
 }
 
+type RequestSheetDelete = (sheet: HistorySheet, list: ArchiveKind) => void
+
+function HistoryTab({ item, kind, selected, disabled, onSelect, onDelete, onRename }: {
+  item: GridSheet; kind: ArchiveKind; selected: boolean; disabled: boolean
+  onSelect: () => void; onDelete?: RequestSheetDelete; onRename: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const confirming = useRef(false)
+  const action = (sheet: HistorySheet, list: ArchiveKind) =>
+    <DropdownMenuItem variant="destructive" disabled={disabled} className="min-h-10 cursor-pointer"
+      onSelect={() => {
+        confirming.current = true
+        onDelete?.(sheet, list)
+      }}>
+      <Trash2 aria-hidden />{listName(list)} 시트 삭제
+      <span className="ml-auto pl-3 text-xs tabular-nums">{sheet.count}건</span>
+    </DropdownMenuItem>
+
+  return <div className={"flex shrink-0 items-stretch border-r border-b-2 hover:bg-white " +
+      (selected ? "border-b-emerald-600 bg-white text-emerald-800" : "border-b-transparent")}
+    onContextMenu={event => {
+      if (!onDelete || disabled) return
+      event.preventDefault()
+      setOpen(true)
+    }}>
+    <button type="button" aria-pressed={selected} title={"업로드 " + date.format(new Date(item.at))}
+      onDoubleClick={() => { if (onDelete && !disabled) onRename() }}
+      className={"whitespace-nowrap py-3 pl-4 text-sm aria-pressed:font-semibold " + (onDelete ? "pr-1" : "pr-4")}
+      onClick={event => {
+        if (selected) return
+        event.currentTarget.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" })
+        onSelect()
+      }}>
+      {item.label}{kind === "contracts" && ` · ${item.count}건`}
+    </button>
+    {onDelete && <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger disabled={disabled} aria-label={item.label + " 시트 메뉴"} title="시트 메뉴"
+        className="inline-flex w-10 items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-50 data-[state=open]:bg-slate-200">
+        <Ellipsis size={17} aria-hidden/>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="min-w-48 bg-white" onCloseAutoFocus={event => {
+        if (confirming.current) event.preventDefault()
+        confirming.current = false
+      }}>
+        <DropdownMenuLabel className="max-w-72 break-all text-xs text-slate-600">{item.label}</DropdownMenuLabel>
+        <DropdownMenuItem className="min-h-10 cursor-pointer" disabled={disabled}
+          onSelect={() => { confirming.current = true; onRename() }}>
+          <Pencil aria-hidden/>이름 바꾸기
+        </DropdownMenuItem>
+        {!item.holdOnly && action(item, kind)}
+        {item.hold && action(item.hold, "hold")}
+      </DropdownMenuContent>
+    </DropdownMenu>}
+  </div>
+}
+
 function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownloadAll }: {
   kind: ArchiveKind; currentRows: ListRows; lookupRows: ListRows
-  onDelete?: (sheet: HistorySheet, list: ArchiveKind) => Promise<void>; busy: boolean
+  onDelete?: RequestSheetDelete; busy: boolean
   onDownloadAll: () => Promise<void>
 }) {
   const [history, setHistory] = useState<GridSheet[]>([])
+  const [renaming, setRenaming] = useState<GridSheet | null>(null)
+  const [draftName, setDraftName] = useState("")
+  const [renameError, setRenameError] = useState("")
+  const [renamingBusy, setRenamingBusy] = useState(false)
+  const nameInput = useRef<HTMLInputElement>(null)
   const [id, setId] = useState("")
   const cache = useRef(new Map<string, GridSheet>())
   const [active, setActive] = useState<GridSheet>()
@@ -257,12 +320,38 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
   const [owner, setOwner] = useState("")
   const [error, setError] = useState("")
   const [retry, setRetry] = useState(0)
+  const name = draftName.trim().normalize("NFC")
+  const invalidName = renaming && name !== renaming.label
+    ? sheetNameError(name, history.filter(tab => tab.id !== renaming.id).map(tab => tab.label)) : ""
+
+  async function saveName() {
+    if (!renaming || !onDelete || busy || exporting || renamingBusy || invalidName || name === renaming.label) return
+    setRenamingBusy(true)
+    setRenameError("")
+    try {
+      await responseData(await fetch(endpoint, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: renaming.id, sheet: renaming.holdOnly ? "hold" : kind,
+          version: renaming.updatedAt || renaming.at, label: renaming.label, name }),
+      }))
+      // A name is also used by the following sheet's comparison, so reload all labels.
+      cache.current.clear()
+      setActive(undefined)
+      setScope("")
+      setHistory([])
+      setRenaming(null)
+    } catch (reason) {
+      setRenameError(reason instanceof Error ? reason.message : "이름을 변경하지 못했습니다.")
+    } finally { setRenamingBusy(false) }
+  }
+
   useEffect(() => {
     if (id ? cache.current.has(id) : scope) return
+    const requestedId = scope ? id : ""
     const controller = new AbortController()
     setError("")
     const read = async (list: ArchiveKind) => {
-      const url = endpoint + "?sheet=" + list + (id ? "&id=" + encodeURIComponent(id) : "")
+      const url = endpoint + "?sheet=" + list + (requestedId ? "&id=" + encodeURIComponent(requestedId) : "")
       return responseData<{ sheets: HistorySheet[]; scope: string }>(
         await fetch(url, { cache: "no-store", signal: controller.signal }))
     }
@@ -272,14 +361,14 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
         const sheets: GridSheet[] = holds ? combineHistory(main.sheets, holds.sheets) : main.sheets
         setScope(main.scope)
         const sheet = sheets[0]
-        if (id && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 창을 다시 열어주세요.")
+        if (requestedId && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 창을 다시 열어주세요.")
         if (sheet?.rows && (!sheet.hold || sheet.hold.rows)) {
           cache.current.set(sheet.id, sheet)
-          setActive(sheet)
+          if (sheet.id === id) setActive(sheet)
           if (cache.current.size > 8) cache.current.delete(cache.current.keys().next().value!)
         }
         const summary = (item: GridSheet) => ({ ...item, rows: undefined, hold: item.hold && { ...item.hold, rows: undefined } })
-        setHistory(prev => id ? prev.map(item => item.id === id ? summary(sheet) : item) : sheets.map(summary))
+        setHistory(prev => requestedId ? prev.map(item => item.id === requestedId ? summary(sheet) : item) : sheets.map(summary))
       })
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
     return () => controller.abort()
@@ -353,7 +442,7 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
       <strong>{!id ? "현재 목록" : active?.id === id && active.label}</strong>
       <span className="text-xs text-slate-500">읽기 전용</span>
-      {id && active?.id === id && active.updatedAt && <span>교체 {date.format(new Date(active.updatedAt))}</span>}
+      {id && active?.id === id && active.updatedAt && <span className="text-xs text-slate-600">업로드 {date.format(new Date(active.at))} · 변경 {date.format(new Date(active.updatedAt))}</span>}
       <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
         <option value="">담당자 전체</option>
         {Array.from(new Set([...rows,...holds].map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
@@ -389,20 +478,43 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
       </button>
       {!scope && !error && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">과거 시트 조회 중…</span>}
       {scope && !history.length && <span className="self-center whitespace-nowrap px-4 text-sm text-slate-500">저장된 과거 시트 없음</span>}
-      {history.map(item=><button type="button" key={item.id} aria-pressed={item.id===id}
-        onClick={event=>{if(item.id!==id){
-          event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"})
+      {history.map(item => <HistoryTab key={item.id} item={item} kind={kind} selected={item.id === id}
+        onDelete={onDelete} disabled={busy || exporting || renamingBusy} onRename={() => {
+          setRenaming(item); setDraftName(item.label); setRenameError("")
+        }} onSelect={() => {
           const cached = cache.current.get(item.id)
           if (cached) {
             cache.current.delete(item.id)
             cache.current.set(item.id, cached)
           }
           setError("");setExportError(false);setActive(cached);setId(item.id);setOwner("");setQuery("")
-        }}}
-        className="shrink-0 border-r border-b-2 border-b-transparent px-4 py-3 text-sm hover:bg-white aria-pressed:border-b-emerald-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-emerald-800">
-        {item.label}{kind === "contracts" && ` · ${item.count}건`}
-      </button>)}
+        }}/>)}
     </div>
+    <Dialog open={!!renaming} onOpenChange={open => { if (!open && !renamingBusy) setRenaming(null) }}>
+      <DialogContent className="bg-white sm:max-w-sm" showCloseButton={!renamingBusy}
+        onOpenAutoFocus={event => { event.preventDefault(); nameInput.current?.select() }}>
+        <DialogTitle>시트 이름 바꾸기</DialogTitle>
+        <DialogDescription className="break-all">
+          {renaming?.paired ? "해지·청구보류 통합 시트" : listName(renaming?.holdOnly ? "hold" : kind)} · {renaming?.label}
+        </DialogDescription>
+        <form className="grid gap-4" onSubmit={event => { event.preventDefault(); event.stopPropagation(); void saveName() }}>
+          <label className="grid gap-1.5 text-sm font-medium">
+            <span>새 이름 <span className="float-right text-xs text-slate-500">{draftName.length}/31</span></span>
+            <input ref={nameInput} aria-label="새 이름" className="h-10 min-w-0 rounded-md border px-3 focus:border-emerald-700"
+              autoComplete="off" value={draftName} disabled={renamingBusy} aria-invalid={!!invalidName}
+              onChange={event => { setDraftName(event.target.value); setRenameError("") }}/>
+          </label>
+          {(invalidName || renameError) && <p role="alert" className="text-sm text-rose-700">{invalidName || renameError}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={button} disabled={renamingBusy} onClick={() => setRenaming(null)}>취소</button>
+            <button type="submit" disabled={!onDelete || busy || exporting || renamingBusy || !!invalidName || name === renaming?.label}
+              className="rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
+              {renamingBusy ? "변경 중" : "이름 변경"}
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   </div>
 }
 
@@ -435,6 +547,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [preview, setPreview] = useState<Preview | null>(null)
   const [deleting, setDeleting] = useState<{ kind: ArchiveKind; snapshot: HistorySheet | SnapshotSummary; title: string; paired: boolean } | null>(null)
   const [together, setTogether] = useState(false)
+  const cancelDelete = useRef<HTMLButtonElement>(null)
   const [replacement, setReplacement] = useState<SnapshotSummary | null>(null)
   const [dragging, setDragging] = useState(false)
   const [corrections, setCorrections] = useState<Preview["carryovers"]>([])
@@ -549,8 +662,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   }
 
   const [historyVersion, setHistoryVersion] = useState(0)
-  const labels = sheetLabels(snapshots.filter(s => contextTabs.some(([key]) => s.sources[key] === "excel")))
-  async function deleteSnapshot(snapshot: HistorySheet | SnapshotSummary, target = kind) {
+  const labels = sheetLabels(snapshots.filter(s => contextTabs.some(([key]) => s.sources[key] === "excel")),
+    initialKind === "contracts" ? "contracts" : "pending")
+  function deleteSnapshot(snapshot: HistorySheet | SnapshotSummary, target = kind) {
     const kind = target
     const label = tabs.find(([key]) => key === kind)?.[1]
     const count = "counts" in snapshot ? snapshot.counts[kind] : snapshot.count
@@ -771,9 +885,12 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         </div>}
       </div>}
       <Dialog open={!!deleting} onOpenChange={value => { if (!value) setDeleting(null) }}>
-        <DialogContent className="max-w-md bg-white">
-          <DialogTitle>과거 시트 삭제</DialogTitle>
-          <DialogDescription>{deleting?.title}</DialogDescription>
+        <DialogContent className="bg-white sm:max-w-md" onOpenAutoFocus={event => {
+          event.preventDefault()
+          cancelDelete.current?.focus()
+        }}>
+          <DialogTitle>과거 시트를 삭제할까요?</DialogTitle>
+          <DialogDescription className="font-semibold text-slate-900">{deleting?.title}</DialogDescription>
           {deleting?.paired && <fieldset className="space-y-2 text-sm">
             <legend className="mb-2 font-semibold">삭제 범위</legend>
             <label className="flex items-center gap-2"><input type="radio" name="archiveScope" checked={!together} onChange={() => setTogether(false)} />{listName(deleting.kind)} 시트만 삭제</label>
@@ -781,7 +898,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           </fieldset>}
           <p className="text-sm text-slate-600">현재 목록과 해지확정, 실적 보고는 변경되지 않습니다.</p>
           <div className="flex justify-end gap-2">
-            <button type="button" className={button} onClick={() => setDeleting(null)}>취소</button>
+            <button ref={cancelDelete} type="button" className={button} onClick={() => setDeleting(null)}>취소</button>
             <button type="button" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white" disabled={busy} onClick={() => void confirmDelete()}>
               {deleting?.paired && together ? "두 시트 삭제" : "선택한 시트 삭제"}
             </button>

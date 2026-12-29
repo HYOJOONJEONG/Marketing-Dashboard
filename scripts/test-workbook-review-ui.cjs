@@ -13,7 +13,7 @@ global.IS_REACT_ACT_ENVIRONMENT = true
 const { act, createElement } = require('react')
 const { createRoot } = require('react-dom/client')
 function component(name, deps = {}) {
-  const source = fs.readFileSync(path.join(__dirname, '../components/', name + '.tsx'), 'utf8')
+  const source = fs.readFileSync(path.join(__dirname, '../components/', name + (name.startsWith('../lib/') ? '.ts' : '.tsx')), 'utf8')
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.ReactJSX, target:ts.ScriptTarget.ES2022 }
   })
@@ -39,6 +39,92 @@ const preview = {
 const find = text => [...document.querySelectorAll('button')].find(btn=>btn.textContent.includes(text))
 const click = async element => { assert.ok(element); await act(async()=>element.click()) }
 const after = () => [...document.querySelectorAll('tbody tr td:last-child')].map(c=>Number(c.textContent))
+
+test('history menus rename paired sheets and require explicit deletion confirmation', async () => {
+  const helpers = { '@/lib/utils': {cn: (...values) => values.join(' ')} }
+  const { ContractWorkbookPanel } = component('contract-workbook-panel', {
+    '@/components/ui/dialog': component('ui/dialog',helpers),
+    '@/components/ui/dropdown-menu': component('ui/dropdown-menu',helpers),
+    './workbook-review-panel': {WorkbookReviewPanel},
+    '@/lib/contract-snapshot-weeks': component('../lib/contract-snapshot-weeks')
+  })
+  const originalFetch = global.fetch
+  const root = createRoot(document.querySelector('#root'))
+  const writes = []
+  const render = async (initialKind,canUpload) => {
+    await act(async()=>root.render(createElement(ContractWorkbookPanel, {
+      key:initialKind+canUpload, initialKind, canUpload, canViewArchives:true, currentRows:{}, lookupRows:{}
+    })))
+    await click(find('엑셀'))
+  }
+  const rightClick = async el => act(async()=>{
+    el.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))
+  })
+  const menuItems = () => [...document.querySelectorAll('[role=menuitem]')]
+  const renameRequests = []
+  const inputName = async value => act(async()=>{
+    const el = document.querySelector('input[aria-label="새 이름"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el,value)
+    el.dispatchEvent(new window.Event('input',{bubbles:true}))
+  })
+  try {
+    global.fetch = async (url,opts) => {
+      const query = new URL(url,'https://test.invalid').searchParams
+      const list = query.get('sheet')
+      if (opts?.method==='PUT') {
+        const request = JSON.parse(opts.body)
+        renameRequests.push(request)
+        return {ok:true,json:async()=>({name:request.name})}
+      }
+      if (opts?.method) writes.push([opts.method,Object.fromEntries(query)])
+      const sheets = [2,1].map(n=>({
+        id:'sheet'+n, label:renameRequests.find(r=>r.id==='sheet'+n && list!=='contracts')?.name || '2026.12.29 ('+n+')', at:'2026-12-29T0'+n+':00:00Z',
+        paired:list!=='contracts', count:list==='hold'?4:7, rows:[]
+      }))
+      return {ok:true,json:async()=>({sheets,scope:'all',remaining:null})}
+    }
+    await render('termination',true)
+    await rightClick(find('현재 목록'))
+    assert.equal(menuItems().length,0)
+    await rightClick(find('2026.12.29 (1)'))
+    assert.deepEqual(menuItems().map(i=>i.textContent),['이름 바꾸기','해지 시트 삭제7건','청구보류 시트 삭제4건'])
+    await click(menuItems()[2])
+    assert.ok(document.body.textContent.includes('청구보류 · 2026.12.29 (1) · 4건'))
+    assert.equal(document.activeElement.textContent,'취소')
+    await click(find('취소'))
+    await rightClick(find('2026.12.29 (1)'))
+    await click(menuItems()[0])
+    await inputName('금지/문자')
+    assert.ok(find('이름 변경').disabled)
+    assert.equal(renameRequests.length,0)
+    await inputName('12월 마감')
+    await click(find('이름 변경'))
+    assert.deepEqual(renameRequests,[{id:'sheet1',sheet:'termination',version:'2026-12-29T01:00:00Z',label:'2026.12.29 (1)',name:'12월 마감'}])
+    assert.ok(find('12월 마감'))
+    await act(async()=>document.querySelector('[aria-label="2026.12.29 (2) 시트 메뉴"]')
+      .dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0})))
+    await click(menuItems()[1])
+    assert.ok(document.body.textContent.includes('해지 · 2026.12.29 (2) · 7건'))
+    assert.equal(document.querySelector('input[name=archiveScope]').checked,true)
+    assert.deepEqual(writes,[])
+    await click(find('선택한 시트 삭제'))
+    assert.deepEqual(writes,[['DELETE',{id:'sheet2',sheet:'termination',version:'2026-12-29T02:00:00Z'}]])
+    await render('contracts',false)
+    await rightClick(find('2026.12.29 (1)'))
+    assert.equal(menuItems().length,0)
+    assert.equal(document.querySelector('[aria-label$="시트 메뉴"]'),null)
+    await render('contracts',true)
+    await rightClick(find('2026.12.29 (1)'))
+    assert.deepEqual(menuItems().map(i=>i.textContent),['이름 바꾸기','신규계약 시트 삭제7건'])
+    await click(menuItems()[1])
+    assert.equal(document.querySelector('input[name=archiveScope]'),null)
+    await click(find('취소'))
+    assert.equal(writes.length,1)
+  } finally {
+    await act(async()=>root.unmount())
+    global.fetch = originalFetch
+  }
+})
 
 test('wait for AI, preview only Excel totals, confirm all removals and block incomplete uploads', async () => {
   const originalFetch = global.fetch

@@ -25,6 +25,7 @@ export type ImportSheets = Partial<Record<ArchiveKind, ArchiveRow[]>>
 export type ContractSnapshot = {
   cancellations?: (ArchiveDifference & { id: string })[]
   id: string; at: string; filename: string; actor: string
+  tabNames?: { contracts?: string; pending?: string }
   updatedAt?: string; updatedBy?: string; deletedAt?: string; deletedBy?: string
   counts: Record<ArchiveKind, number>; sources: Record<ArchiveKind, "excel" | "dashboard" | "deleted">
   sheetDeletions?: Partial<Record<ArchiveKind, { at: string; actor: string }>>

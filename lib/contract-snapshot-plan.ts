@@ -298,7 +298,8 @@ export function contractChangeDetails(lines: AuditLine[], file = false) {
 // Termination and hold share tab numbers, even when only one list was uploaded.
 export function archiveSheetLabels(items: ContractSnapshot[], kind: ArchiveKind) {
   return sheetLabels(items.filter(s => !s.deletedAt && (kind === "contracts"
-    ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")))
+    ? s.sources.contracts === "excel" : s.sources.termination === "excel" || s.sources.hold === "excel")),
+    kind === "contracts" ? "contracts" : "pending")
 }
 
 // Compare uploaded rows, not the merged dashboard (which retains blanks and unapproved removals).

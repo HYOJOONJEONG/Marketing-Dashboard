@@ -4,7 +4,7 @@ import type { ActivityView } from "./daily-activity"
 export const listNames = { contracts: "신규계약", termination: "해지", hold: "청구보류" }
 export type AuditMeta = {
   batch: string; filename: string; actorName: string; actorId: string; createdAt: string
-  task: "엑셀 반영" | "시트 교체" | "시트 삭제" | "미리보기"
+  task: "엑셀 반영" | "시트 교체" | "시트 삭제" | "시트 이름 변경" | "미리보기"
 }
 export type AuditLine = {
   list: string; action: string; code?: string; company?: string; reason?: string
