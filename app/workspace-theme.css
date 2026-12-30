@@ -1,0 +1,119 @@
+@keyframes workspace-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-progress { animation: workspace-progress 1.3s ease-in-out infinite; }
+}
+
+/* The screen palette follows the document, including dialogs portalled to body. */
+@media screen {
+  html.dark {
+    --background: #0d131c;
+    --foreground: #edf3fa;
+    --card: #171f2b;
+    --card-foreground: var(--foreground);
+    --popover: #1d2735;
+    --popover-foreground: var(--foreground);
+    --border: #354151;
+    --input: #415168;
+    --muted: #232e3e;
+    --muted-foreground: #a3b2c6;
+    --accent: #203754;
+    --accent-foreground: #acd4ff;
+    --ring: #79bbff;
+    --work-hover: #192e45;
+    --work-accent: #92c5ff;
+    --work-ink: var(--foreground);
+    --auto-cell: #382e1c;
+    --auto-border: #805e2c;
+    --auto-ink: #ffdf98;
+    --color-slate-50: #1d2735;
+    --color-slate-100: #253040;
+    --color-slate-200: var(--border);
+    --color-slate-300: #4b5c73;
+    --color-slate-400: #96a7bc;
+    --color-slate-500: #a6b6ca;
+    --color-slate-600: #becce0;
+    --color-slate-700: #d3deeb;
+    --color-blue-50: #172f4d;
+    --color-blue-100: #203f64;
+    --color-blue-200: #2c507a;
+    --color-blue-300: #41699b;
+    --color-rose-50: #38222e;
+    --color-rose-100: #492635;
+    --color-rose-200: #683447;
+    --color-rose-300: #965169;
+    --color-emerald-50: #12332e;
+    --color-emerald-100: #15423c;
+    --color-emerald-200: #21564c;
+    --color-emerald-300: #2e7967;
+    --color-amber-50: var(--auto-cell);
+    --color-amber-100: #49361b;
+    --color-amber-200: #684d26;
+    --color-amber-300: var(--auto-border);
+    --color-sky-50: #143143;
+    --color-sky-100: #1b3d55;
+    --color-sky-200: #2c5772;
+    --color-orange-50: #3c2b21;
+    --color-orange-100: #523325;
+    --color-orange-200: #74442a;
+    --color-orange-300: #945735;
+    --color-indigo-100: #30365c;
+    --color-indigo-300: #515d92;
+    --color-violet-100: #3b2d57;
+    --color-violet-300: #78559e;
+    --color-pink-100: #4e273f;
+    --color-pink-300: #8f4a76;
+    --color-teal-100: #143e40;
+    --color-teal-300: #267375;
+    --color-cyan-100: #133947;
+    --color-cyan-300: #276b7f;
+    --color-lime-100: #263d24;
+    --color-lime-300: #51734c;
+  }
+
+  /* Override ink separately: solid actions, overlay scrims and white text retain their contrast. */
+  @layer utilities {
+    :where(.dark) .bg-white { background-color: var(--card); }
+    :where(.dark) .bg-white\/95 { background-color: color-mix(in srgb, var(--card) 95%, transparent); }
+    :where(.dark) .bg-white\/90 { background-color: color-mix(in srgb, var(--card) 90%, transparent); }
+    :where(.dark) :is(.hover\:bg-white:hover, .focus\:bg-white:focus, .aria-pressed\:bg-white[aria-pressed="true"]) {
+      background-color: var(--popover);
+    }
+    :where(.dark) :is(.text-slate-800, .text-slate-900, .text-slate-950,
+      .hover\:text-slate-800:hover, .hover\:text-slate-900:hover, .hover\:text-slate-950:hover) { color: var(--foreground); }
+    :where(.dark) .text-slate-300, :where(.dark) .placeholder\:text-slate-300::placeholder { color: var(--color-slate-400); }
+    :where(.dark) :is(.text-blue-500, .text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900,
+      .focus\:text-blue-700:focus, .hover\:text-blue-700:hover, .aria-pressed\:text-blue-700[aria-pressed="true"],
+      .aria-pressed\:text-blue-800[aria-pressed="true"]), :where(.dark) .group:hover .group-hover\:text-blue-700 { color: #92c5ff; }
+    :where(.dark) :is(.text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900,
+      .aria-pressed\:text-emerald-800[aria-pressed="true"], .text-teal-700) { color: #72e2bc; }
+    :where(.dark) :is(.text-rose-600, .text-rose-700, .text-rose-800, .text-rose-900, .text-red-700,
+      .hover\:text-rose-600:hover, .hover\:text-rose-700:hover) { color: #ffa0af; }
+    :where(.dark) :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900, .text-amber-950) { color: var(--auto-ink); }
+    :where(.dark) .text-orange-700 { color: #ffbb8b; }
+    :where(.dark) :is(.text-sky-700, .text-sky-800, .text-cyan-700, .text-cyan-800) { color: #89defe; }
+    :where(.dark) :is(.text-indigo-700, .text-indigo-800) { color: #bdc6ff; }
+    :where(.dark) :is(.text-violet-700, .text-violet-800) { color: #d2b4ff; }
+    :where(.dark) .text-pink-700 { color: #ffb5dc; }
+    :where(.dark) .text-lime-700 { color: #c6ef94; }
+  }
+
+  html.dark .dashboard-sidebar img { filter: brightness(0) invert(1); }
+  html.dark :is(.dashboard-shell, .workspace-canvas) { background-color: var(--background); }
+  html.dark .report-canvas { background-color: #0d131c; }
+  html.dark option { background: var(--popover); color: var(--foreground); }
+  html.dark .report-editor-paper {
+    color-scheme: light;
+    background: white;
+    color: #172b35;
+  }
+}
+
+@media print {
+  html {
+    color-scheme: light !important;
+  }
+}

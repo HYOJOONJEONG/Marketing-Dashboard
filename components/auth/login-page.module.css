@@ -20,7 +20,7 @@
   letter-spacing: 0;
 }
 
-.scene[data-theme="dark"] {
+:global(html.dark) .scene {
   --accent: #83caff;
   --secondary-text: #b3c7da;
   --error-text: #ffb2ba;

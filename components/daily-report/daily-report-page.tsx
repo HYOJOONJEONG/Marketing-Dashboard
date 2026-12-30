@@ -320,7 +320,7 @@ export function DailyReportPage({
   const [reloadError, setReloadError] = useState("")
   const [copiedTarget, setCopiedTarget] = useState<"team1" | "team2" | null>(null)
   const [mobileSection, setMobileSection] = useState<MobileDailySection>("write")
-  const [timeUntilReset, setTimeUntilReset] = useState(() => getTimeUntilSeoulMidnight())
+  const [timeUntilReset, setTimeUntilReset] = useState("--:--:--")
   const isSavingRef = useRef(false)
 
   const todayEntries = useMemo(

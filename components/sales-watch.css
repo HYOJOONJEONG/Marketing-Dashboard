@@ -106,3 +106,37 @@
 .sw-crm-badge-paid strong { color: #105c38; font-weight: 800; }
 .sw-crm-badge-dept { background: #f0eaff; border-color: #d4c3f6; color: #5d3b8b; }
 .sw-owner { display: inline-flex; padding: 2px 8px; border-radius: 4px; background: #e7effa; color: #163e70; font-weight: 750; }
+
+@media screen {
+  .dark .sales-watch-ui {
+    --sw-border: var(--border);
+    --sw-ink: var(--foreground);
+    --sw-muted: var(--muted-foreground);
+    --sw-accent: var(--work-accent);
+  }
+  .dark :is(.sw-overview, .sw-feed, .sw-upload) { background: var(--card); border-color: var(--sw-border); }
+  .dark :is(.sw-feed-list > article + article, .sw-overview-stats > div) { border-color: var(--sw-border); }
+  .dark :is(.sw-segments, .sw-results-bar, .sw-search input, .sw-news-image > div:not(:has(img))) {
+    background: var(--muted);
+    border-color: var(--sw-border);
+    color: var(--sw-ink);
+  }
+  .dark .sw-segments button:is([aria-pressed="true"], [aria-selected="true"]) {
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--sw-border);
+  }
+  .dark :is(.sw-upload:hover, .sw-source:hover, .sw-feed-list > article:hover, .sw-feed-list > article:focus-within) {
+    background: var(--work-hover);
+  }
+  .dark .sw-search-button { background: #1d58be; }
+  .dark .sw-jobs .sw-kind { color: var(--sw-accent); }
+  .dark :is(.sw-owner, .sw-crm-labels, .sw-crm-badge) {
+    background: var(--color-blue-50);
+    border-color: var(--color-blue-200);
+    color: var(--sw-accent);
+  }
+  .dark .sw-crm-badge:first-child { background: #184a77; color: white; }
+  .dark .sw-crm-badge-paid { background: var(--color-emerald-50); border-color: var(--color-emerald-200); }
+  .dark :is(.sw-crm-badge-paid, .sw-crm-badge-paid strong) { color: #72e2bc; }
+  .dark .sw-crm-badge-dept { background: var(--color-violet-100); border-color: var(--color-violet-300); color: #d2b4ff; }
+}

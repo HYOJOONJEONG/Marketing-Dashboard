@@ -310,7 +310,7 @@ export function AdminConsole({ currentUser, permissions, embedded = false }: Pro
   }
 
   return (
-    <div className={embedded ? "space-y-4" : "min-h-screen bg-[#f6f8fc] px-4 py-4"}>
+    <div className={embedded ? "space-y-4" : "workspace-canvas min-h-screen bg-[#f6f8fc] px-4 py-4"}>
       {!embedded ? (
         <WorkspaceHeader currentPage="관리자페이지" currentSection={currentTab} currentUser={currentUser} showDashboardButton />
       ) : null}

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { DashboardNavigation, viewTitles, type ViewKey } from "./dashboard-navigation"
+import { ThemeToggle } from "./theme-provider"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
 import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
@@ -1577,8 +1578,8 @@ function ManualGoalInputTable({
         style={
           isTotalRow
             ? {
-                backgroundColor: "#fffbeb",
-                borderColor: "#fcd34d",
+                backgroundColor: "var(--auto-cell, #fffbeb)",
+                borderColor: "var(--auto-border, #fcd34d)",
               }
             : undefined
         }
@@ -1633,9 +1634,9 @@ function ManualGoalInputTable({
                     <input
                       className={`${manualTableInputClass} ${isTotalRow ? "font-bold text-slate-900" : ""}`}
                       style={{
-                        backgroundColor: "#fffbeb",
-                        borderColor: "#fcd34d",
-                        ...(isTotalRow ? { fontWeight: 700, color: "#0f172a" } : {}),
+                        backgroundColor: "var(--auto-cell, #fffbeb)",
+                        borderColor: "var(--auto-border, #fcd34d)",
+                        ...(isTotalRow ? { fontWeight: 700, color: "var(--auto-ink, #0f172a)" } : {}),
                       }}
                       value={String(row.quarterActual ?? "")}
                       readOnly
@@ -1647,9 +1648,9 @@ function ManualGoalInputTable({
                     <input
                       className={`${manualTableInputClass} ${isTotalRow ? "font-bold text-slate-900" : ""}`}
                       style={{
-                        backgroundColor: "#fffbeb",
-                        borderColor: "#fcd34d",
-                        ...(isTotalRow ? { fontWeight: 700, color: "#0f172a" } : {}),
+                        backgroundColor: "var(--auto-cell, #fffbeb)",
+                        borderColor: "var(--auto-border, #fcd34d)",
+                        ...(isTotalRow ? { fontWeight: 700, color: "var(--auto-ink, #0f172a)" } : {}),
                       }}
                       value={String(row.gap ?? "")}
                       readOnly
@@ -8431,7 +8432,7 @@ export function DashboardShell({
                         <td key={`${row.key}-${monthIndex}`} className={`${tdClass} p-1`}>
                           <BufferedManualInput
                             className={`${manualTableInputClass} ${isTotalRow ? "font-semibold text-slate-900" : ""}`}
-                            style={isTotalRow ? { backgroundColor: "#fffbeb", borderColor: "#fcd34d" } : undefined}
+                            style={isTotalRow ? { backgroundColor: "var(--auto-cell, #fffbeb)", borderColor: "var(--auto-border, #fcd34d)" } : undefined}
                             value={String(monthValue ?? "")}
                             onDirty={markManualInputDirty}
                             onLiveChange={(value) => previewManualRevenueCell(rowIndex, monthIndex, value)}
@@ -8511,7 +8512,7 @@ export function DashboardShell({
                       <td key={`${section.title}-${field}`} className={`${tdClass} p-1`}>
                         <BufferedManualInput
                           className={`${manualTableInputClass} ${isAutoField ? "cursor-not-allowed font-bold text-slate-900" : ""} ${section.cells.length === 4 && cellIndex === section.cells.length - 1 ? "text-left px-4" : ""}`}
-                          style={isAutoField ? { backgroundColor: "#fffbeb", borderColor: "#fcd34d" } : undefined}
+                          style={isAutoField ? { backgroundColor: "var(--auto-cell, #fffbeb)", borderColor: "var(--auto-border, #fcd34d)" } : undefined}
                           value={String(manualSummary?.[field] ?? "")}
                           readOnly={isAutoField}
                           onDirty={markManualInputDirty}
@@ -8641,7 +8642,7 @@ export function DashboardShell({
                     <td key={`${row.label}-${column}`} className={`${tdClass} p-1`}>
                       <BufferedManualInput
                         className={manualTableInputClass}
-                        style={{ backgroundColor: "#fffbeb", borderColor: "#fcd34d" }}
+                        style={{ backgroundColor: "var(--auto-cell, #fffbeb)", borderColor: "var(--auto-border, #fcd34d)" }}
                         value={isTotalColumn ? String(totalValue ?? "") : String(row.values?.[valueIndex] ?? "")}
                         onDirty={markManualInputDirty}
                         onCommit={(value) => updateManualTerminationOverviewCell(rowIndex, valueIndex, value)}
@@ -8697,7 +8698,7 @@ export function DashboardShell({
                         className={manualTableInputClass}
                         style={
                           isTotalColumn
-                            ? { backgroundColor: "#fffbeb", borderColor: "#fcd34d" }
+                            ? { backgroundColor: "var(--auto-cell, #fffbeb)", borderColor: "var(--auto-border, #fcd34d)" }
                             : undefined
                         }
                         value={isTotalColumn ? String(totalValue ?? "") : String(normalizedValues[valueIndex] ?? "")}
@@ -9185,6 +9186,7 @@ export function DashboardShell({
               <h1 className="break-keep text-[18px] font-bold text-slate-950">{viewTitles[view]}</h1>
             </div>
             <div className="dashboard-header-actions flex flex-wrap items-center justify-start gap-2 sm:justify-end sm:gap-3">
+              <ThemeToggle className="theme-toggle inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-blue-700" />
               {headerActions || (view === "manual-input" && <AnnualReportSettings year={Number(initialData?.annual?.selectedYear || initialData?.ui?.reportingYear || currentYear)} beforeAction={canChangeAnnualReport} onYearChange={onReportYearChange} />)}
               <UpdateTimestampBadge value={currentMenuUpdatedAt} />
               {showHeaderSave && (
@@ -9452,9 +9454,9 @@ export function DashboardShell({
                         <th className={weeklyThClass}>총 계약대수</th>
                       </tr>
                       <tr>
-                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "#fffbeb" }}>{formatNumber(reportSummary?.weeklyNetUnits)}대</td>
-                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "#fffbeb" }}>{formatNumber(reportSummary?.weeklyNewContracts)}대</td>
-                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "#fffbeb" }}>{formatNumber(reportSummary?.weeklyTerminationContracts)}대</td>
+                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "var(--auto-cell, #fffbeb)" }}>{formatNumber(reportSummary?.weeklyNetUnits)}대</td>
+                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "var(--auto-cell, #fffbeb)" }}>{formatNumber(reportSummary?.weeklyNewContracts)}대</td>
+                        <td className={`${weeklyTdClass} font-bold text-slate-800 print-no-highlight`} style={{ backgroundColor: "var(--auto-cell, #fffbeb)" }}>{formatNumber(reportSummary?.weeklyTerminationContracts)}대</td>
                         <td className={`${weeklyTdClass} font-semibold`}>{formatNumber(reportSummary?.cumulativeNetUnits)}대</td>
                         <td className={`${weeklyTdClass} font-semibold`}>{formatNumber(reportSummary?.cumulativeNewContracts)}대</td>
                         <td className={`${weeklyTdClass} font-semibold`}>{formatNumber(reportSummary?.cumulativeTerminationContracts)}대</td>

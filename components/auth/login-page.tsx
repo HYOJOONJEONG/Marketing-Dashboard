@@ -1,10 +1,11 @@
 "use client"
 
 import { REGEXP_ONLY_DIGITS } from "input-otp"
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Eye, EyeOff, Loader2, LockKeyhole, Moon, RefreshCw, Sun, UserRound } from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Eye, EyeOff, Loader2, LockKeyhole, RefreshCw, UserRound } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
+import { ThemeToggle } from "@/components/theme-provider"
 import styles from "./login-page.module.css"
 
 type TwoFactorState = {
@@ -23,41 +24,6 @@ const EMPTY_TWO_FACTOR: TwoFactorState = {
   manualSecret: null,
   resetAvailable: false,
   issuedAt: null,
-}
-
-function LoginScreen({ children }: { children: React.ReactNode }) {
-  const [dark, setDark] = useState(false)
-
-  useEffect(() => {
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches
-    try {
-      const preference = localStorage.getItem("login-appearance")
-      setDark(preference ? preference === "dark" : prefersDark)
-    } catch {
-      setDark(prefersDark)
-    }
-  }, [])
-
-  const toggleAppearance = () => {
-    setDark(!dark)
-    try {
-      localStorage.setItem("login-appearance", dark ? "light" : "dark")
-    } catch {
-      // The current page still supports theme changes when browser storage is blocked.
-    }
-  }
-  const label = dark ? "라이트 모드로 전환" : "다크 모드로 전환"
-
-  return (
-    <main className={styles.scene} data-theme={dark ? "dark" : "light"}>
-      <section aria-labelledby="login-title" className={styles.panel}>
-        <button type="button" onClick={toggleAppearance} className={styles.appearance} aria-label={label} title={label}>
-          {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
-        </button>
-        {children}
-      </section>
-    </main>
-  )
 }
 
 export function LoginPage() {
@@ -199,7 +165,9 @@ export function LoginPage() {
   }
 
   return (
-    <LoginScreen>
+    <main className={styles.scene}>
+      <section aria-labelledby="login-title" className={styles.panel}>
+        <ThemeToggle className={styles.appearance} />
         <header className="text-center">
           {twoFactor.setupRequired ? (
             <h1 id="login-title" className="text-xl leading-9 font-bold">인증 앱 등록</h1>
@@ -373,6 +341,7 @@ export function LoginPage() {
             </button>
           )}
         </form>
-    </LoginScreen>
+      </section>
+    </main>
   )
 }

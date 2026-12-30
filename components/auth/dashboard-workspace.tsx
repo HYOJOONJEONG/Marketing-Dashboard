@@ -82,7 +82,7 @@ export function DashboardWorkspace({
   }, [reportData?.annual?.closedAt])
 
   return (
-    <div className="min-h-screen bg-[#f6f8fc] px-4 py-4">
+    <div className="workspace-canvas min-h-screen bg-[#f6f8fc] px-4 py-4">
       {yearLoading && <div role="status" className="fixed right-5 top-5 z-[110] rounded-lg border bg-white px-4 py-3 text-sm shadow-sm">보고서 조회 중...</div>}
       <fieldset disabled={yearLoading} className="min-w-0 border-0 p-0">
       <DashboardShell

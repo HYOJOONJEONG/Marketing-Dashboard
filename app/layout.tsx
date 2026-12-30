@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { Analytics } from "@vercel/analytics/react"
 import { MobileTableEnhancer } from "@/components/mobile-table-enhancer"
+import { ThemeProvider } from "@/components/theme-provider"
 import "./globals.css"
 
 export const metadata: Metadata = {
@@ -14,10 +15,12 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="ko">
+    <html lang="ko" suppressHydrationWarning>
       <body className="font-sans antialiased">
-        {children}
-        <MobileTableEnhancer />
+        <ThemeProvider attribute="class" storageKey="login-appearance" defaultTheme="system" enableSystem>
+          {children}
+          <MobileTableEnhancer />
+        </ThemeProvider>
         <Analytics />
       </body>
     </html>

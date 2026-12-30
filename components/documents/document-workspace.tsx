@@ -231,7 +231,7 @@ export function DocumentWorkspace({ author, userId, department }: { author: stri
     {collaboration.error ? <div role="alert" className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{collaboration.error}</div> : null}
     {message ? <div className="mb-3 text-xs text-slate-500">{message}</div> : null}
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="min-w-0 overflow-visible rounded-lg border border-slate-200 bg-[#e9edf0] px-4 py-6">
+      <div className="report-canvas min-w-0 overflow-visible rounded-lg border border-slate-200 bg-[#e9edf0] px-4 py-6">
         {report ? <RichReportEditor key={collaboration.document?.id || "local"} report={report} yDoc={collaboration.yDoc} editable={canEdit} toolbarTarget={toolbarTarget} onChange={commit} onSelection={setSelected} flushRef={editorFlush} />
           : <div className="flex min-h-[500px] flex-col items-center justify-center gap-3 text-slate-400"><FileText size={40} strokeWidth={1} /><span className="text-sm">작성된 보고서가 없습니다.</span></div>}
       </div>
