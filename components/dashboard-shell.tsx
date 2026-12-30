@@ -3224,21 +3224,6 @@ function mergeManualDraftForSave(serverDraft: any, baseDraft: any, draft: any) {
   }
 }
 
-function buildManualSaveSnapshot(weeklyReport: any, user: any) {
-  const savedAt = new Date().toISOString()
-  return {
-    id: `manual-${Date.now()}`,
-    savedAt,
-    savedBy: user?.name || "",
-    revenueRows: cloneData(weeklyReport?.revenueRows || []),
-    goalRows: cloneData(weeklyReport?.goalRows || []),
-    manualSummary: cloneData(weeklyReport?.manualSummary || {}),
-    terminationOverviewRows: cloneData(weeklyReport?.terminationOverviewRows || []),
-    weeklyIndustryOverviewRows: cloneData(weeklyReport?.weeklyIndustryOverviewRows || []),
-    additionalSales: cloneData(weeklyReport?.additionalSales || []),
-  }
-}
-
 function buildManualPersistFingerprint(weeklyReport: any) {
   return {
     revenueHeaderText: weeklyReport?.revenueHeaderText,
@@ -3507,6 +3492,7 @@ export function DashboardShell({
   const readOnly = readOnlyProp || (isAnnualReportView && Boolean(initialData?.annual?.closedAt))
   const [data, setData] = useState<any>(initialData)
   const [view, setView] = useState<ViewKey>(initialView)
+  const reportUndoView = view === "manual-input" || view === "weekly-report"
   const isContractsView = view === "contracts"
   const isWeeklySelectionView = view === "weekly-selection"
   const isCollectionView = view === "collection"
@@ -3623,6 +3609,8 @@ export function DashboardShell({
   const [selectedDeliveryHistoryDate, setSelectedDeliveryHistoryDate] = useState<string>("")
   const [deliveryDraft, setDeliveryDraft] = useState<any>(null)
   const [historyStack, setHistoryStack] = useState<any[]>([])
+  const [manualUndo, setManualUndo] = useState<Array<{ draft: any; editId: number }>>([])
+  const editedCellRef = useRef<EventTarget | null>(null)
   const pendingSaveRef = useRef<number | null>(null)
   const pendingDeliveryDraftSaveRef = useRef<number | null>(null)
   const deliveryDraftRef = useRef<any>(null)
@@ -3868,7 +3856,7 @@ export function DashboardShell({
     Number(data.annual?.activeYear || initialData?.annual?.activeYear || currentYear),
   ])).filter(Number.isFinite).sort((a, b) => b - a)
   const paidOptionSourceColumns = useMemo(
-    () => buildPaidOptionInfoColumns(data.paidOptionSourceColumns || weeklyReport.paidOptionInfoColumns || []),
+    () => buildPaidOptionInfoColumns(data.paidOptionSourceColumns?.length ? data.paidOptionSourceColumns : weeklyReport.paidOptionInfoColumns || []),
     [data.paidOptionSourceColumns, weeklyReport.paidOptionInfoColumns],
   )
   const personalDashboardData = useMemo(() => {
@@ -4327,6 +4315,7 @@ export function DashboardShell({
   useEffect(() => {
     if (dirtyViewsRef.current["manual-input"] || manualSaveInFlightRef.current || manualPreviewDraftRef.current) return
     const nextDraft = buildManualDraftFromWeekly(weeklyReport, contracts, paidOptionSourceColumns)
+    setManualUndo(previous => previous.length ? [] : previous)
     manualBaseDraftRef.current = cloneData(nextDraft)
     updateManualDraft(nextDraft)
     setManualRevenueHeaderEdited(false)
@@ -5143,6 +5132,38 @@ export function DashboardShell({
     syncViewLocation(view, collectionTab)
   }, [view, collectionTab])
 
+  // Draft updates replace the edited branch. Keep only local draft references, never a dashboard snapshot.
+  function rememberManualEdit() {
+    const draft = manualPreviewDraftRef.current || manualDraftRef.current
+    const editId = manualSaveRequestIdRef.current
+    setManualUndo(previous => [{ draft, editId }, ...previous].slice(0, 10))
+  }
+
+  function undoManualEdit() {
+    if (readOnly || !canEditManualInput || manualSaveInFlightRef.current || manualSaveTimerRef.current) return
+    const current = manualPreviewDraftRef.current || manualDraftRef.current
+    const index = manualUndo.findIndex(entry => hasUnsavedManualInput(entry.draft, current))
+    const previous = manualUndo[index]?.draft || manualBaseDraftRef.current
+    const dirty = hasUnsavedManualInput(manualBaseDraftRef.current, previous)
+    const draft = dirty ? previous : buildManualDraftFromWeekly(weeklyReport, contracts, paidOptionSourceColumns)
+    setManualUndo(dirty && index >= 0 ? manualUndo.slice(index + 1) : [])
+    editedCellRef.current = null
+    manualSaveRequestIdRef.current += 1
+    manualDraftRef.current = draft
+    setManualDraft(draft)
+    manualPreviewDraftRef.current = dirty ? draft : null
+    setManualPreviewDraft(manualPreviewDraftRef.current)
+    if (current.paidOptionInfoColumns !== draft.paidOptionInfoColumns) {
+      setPaidOptionImportedColumns(null)
+      setPaidOptionImportStatus("")
+    }
+    if (!dirty) {
+      manualBaseDraftRef.current = cloneData(draft)
+      clearDirtyViews(["manual-input"])
+    }
+    setManualSaveStatus({ phase: dirty ? "dirty" : "idle", message: dirty ? "되돌렸습니다. 저장 전 변경사항이 남아 있습니다." : "" })
+  }
+
   function handleUndoLastAction() {
     if (!historyStack.length) {
       window.alert("되돌릴 작업이 없습니다.")
@@ -5150,8 +5171,11 @@ export function DashboardShell({
     }
     const [previous, ...rest] = historyStack
     setHistoryStack(rest)
-    setData(previous)
-    pendingDataRef.current = previous
+    // A different menu's old dashboard copy must not rewind a saved report.
+    const latest = pendingDataRef.current || latestDataRef.current
+    const next = { ...previous, weeklyReport: latest.weeklyReport, paidOptionSourceColumns: latest.paidOptionSourceColumns }
+    setData(next)
+    pendingDataRef.current = next
     markViewsDirty([view])
   }
 
@@ -5351,6 +5375,7 @@ export function DashboardShell({
         ? sourceDraft.paidOptionInfoColumns
         : paidOptionSourceColumns
       const nextColumns = cloneData(applyOptionDashboardPayloadToPaidOptionColumns(sourceColumns, payload))
+      rememberManualEdit()
       setPaidOptionImportedColumns(nextColumns)
       markManualInputDirty()
       const nextDraft = {
@@ -5361,19 +5386,6 @@ export function DashboardShell({
       setManualDraft(nextDraft)
       manualPreviewDraftRef.current = nextDraft
       setManualPreviewDraft(nextDraft)
-      const latestData = pendingDataRef.current || data
-      const nextData = {
-        ...latestData,
-        weeklyReport: {
-          ...(latestData?.weeklyReport || {}),
-          paidOptionInfoColumns: cloneData(nextColumns),
-        },
-        paidOptionSourceColumns: cloneData(nextColumns),
-      }
-      setData(nextData)
-      pendingDataRef.current = nextData
-      scheduleLocalDashboardCache(nextData)
-      markViewsDirty(["manual-input", "weekly-report"])
       setPaidOptionImportStatus(buildPaidOptionImportStatus(nextColumns))
     } catch (error: any) {
       const message = String(error?.message || "옵션정보를 불러오지 못했습니다.")
@@ -5396,6 +5408,7 @@ export function DashboardShell({
       : []
     const weeklyCounts = weeklyTerminationCounts(weeklySelected)
     const cumulativeCounts = weeklyTerminationCounts([...confirmedForReportYear(confirmedItems, Number(currentYear)), ...weeklySelected])
+    rememberManualEdit()
     markManualInputDirty()
     const sourceDraft = manualPreviewDraftRef.current || manualDraftRef.current || manualDraft
     const nextDraft = (() => {
@@ -5460,6 +5473,7 @@ export function DashboardShell({
       window.alert("추가 계약 금액을 입력해주세요.")
       return
     }
+    rememberManualEdit()
     applyAdditionalSalesDraft((rows) => ({
       draftPatch: { additionalContractCount: "" },
       rows: normalizeAdditionalSalesRows([
@@ -5481,6 +5495,7 @@ export function DashboardShell({
   }
 
   function addAdditionalSaleRow() {
+    rememberManualEdit()
     applyAdditionalSalesDraft((rows) =>
       normalizeAdditionalSalesRows([
         ...rows,
@@ -5490,6 +5505,7 @@ export function DashboardShell({
   }
 
   function deleteAdditionalSaleRow(rowIndex: number) {
+    rememberManualEdit()
     applyAdditionalSalesDraft((rows) => rows.filter((_: any, index: number) => index !== rowIndex))
   }
 
@@ -7503,10 +7519,6 @@ export function DashboardShell({
           terminationOverviewRows: cloneData(normalizedTerminationOverviewRows),
           weeklyIndustryOverviewRows: cloneData(draft.weeklyIndustryOverviewRows || []),
           additionalSales: cloneData(normalizedAdditionalSales),
-          manualSaveHistory: [
-            buildManualSaveSnapshot(latestWeeklyReport, currentUser),
-            ...(Array.isArray(latestWeeklyReport?.manualSaveHistory) ? latestWeeklyReport.manualSaveHistory : []),
-          ].slice(0, 10),
         }
         const paidOptionSourceChanged = manualValueChanged(baseDraft?.paidOptionInfoColumns, draftRaw?.paidOptionInfoColumns)
         const compactPaidOptionSourceColumns = paidOptionSourceChanged
@@ -7547,6 +7559,7 @@ export function DashboardShell({
         // A newer local draft is based on the submitted form, not the server's
         // merged values. Keep those unrelated server edits out of the next diff.
         manualBaseDraftRef.current = cloneData(manualSaveRequestIdRef.current === saveRequestId ? nextManualDraft : draftRaw)
+        setManualUndo(previous => previous.filter(entry => entry.editId >= saveRequestId))
         if (manualSaveRequestIdRef.current === saveRequestId) {
           manualDraftRef.current = nextManualDraft
           setManualDraft(nextManualDraft)
@@ -9232,11 +9245,13 @@ export function DashboardShell({
                   ) : null}
                   <button
                     type="button"
-                    title="이전 작업 되돌리기"
-                    aria-label="이전 작업 되돌리기"
-                    onClick={handleUndoLastAction}
+                    title={reportUndoView ? "내 수동입력 되돌리기 (저장 전)" : "이전 작업 되돌리기"}
+                    aria-label={reportUndoView ? "내 수동입력 되돌리기 (저장 전)" : "이전 작업 되돌리기"}
+                    onClick={reportUndoView ? undoManualEdit : handleUndoLastAction}
                     className="undo-action h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[14px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={readOnly || !historyStack.length || isPending}
+                    disabled={readOnly || isPending || (reportUndoView
+                      ? !canEditManualInput || !manualUndo.length || manualSaveStatus.phase === "saving" || paidOptionImportStatus === "불러오는 중..."
+                      : !historyStack.length)}
                   >
                     {isWorkView ? <Undo2 aria-hidden="true" className="size-4" /> : "이전 작업 되돌리기"}
                   </button>
@@ -10314,7 +10329,13 @@ export function DashboardShell({
           ) : null}
 
           {view === "manual-input" && (
-            <div className={`${cardClass} min-w-0 space-y-4 p-3 sm:p-4`} onKeyDownCapture={handleManualInputKeyDownCapture}>
+            <div className={`${cardClass} min-w-0 space-y-4 p-3 sm:p-4`} onKeyDownCapture={handleManualInputKeyDownCapture}
+              onBlurCapture={() => { editedCellRef.current = null }}
+              onChangeCapture={event => {
+                if (event.target === editedCellRef.current) return
+                editedCellRef.current = event.target instanceof HTMLInputElement ? event.target : null
+                rememberManualEdit()
+              }}>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">수동 입력 리스트</h2>

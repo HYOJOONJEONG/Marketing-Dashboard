@@ -81,7 +81,7 @@ test('edits during a delayed manual read stay dirty and a double click cannot su
     weeklyNetAutoCount: 0, buildTerminationOverviewRowsWithComputedTotals: identity,
     buildGoalRows: identity, normalizeAdditionalSalesRows: identity, cloneData: structuredClone,
     toNumber: Number, currentUser: { name: 'Test' }, crypto: require('node:crypto'),
-    buildManualSaveSnapshot: identity, manualValueChanged: () => false, buildManualWeeklySavePatch: identity,
+    manualValueChanged: () => false, buildManualWeeklySavePatch: identity,
     manualPersistMatches: (expected, actual) => expected.manualSaveVersion === actual.manualSaveVersion,
     queueManualInputUpdate: async body => {
       const payload = JSON.parse(body)
@@ -90,7 +90,7 @@ test('edits during a delayed manual read stay dirty and a double click cannot su
     },
     setData() {},
     startTransition: fn => { work = fn() }, setManualSaveStatus: value => { status = value.phase },
-    setDirtyViews() {}, setManualDraft() {}, setManualPreviewDraft() {},
+    setDirtyViews() {}, setManualDraft() {}, setManualPreviewDraft() {}, setManualUndo() {},
     fetchNoStoreWithTimeout: async () => { reads++; return Response.json({ weeklyReport: {} }) },
   })
   api.runManualUpdate()
