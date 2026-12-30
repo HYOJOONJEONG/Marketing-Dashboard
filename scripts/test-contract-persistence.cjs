@@ -67,6 +67,12 @@ function memoryRedis() {
     if (command[0] === 'EVAL') {
       const keys = command.slice(3, 3 + Number(command[2]))
       const args = command.slice(3 + Number(command[2]))
+      if (keys[0] === 'shared-kv:value:options_mock') {
+        assert.equal(keys.length, 1)
+        if ((values.get(keys[0]) || '') !== args[0]) return 0
+        values.set(keys[0], args[1])
+        return 1
+      }
       if (command[1].includes("redis.call('ZADD'")) {
         const n = args[0]
         if (keys.slice(0,n).some((key,i)=>(values.get(key)||'')!==args[i+1])) return 0
@@ -112,6 +118,19 @@ test('options use only live ledgers, support legacy termination and never seed o
   assert.equal(result.mock.optionRecords[0].category_code, 'M365')
   values.set('shared-kv:value:dashboard_termination', 'bad data')
   await assert.rejects(read(), /해지 원장/)
+})
+
+test('a stale option change cannot overwrite a deletion and its history', async () => {
+  const { store, values } = memoryRedis()
+  const key = 'shared-kv:value:options_mock'
+  values.set(key, JSON.stringify({ optionRecords: [{ record_id: 'first' }] }))
+  const stale = await store.readOptionsForUpdate('unused')
+  const next = { optionRecords: [], optionDeletions: [{ actor: 'operator' }] }
+  await store.writeOptionsMock(next, {}, stale.raw)
+  await assert.rejects(store.writeOptionsMock(stale.mock, {}, stale.raw), /새로고침/)
+  assert.deepEqual(JSON.parse(values.get(key)), next)
+  values.set(key, 'malformed')
+  await assert.rejects(store.readOptionsForUpdate('unused'), /원장/)
 })
 
 test('workbook journal and data share the same revision check; failures only append audit', async () => {

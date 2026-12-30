@@ -58,6 +58,49 @@ test("people-only snapshot skips both activity stores; activity tab still reads 
   assert.deepEqual(reads.sort(), ["audit", "journal"])
 })
 
+test("option history is lazy, read-only and independently searchable; returning retains active list", async () => {
+  const calls = []
+  let fail = true
+  global.fetch = async (url, init) => {
+    assert.equal(init.method || "GET", "GET")
+    calls.push(url)
+    if (!url.includes("view=history")) {
+      const categories = [{ category_code: "BOND", category_name_ko: "해외채권", count_value: 0 }]
+      return Response.json({ cards: categories, categories, records: [] })
+    }
+    if (fail) return new Response(null, { status: 503 })
+    return Response.json({ history: ["SIGNAGE", "INDEX"].map((category, i) => ({
+      category, label: category, kind: "contract", userId: "DEMO" + i, company: "company", department: "dept",
+      actor: "", billingMonth: "", source: "reported", date: "2026-12-29",
+    })) })
+  }
+  const root = createRoot(document.querySelector("#root"))
+  try {
+    await React.act(async () => root.render(React.createElement(OptionDashboardPage)))
+    assert.equal(calls.length, 1)
+    const search = document.querySelector("input[aria-label*='검색']")
+    const draft = document.querySelector("input[placeholder='기관']")
+    await change(search, "original search")
+    await change(draft, "unsaved draft")
+    assert.equal(draft.value, "unsaved draft")
+    await click(button("해지 이력"))
+    assert.match(document.querySelector("[role=alert]").textContent, /불러오지/)
+    fail = false
+    await click(button("다시 조회"))
+    const history = document.querySelector("[aria-label='옵션 해지 이력']")
+    assert.equal(history.querySelectorAll("tbody tr").length, 2)
+    assert.equal(history.querySelector("tbody button"), null)
+    await change(history.querySelector("input"), "demo0")
+    assert.equal(history.querySelectorAll("tbody tr").length, 1)
+    assert.match(history.textContent, /2026.12.29/)
+    await click(button("유료 옵션별 현황"))
+    assert.equal(document.querySelector("[aria-label='옵션 해지 이력']"), null)
+    assert.equal(document.querySelector("input[aria-label*='검색']").value, "original search")
+    assert.equal(document.querySelector("input[placeholder='기관']").value, "unsaved draft")
+    assert.equal(calls.length, 3)
+  } finally { await React.act(async () => root.unmount()) }
+})
+
 test("one read per option visit, local tabs/search, full duplicate checks, refresh and retry", async () => {
   const categories = ["BOND", "INDEX", "LME", "STOCK", "SOFR", "SIGNAGE", "M365"].map((code,i) =>
     ({ category_code: code, category_name_ko: code, display_order: i, count_value: 100 }))

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
-import { RefreshCw } from "lucide-react"
+import { History, RefreshCw } from "lucide-react"
+import { OptionHistory } from "./OptionHistory"
 import { OptionDetailTable } from "./OptionDetailTable"
 import { SummaryCards } from "./SummaryCards"
 import { type OptionRecord, useOptionDashboardData } from "../../hooks/use-option-dashboard-data"
@@ -20,6 +21,7 @@ function normalizeOptionIdKind(value: unknown): OptionIdKind {
 }
 
 export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
+  const [showHistory, setShowHistory] = useState(false)
   const [categoryFilter, setCategoryFilter] = useState("BOND")
   const [idKind, setIdKind] = useState<OptionIdKind>("contract")
   const [searchInput, setSearchInput] = useState("")
@@ -80,17 +82,28 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
   }, [refresh])
 
   return (
-    <section id="option-dashboard-section" aria-busy={loading} className="min-w-0 rounded-lg border border-slate-200 bg-white">
+    <section id="option-dashboard-section" aria-busy={!showHistory && loading} className="min-w-0 rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 sm:px-4">
-        <h2 className="text-base font-bold text-slate-950">유료 옵션별 현황</h2>
-        <div className="flex items-center gap-2">
+        <div role="group" aria-label="옵션 조회" className="flex gap-4">
+          <button type="button" aria-pressed={!showHistory} onClick={() => setShowHistory(false)}
+            className="min-h-11 border-b-2 border-transparent text-sm font-semibold text-slate-500 aria-pressed:border-blue-600 aria-pressed:text-slate-950 sm:text-base">
+            유료 옵션별 현황
+          </button>
+          <button type="button" aria-pressed={showHistory} onClick={() => setShowHistory(true)}
+            className="inline-flex min-h-11 items-center gap-1.5 border-b-2 border-transparent text-sm font-semibold text-slate-500 aria-pressed:border-blue-600 aria-pressed:text-slate-950 sm:text-base">
+            <History size={16} aria-hidden/>해지 이력
+          </button>
+        </div>
+        {!showHistory && <div className="flex items-center gap-2">
           {loading && <span role="status" className="text-xs text-slate-600">{data ? "목록 갱신 중" : "불러오는 중"}</span>}
           <button type="button" onClick={() => void refresh()} disabled={loading} title="옵션 새로고침" aria-label="옵션 새로고침"
             className="inline-flex size-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-blue-700 disabled:text-slate-400">
             <RefreshCw className={`size-4 ${loading ? "motion-safe:animate-spin" : ""}`} />
           </button>
-        </div>
+        </div>}
       </div>
+      {showHistory && <OptionHistory />}
+      <div hidden={showHistory}>
       {error && (
         <div role="alert" className="mx-3 my-2 flex flex-wrap items-center gap-2 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-800 sm:mx-4">
           {error} {data && "직전 조회 결과입니다."}
@@ -134,6 +147,7 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
           />
         </fieldset>
       </>}
+      </div>
     </section>
   )
 })

@@ -2,10 +2,10 @@ import fs from "fs/promises"
 import path from "path"
 import { NextResponse } from "next/server"
 import { requireAnyApiPermission, requireApiPermission } from "@/lib/auth/server"
-import { readOptionDashboardSnapshot, readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
+import { OptionConflictError, readOptionDashboardSnapshot, readOptionsForUpdate, readOptionsMock, writeOptionsMock } from "@/lib/shared-db-store"
 import seedOptionsMock from "@/data/options-dashboard.mock.json"
 import lmeFreeSeedRecords from "@/data/lme-free-options.seed.json"
-import { buildOptionLabels, filterConfirmedOptions } from "@/lib/option-termination"
+import { buildOptionLabels, filterConfirmedOptions, optionDeletion, optionHistory } from "@/lib/option-termination"
 import { readDashboardStateSlices } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
@@ -924,10 +924,23 @@ function buildCounts(records: any[], categories: any[]) {
 }
 
 export async function GET(req: Request) {
-  const labelsOnly = new URL(req.url).searchParams.get("labelsOnly") === "1"
+  const { searchParams } = new URL(req.url)
+  if (searchParams.get("view") === "history") {
+    const access = await requireApiPermission("optionDashboard", "view")
+    if (!access.ok) return access.response
+    try {
+      const { mock, termination } = await readOptionDashboardSnapshot(MOCK_PATH, APP_STATE_PATH)
+      const history = optionHistory(mock, termination, seedOptionsMock.optionRecords, getOptionIdKind)
+        .filter(row => row.category !== "API" && Object.hasOwn(CATEGORY_LABELS, row.category))
+        .map(row => ({ ...row, label: CATEGORY_LABELS[row.category] }))
+      return NextResponse.json({ history }, { headers: { "Cache-Control": "private, no-store" } })
+    } catch {
+      return NextResponse.json({ error: "옵션 해지 이력을 불러오지 못했습니다." }, { status: 503 })
+    }
+  }
+  const labelsOnly = searchParams.get("labelsOnly") === "1"
   const auth = await requireAnyApiPermission(labelsOnly ? ["terminationManagement", "optionDashboard"] : ["optionDashboard", "manualInput", "weeklyReport"], "view")
   if (!auth.ok) return auth.response
-  const { searchParams } = new URL(req.url)
   const basis = searchParams.get("basis") || "seed"
   const date = searchParams.get("date") || ""
   const rawCategoryFilter = searchParams.get("category") || "all"
@@ -947,10 +960,10 @@ export async function GET(req: Request) {
       })
     }
     const readOnly = searchParams.get("readOnly") === "1"
-    const { mock, termination } = readOnly
-      ? await readOptionDashboardSnapshot(MOCK_PATH, APP_STATE_PATH)
-      : await Promise.all([loadMock(), readDashboardStateSlices<any>(["termination"], APP_STATE_PATH)])
-          .then(([mock, dashboard]) => ({ mock, termination: dashboard?.termination }))
+    const { mock, termination, raw } = readOnly
+      ? { ...await readOptionDashboardSnapshot(MOCK_PATH, APP_STATE_PATH), raw: undefined }
+      : await Promise.all([readOptionsForUpdate(MOCK_PATH), readDashboardStateSlices<any>(["termination"], APP_STATE_PATH)])
+          .then(([snapshot, dashboard]) => ({ ...snapshot, termination: dashboard?.termination }))
     const privacyScrubbed = scrubOptionPrivacyFields(mock)
     const sofrNormalized = normalizeSofrOptionRecords(mock)
     const sofrHydrated = await hydrateSofrFromBundledMockIfNewer(mock)
@@ -966,7 +979,7 @@ export async function GET(req: Request) {
             : (sofrNormalized || sofrHydrated)
               ? "SOFR 적용 아이디 분리"
             : "옵션 개인정보 필드 정리",
-      })
+      }, raw)
     }
     const categories = optionCategories(mock).map((cat: any) => ({
       ...cat,
@@ -1061,8 +1074,11 @@ export async function POST(req: Request) {
   try {
     const payload = await req.json()
     const action = payload?.action
-    const [mock, appStateIndustryMap] = await Promise.all([
-      loadMock(), action === "upsert" ? loadAppStateIndustryMap() : new Map<string, string>(),
+    if ((action !== "delete" && action !== "upsert") || !(action === "delete" ? payload.record_id : payload.record)) {
+      return NextResponse.json({ ok: false, error: "옵션 요청을 확인해주세요." }, { status: 400 })
+    }
+    const [{ mock, raw }, appStateIndustryMap] = await Promise.all([
+      readOptionsForUpdate(MOCK_PATH), action === "upsert" ? loadAppStateIndustryMap() : new Map<string, string>(),
     ])
     // Materialize the same rows shown in the read-only preview before looking up record IDs.
     scrubOptionPrivacyFields(mock)
@@ -1158,28 +1174,19 @@ export async function POST(req: Request) {
     if (action === "delete" && payload?.record_id) {
       const target = payload.record_id
       const idx = optionRecords.findIndex((row: any) => row.record_id === target)
-      if (idx >= 0) {
-        const targetRecord = optionRecords[idx]
-        affectedCategoryCode = normalizeCategoryCode(targetRecord?.category_code)
-        affectedIdKind = getOptionIdKind(targetRecord)
-        if (normalizeCategoryCode(targetRecord?.category_code) === "SOFR" && isContractOptionRecord(targetRecord)) {
-          const userId = getSingleOptionUserId(targetRecord)
-          if (userId) {
-            const deletedSofrIds = getDeletedSofrUserIds(mock)
-            deletedSofrIds.add(userId)
-            setDeletedSofrUserIds(mock, deletedSofrIds)
-          }
-        }
-        if (normalizeCategoryCode(targetRecord?.category_code) === "INDEX" && isContractOptionRecord(targetRecord)) {
-          const userId = getSingleOptionUserId(targetRecord)
-          if (userId) {
-            const deletedIndexIds = getDeletedIndexUserIds(mock)
-            deletedIndexIds.add(userId)
-            setDeletedIndexUserIds(mock, deletedIndexIds)
-          }
-        }
-        optionRecords.splice(idx, 1)
+      if (idx < 0) throw new OptionConflictError()
+      const targetRecord = optionRecords[idx]
+      affectedCategoryCode = normalizeCategoryCode(targetRecord.category_code)
+      affectedIdKind = getOptionIdKind(targetRecord)
+      const userId = getSingleOptionUserId(targetRecord)
+      if (userId && affectedIdKind === "contract") {
+        if (affectedCategoryCode === "SOFR") setDeletedSofrUserIds(mock, getDeletedSofrUserIds(mock).add(userId))
+        if (affectedCategoryCode === "INDEX") setDeletedIndexUserIds(mock, getDeletedIndexUserIds(mock).add(userId))
       }
+      // The row and its removal event share one guarded write.
+      const event = optionDeletion(targetRecord, affectedIdKind, auth.context.user.name, new Date().toISOString())
+      mock.optionDeletions = [event, ...(mock.optionDeletions ?? [])]
+      optionRecords.splice(idx, 1)
     }
 
     mock.optionRecords = optionRecords
@@ -1224,9 +1231,12 @@ export async function POST(req: Request) {
     await writeOptionsMock(nextMock, {
       menuLabel: "유료 옵션 정보 현황",
       changeLabel: action === "delete" ? "옵션 행 삭제" : "옵션 행 저장",
-    })
+    }, raw)
     return NextResponse.json({ ok: true })
   } catch (error: any) {
+    if (error instanceof OptionConflictError) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 409 })
+    }
     return NextResponse.json({ ok: false, error: error?.message || "저장에 실패했습니다." }, { status: 500 })
   }
 }

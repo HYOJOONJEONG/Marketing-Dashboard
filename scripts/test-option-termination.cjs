@@ -15,8 +15,10 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
   let termination = state()
   const mocks = {
     'next/server': { NextResponse: { json: (body, init) => ({ ...body, http: init?.status ?? 200 }) } },
-    '@/lib/auth/server': { requireAnyApiPermission: () => ({ ok: true }), requireApiPermission: () => ({ ok: true }) },
+    '@/lib/auth/server': { requireAnyApiPermission: () => ({ ok: true }), requireApiPermission: () => ({ ok: true, context: { user: { name: 'tester' } } }) },
     '@/lib/shared-db-store': {
+      OptionConflictError: class extends Error {},
+      readOptionsForUpdate: () => ({ mock: structuredClone(db), raw: JSON.stringify(db) }),
       readOptionsMock: () => structuredClone(db),
       readOptionDashboardSnapshot: () => ({ mock: structuredClone(db), termination }),
       writeOptionsMock: value => { db = structuredClone(value) },
@@ -58,6 +60,29 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
   termination = state([{ customerId: 'E160279' }])
   assert.equal((await readOnly()).cards.find(card => card.category_code === 'M365').count_value, 0)
   assert.equal(await count(), 0)
+  const history = () => route.GET({ url: 'https://example.test/api/options?view=history&labelsOnly=1' })
+  const remove = () => route.POST({ json: () => ({ action: 'delete', record_id: '2' }) })
+  db.optionRecords.find(r => r.record_id === '2').note = 'private text'
+  assert.equal((await remove()).http, 200)
+  const after = structuredClone(db)
+  assert.equal((await remove()).http, 409)
+  const events = (await history()).history
+  const direct = events.filter(e => e.source === 'deleted')
+  assert.equal(direct.length, 1)
+  assert.equal(direct[0].actor, 'tester')
+  assert.equal(direct[0].kind, 'trial')
+  assert.equal(direct[0].userId, 'E160280')
+  assert.ok(Date.parse(direct[0].date))
+  assert.equal(events.filter(e => e.source === 'confirmed').length, 1)
+  assert.ok(!JSON.stringify(events).includes('private text'))
+  assert.equal((await readOnly()).optionDeletions, undefined)
+  assert.deepEqual(db, after)
+  mocks['@/lib/auth/server'].requireApiPermission = (key, action) => {
+    assert.equal(key, 'optionDashboard')
+    assert.equal(action, 'view')
+    return { ok: false, response: { http: 403 } }
+  }
+  assert.equal((await history()).http, 403)
 })
 const clean = (value) => JSON.parse(JSON.stringify(value))
 const bond = { user_id: 'E160279', company_name: 'Example', category_code: 'BOND', is_active: 1 }
@@ -102,4 +127,21 @@ test('confirmed list includes inactive option history without changing active la
   assert.deepEqual(clean(buildOptionLabels(records, names).E160279), ['Bond'])
   assert.deepEqual(clean(buildOptionLabels(records, names, true).E160279), ['Bond', 'LME'])
   assert.equal(buildOptionLabels(records, names, true).E160280, undefined)
+})
+
+test('option history separates verified deletions, grouped confirmations and old deletion markers', () => {
+  const { optionHistory, optionDeletion } = moduleObject.exports
+  const grouped = { ...bond, apply_ids: 'E160279 E160280' }
+  const first = { ...bond, category_code: 'INDEX', user_id: 'E160281' }
+  const current = { optionRecords: [grouped, { ...bond, request_date: '2027-01-01' }],
+    optionDeletions: [optionDeletion(first, 'contract', 'tester', '2026-12-28')],
+    indexDeletedUserIds: ['E160281'], sofrDeletedUserIds: ['E160282'] }
+  const confirmed = state([{ customerId: 'E160279', terminationDate: '2026.12.31' }])
+  const before = JSON.stringify(current)
+  const rows = optionHistory(current, confirmed, [{ ...bond, category_code: 'SIGNAGE' }], () => 'contract')
+  assert.deepEqual(clean(rows.map(r => [r.source, r.userId, r.date])), [
+    ['confirmed','E160279','2026-12-31'], ['deleted','E160281','2026-12-28'], ['legacy','E160282',''],
+  ])
+  assert.equal(before, JSON.stringify(current))
+  assert.equal(optionHistory(current, state(), [], () => 'contract').length, 2)
 })

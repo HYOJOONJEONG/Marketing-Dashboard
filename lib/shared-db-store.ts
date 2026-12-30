@@ -438,7 +438,7 @@ async function readRawValues(keys: SharedKey[]) {
   return result
 }
 
-async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta, deletedContractIds: string[] = []) {
+async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta, deletedContractIds: string[] = [], expected?: string | null) {
   ensureWritableStoreConfigured()
   const menuLabel = String(meta?.menuLabel || defaultMenuLabelByKey(key))
   const changeLabel = String(meta?.changeLabel || defaultChangeLabelByKey(key))
@@ -451,6 +451,14 @@ async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta,
     throw new Error(
       "Remote shared DB writes are blocked in local development. Set SHARED_DB_ALLOW_REMOTE_WRITE_FROM_LOCAL=1 only if you intentionally want local changes to affect the shared production data.",
     )
+  }
+
+  if (expected !== undefined && !CENTRAL_DB_API_URL && (kvConfigured() || redisConfigured())) {
+    const script = "if (redis.call('GET',KEYS[1]) or '') ~= ARGV[1] then return 0 end; redis.call('SET',KEYS[1],ARGV[2]); return 1"
+    const command = ["EVAL", script, 1, kvValueKey(key), expected ?? "", raw]
+    const saved = kvConfigured() ? await kvCommand<number>(command) : await redisCommand<number>(REDIS_URL, command)
+    if (saved !== 1) throw new OptionConflictError()
+    return
   }
 
   if (kvConfigured() && !CENTRAL_DB_API_URL) {
@@ -491,9 +499,10 @@ async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta,
     }
   }
 
-  writeQueue = writeQueue.then(async () => {
+  const pending = writeQueue.then(async () => {
     const now = new Date().toISOString()
     const store = await loadStore()
+    if (expected !== undefined && (store.kv_store[key]?.value ?? null) !== expected) throw new OptionConflictError()
     const prevHash = lastHash(store)
     const rowHash = buildHash(prevHash, key, CENTRAL_DB_SOURCE, "upsert", raw.length, now)
     store.kv_store[key] = { value: raw, updated_at: now }
@@ -513,7 +522,8 @@ async function writeRawValue(key: SharedKey, raw: string, meta?: WriteAuditMeta,
     trimAuditLog(store)
     await saveStore(store)
   })
-  await writeQueue
+  writeQueue = pending.catch(() => undefined)
+  await pending
 }
 
 async function writeRawValues(entries: Array<readonly [SharedKey, string]>, meta?: WriteAuditMeta, deletedContractIds: string[] = [], appendContractOnly = false) {
@@ -1059,11 +1069,23 @@ export async function readOptionsMock<T>(fallbackFilePath?: string): Promise<T |
   return seedFromFileIfMissing<T>(STORE_KEYS.options, fallbackFilePath)
 }
 
-export async function writeOptionsMock(value: unknown, meta?: WriteAuditMeta) {
+export class OptionConflictError extends Error {
+  constructor() { super("옵션 목록이 변경되었습니다. 새로고침 후 다시 시도해주세요.") }
+}
+
+export async function readOptionsForUpdate(filePath: string) {
+  const raw = await readRawValue(STORE_KEYS.options)
+  const source = raw ?? (SHARED_DB_ALLOW_SEED ? await fs.readFile(filePath, "utf8") : null)
+  const mock = parseJsonObject<any>(source)
+  if (!Array.isArray(mock?.optionRecords)) throw new Error("옵션 원장을 확인할 수 없습니다.")
+  return { mock, raw: raw ?? null }
+}
+
+export async function writeOptionsMock(value: unknown, meta?: WriteAuditMeta, expected?: string | null) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Options data must be a JSON object.")
   }
-  await writeRawValue(STORE_KEYS.options, JSON.stringify(value), meta)
+  await writeRawValue(STORE_KEYS.options, JSON.stringify(value), meta, [], expected)
 }
 
 export async function readAuthSystem<T>(fallbackValue?: T): Promise<T | null> {

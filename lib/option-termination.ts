@@ -7,7 +7,7 @@ function dateKey(value: unknown) {
   return digits.length === 8 ? digits : digits.length === 6 ? `20${digits}` : ""
 }
 
-export function filterConfirmedOptions(records: any[], termination: any) {
+function latestConfirmed(termination: any) {
   const sheets = Array.isArray(termination?.sheets) ? termination.sheets : []
   const sheet = sheets.find((item: any) => item.id === termination?.currentSheetId) || sheets[0]
   const confirmed = new Map<string, string>()
@@ -17,16 +17,97 @@ export function filterConfirmedOptions(records: any[], termination: any) {
       if (!confirmed.has(id) || date > confirmed.get(id)!) confirmed.set(id, date)
     }
   }
+  return confirmed
+}
+
+function applicableIds(row: any) {
+  const applied = optionCustomerIds(row.apply_ids)
+  return applied.length ? applied : optionCustomerIds(row.user_id)
+}
+
+function removedIds(row: any, confirmed: Map<string, string>) {
+  const requested = dateKey(row.request_date)
+  return applicableIds(row).filter(id => {
+    const ended = confirmed.get(id)
+    return ended !== undefined && (!requested || !ended || requested <= ended)
+  })
+}
+
+export function filterConfirmedOptions(records: any[], termination: any) {
+  const confirmed = latestConfirmed(termination)
   if (!confirmed.size) return records
   return records.flatMap((row) => {
-    const applied = optionCustomerIds(row.apply_ids)
-    const ids = applied.length ? applied : optionCustomerIds(row.user_id)
-    const requested = dateKey(row.request_date)
-    const remaining = ids.filter((id) => !confirmed.has(id) || (requested && confirmed.get(id) && requested > confirmed.get(id)!))
-    if (!ids.length || remaining.length === ids.length) return [row]
+    const removed = removedIds(row, confirmed)
+    if (!removed.length) return [row]
+    const remaining = applicableIds(row).filter(id => !removed.includes(id))
     if (!remaining.length) return []
     return [{ ...row, user_id: remaining.join(", "), ...(row.apply_ids ? { apply_ids: remaining.join(", "), apply_count: String(remaining.length) } : {}) }]
   })
+}
+
+export type OptionHistoryEntry = {
+  category: string
+  kind: string
+  company: string
+  department: string
+  userId: string
+  billingMonth: string
+  date: string
+  actor: string
+  source: "deleted" | "confirmed" | "reported" | "legacy"
+}
+
+// Whitelist business columns only. Notes, contacts and free-form request details stay out of history.
+export function optionDeletion(row: any, kind: string, actor: string, date: string): OptionHistoryEntry {
+  return {
+    category: String(row.category_code || "").trim().toUpperCase(),
+    kind, company: String(row.company_name || ""), department: String(row.department || ""),
+    userId: String(row.apply_ids || row.user_id || ""), billingMonth: String(row.billing_month || ""),
+    date, actor, source: "deleted",
+  }
+}
+
+// Only explicitly verified removals can be linked to the old ledger. A missing row alone is not proof.
+const reportedRemovals = new Map([
+  ["signage-e177531a-d359-459f-ab3d-0ca620ec2ed7", "2026-12-29"],
+])
+
+export function optionHistory(mock: any, termination: any, priorRows: any[], kindOf: (row: any) => string) {
+  const entries: OptionHistoryEntry[] = []
+  const recorded = new Set<string>()
+  for (const event of mock.optionDeletions ?? []) {
+    entries.push(event)
+    for (const id of optionCustomerIds(event.userId)) recorded.add(event.category + ":" + id)
+  }
+  const confirmed = latestConfirmed(termination)
+  for (const row of mock.optionRecords) {
+    if (row.category_code === "API") continue
+    for (const id of removedIds(row, confirmed)) {
+      const day = confirmed.get(id)!
+      const date = day ? [day.slice(0, 4), day.slice(4, 6), day.slice(6)].join("-") : ""
+      entries.push({ ...optionDeletion(row, kindOf(row), "", date), source: "confirmed", userId: id })
+    }
+  }
+  const priorByUser = new Map<string, any>()
+  for (const row of priorRows) {
+    const date = reportedRemovals.get(row.record_id)
+    if (date) entries.push({ ...optionDeletion(row, kindOf(row), "", date), source: "reported" })
+    if ((row.category_code === "SOFR" || row.category_code === "INDEX") && kindOf(row) === "contract") {
+      for (const id of applicableIds(row)) priorByUser.set(row.category_code + ":" + id, row)
+    }
+  }
+  for (const [category, ids] of [["SOFR", mock.sofrDeletedUserIds], ["INDEX", mock.indexDeletedUserIds]] as const) {
+    if (!Array.isArray(ids)) continue
+    for (const id of new Set(ids.map(value => String(value).trim().toUpperCase()).filter(Boolean))) {
+      if (recorded.has(category + ":" + id)) continue
+      const row = priorByUser.get(category + ":" + id)
+      const entry = optionDeletion(row || { category_code: category }, "contract", "", "")
+      entries.push({ ...entry, source: "legacy", userId: id })
+    }
+  }
+  // Date-only records refer to Korean calendar days, not midnight UTC.
+  const time = (value: string) => Date.parse(value.length === 10 ? value + "T00:00:00+09:00" : value) || 0
+  return entries.sort((a, b) => time(b.date) - time(a.date))
 }
 
 export function buildOptionLabels(records: any[], labels: Record<string, string>, includeInactive = false) {
