@@ -36,6 +36,30 @@ export function useWeeklyM365(year: number | null, saved: OptionColumn[], source
   return imported?.total ?? (live?.year === year ? live.total : "조회 중")
 }
 
+export function WeeklyRevenueBasis({ price, mmdd }: { price: string; mmdd: string }) {
+  return (
+    <div className="revenue-basis" role="group" aria-label="매출 산정 기준">
+      <div className="revenue-basis-price">
+        <span>대당 연 단가</span>
+        <strong>{price}원</strong>
+        {mmdd && <span>{mmdd} 기준</span>}
+      </div>
+      <dl className="revenue-basis-formulas">
+        <dt>주간 순증 매출</dt>
+        <dd><span>금주 순증 대수 × 단가</span> <span>+ 추가 계약 금액</span></dd>
+        <dt>연간 순증 매출</dt>
+        <dd><span>누적순증 합계 × 단가</span> <span>+ (합계 − 매출순증) × 1,000,000</span> <span>+ 추가매출</span></dd>
+        <dt>연간 누적 매출</dt>
+        <dd><span>총 계약대수 × 단가</span> <span>+ 추가매출</span></dd>
+      </dl>
+      <dl className="revenue-basis-units">
+        <div><dt>위약금·이전비</dt><dd>월별 집계</dd></div>
+        <div><dt>월별 매출표 단위</dt><dd>백만 원</dd></div>
+      </dl>
+    </div>
+  )
+}
+
 export function BillingHoldCount({ total, future }: { total: number; future: number }) {
   const [showAll, setShowAll] = useState(false)
   const weekly = total - future

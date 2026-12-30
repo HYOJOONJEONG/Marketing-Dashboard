@@ -97,6 +97,24 @@ test('legacy report is untouched, active mismatches warn, annual totals respect 
   assert.deepEqual(reports.confirmedForReportYear(confirmed,2027),[confirmed[1]])
 })
 
+test('weekly report and print share a dated price, three formulas and monthly units', () => {
+  const render = props => new JSDOM(require('react-dom/server').renderToStaticMarkup(
+    createElement(api.WeeklyRevenueBasis, props),
+  )).window.document
+  const basis = render({ price: '6,160,000', mmdd: '01/01' })
+  assert.equal(basis.querySelector('strong').textContent, '6,160,000원')
+  assert.match(basis.body.textContent, /01\/01 기준/)
+  assert.deepEqual([...basis.querySelectorAll('.revenue-basis-formulas dd')].map(el => el.textContent), [
+    '금주 순증 대수 × 단가 + 추가 계약 금액',
+    '누적순증 합계 × 단가 + (합계 − 매출순증) × 1,000,000 + 추가매출',
+    '총 계약대수 × 단가 + 추가매출',
+  ])
+  assert.match(basis.body.textContent, /위약금·이전비월별 집계월별 매출표 단위백만 원/)
+  const undated = render({ price: '7,500,000', mmdd: '' })
+  assert.equal(undated.querySelector('strong').textContent, '7,500,000원')
+  assert.doesNotMatch(undated.body.textContent, /기준/)
+})
+
 test('hold toggle exposes the weekly exclusion and full count without changing the list', async () => {
   const el = document.querySelector('main')
   const root = createRoot(el)

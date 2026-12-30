@@ -208,31 +208,65 @@ tr.recent-row-flash > td {
   white-space: nowrap;
 }
 
-.print-revenue-note {
-  margin-top: 6px;
-  width: 100%;
+.revenue-basis {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5em;
+  padding: 1em 1.2em 0;
+  color: var(--color-slate-600);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.revenue-basis-price {
+  display: grid;
+  gap: 0.1em;
+  font-size: 0.94em;
+}
+
+.revenue-basis-price strong {
+  color: var(--work-accent, #1d4ed8);
+  font-size: 1.35em;
+  font-weight: 700;
+}
+
+.revenue-basis-formulas,
+.revenue-basis-units {
+  display: grid;
+  gap: 0.25em 1.2em;
+  margin: 0;
+  padding-left: 1.5em;
+  border-left: 1px solid var(--color-slate-200);
+}
+
+.revenue-basis-formulas {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.revenue-basis-formulas dt,
+.revenue-basis-units dd {
+  color: var(--work-ink, #172b44);
+  font-weight: 600;
+}
+
+.revenue-basis dd {
+  margin: 0;
+}
+
+.revenue-basis-formulas span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.revenue-basis-units > div {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: flex-end;
-  font-size: 10px;
-  line-height: 1.35;
-  color: var(--color-slate-500);
-  white-space: normal;
-  word-break: keep-all;
-}
-
-.print-revenue-note-value {
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--color-slate-700);
-  text-align: right;
-  white-space: normal;
-  word-break: keep-all;
-}
-
-.print-revenue-note-value > * + * {
-  margin-top: 2px;
+  justify-content: space-between;
+  gap: 1.2em;
 }
 
 .report-section-title {
@@ -347,6 +381,7 @@ tr.recent-row-flash > td {
   }
 
   .weekly-report-print .print-revenue-meta {
+    container: revenue / inline-size;
     border: 0;
     padding: 0;
   }
@@ -381,8 +416,62 @@ tr.recent-row-flash > td {
     font-variant-numeric: tabular-nums;
   }
 
-  .weekly-report-print .print-revenue-note-value {
-    font-size: 0.8125rem;
+  @container revenue (max-width: 920px) {
+    .revenue-basis {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 0.75em 1.2em;
+      padding-inline: 0.5em;
+    }
+
+    .revenue-basis-units {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      padding: 0.65em 0 0;
+      border: 0;
+      border-top: 1px solid var(--color-slate-200);
+    }
+
+    .revenue-basis-units > div {
+      gap: 0.5em;
+    }
+  }
+
+  @container revenue (max-width: 650px) {
+    .revenue-basis {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .revenue-basis-price {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      column-gap: 0.65em;
+    }
+
+    .revenue-basis-formulas {
+      padding: 0;
+      gap: 0.55em 1em;
+      border: 0;
+    }
+  }
+
+  @container revenue (max-width: 410px) {
+    .revenue-basis-formulas {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.1em;
+    }
+
+    .revenue-basis-formulas dt:not(:first-child) {
+      margin-top: 0.5em;
+    }
+  }
+
+  @container revenue (max-width: 315px) {
+    .weekly-report-print .print-revenue-kpis .print-revenue-kpi {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.2rem;
+    }
   }
 
   .weekly-report-print .weekly-report-table {
@@ -540,6 +629,7 @@ tr.recent-row-flash > td {
     line-height: 1.25;
     text-align: left;
     white-space: normal;
+    word-break: keep-all;
   }
 
   .weekly-report-print .print-revenue-kpi-value {
@@ -552,13 +642,6 @@ tr.recent-row-flash > td {
     white-space: normal;
     word-break: keep-all;
     overflow-wrap: anywhere;
-  }
-
-  .weekly-report-print .print-revenue-note,
-  .weekly-report-print .print-revenue-note-value {
-    align-items: stretch;
-    text-align: left;
-    font-size: 12px;
   }
 
   .mobile-table-viewport:has(.mobile-card-table) {
@@ -951,6 +1034,7 @@ tr.recent-row-flash > td {
   }
 
   .weekly-report-print .print-revenue-meta {
+    break-inside: avoid;
     padding: 6px 8px !important;
     border: 0 !important;
     background: transparent !important;
@@ -1003,35 +1087,11 @@ tr.recent-row-flash > td {
     white-space: nowrap !important;
   }
 
-  .weekly-report-print .print-revenue-note {
-    margin-top: 4px !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: flex-end !important;
-    justify-content: flex-end !important;
-    font-size: 6.8px !important;
-    line-height: 1.2 !important;
-    color: #475569 !important;
-    white-space: normal !important;
-    word-break: keep-all !important;
-    overflow-wrap: break-word !important;
-  }
-
-  .weekly-report-print .print-revenue-note-value {
-    max-width: 100% !important;
-    font-size: 7.2px !important;
-    line-height: 1.22 !important;
-    color: #64748b !important;
-    text-align: right !important;
-    white-space: normal !important;
-    word-break: keep-all !important;
-    overflow-wrap: break-word !important;
-  }
-
-  .weekly-report-print .print-revenue-note-value > * + * {
-    margin-top: 1px !important;
+  .weekly-report-print .revenue-basis {
+    padding: 5px 4px 0;
+    font-size: 9px;
+    line-height: 1.25;
+    color: #334155;
   }
 
 

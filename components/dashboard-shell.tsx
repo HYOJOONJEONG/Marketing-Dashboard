@@ -5,7 +5,7 @@ import { DashboardNavigation, viewTitles, type ViewKey } from "./dashboard-navig
 import { ThemeToggle } from "./theme-provider"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
-import { BillingHoldCount, useWeeklyM365 } from "./weekly-summary"
+import { BillingHoldCount, WeeklyRevenueBasis, useWeeklyM365 } from "./weekly-summary"
 import { ContractListOverview } from "./contract-list-overview"
 import { analysisReasons, classifyTermination, summarizeTerminationReasons, terminationCounts, terminationReasons, terminationWarning, weeklyTerminationCounts } from "@/lib/termination-reasons"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
@@ -2937,12 +2937,17 @@ function buildAnnualCumulativeRevenueSubtitle(totalContracts: unknown, unitPrice
   return `연간 누적 매출 (약 ${formatMoney(contractCount * baseUnitPrice + additionalRevenue)})`
 }
 
-function buildRevenueNoteText(baseDate: unknown, unitPrice: unknown) {
+function revenueBasis(baseDate: unknown, unitPrice: unknown) {
   const normalized = normalizeDate(baseDate)
   const mmdd = normalized && normalized.length >= 10 ? normalized.slice(5, 10).replace(".", "/") : ""
-  const baseUnitPrice = toNumber(unitPrice) || 6160000
+  return { mmdd, price: formatNumber(toNumber(unitPrice) || 6160000) }
+}
+
+// Keep the saved manual draft text stable, independent of the report layout.
+function buildRevenueNoteText(baseDate: unknown, unitPrice: unknown) {
+  const { mmdd, price } = revenueBasis(baseDate, unitPrice)
   const dateLabel = mmdd ? ` (${mmdd} 기준)` : ""
-  return `※대당 연 ${formatNumber(baseUnitPrice)}원으로 매출을 산정${dateLabel} / 주간 순증 매출은 추가계약금액을 포함하며, 연간 순증 매출은 (누적순증 합계 × 단가) + ((합계 - 매출순증) × 1,000,000) + 추가매출 기준입니다. 연간 누적 매출은 (총 계약대수 × 단가) + 추가매출 기준이며 위약금 및 이전비는 월 단위로 계산하되 모든 금액 단위는 백만 원으로 표기.`
+  return `※대당 연 ${price}원으로 매출을 산정${dateLabel} / 주간 순증 매출은 추가계약금액을 포함하며, 연간 순증 매출은 (누적순증 합계 × 단가) + ((합계 - 매출순증) × 1,000,000) + 추가매출 기준입니다. 연간 누적 매출은 (총 계약대수 × 단가) + 추가매출 기준이며 위약금 및 이전비는 월 단위로 계산하되 모든 금액 단위는 백만 원으로 표기.`
 }
 
 function getUpcomingThursday(baseDate = new Date()) {
@@ -3070,15 +3075,6 @@ function splitRevenueMetric(text: string, fallbackLabel: string) {
   return {
     label: fallbackLabel,
     value: safeText,
-  }
-}
-
-function splitRevenueNoteText(text: string) {
-  const safeText = sanitizeText(text, "")
-  const parts = safeText.split(" / ").map((part) => part.trim()).filter(Boolean)
-  return {
-    primary: parts[0] || safeText,
-    secondary: parts[1] || "",
   }
 }
 
@@ -8234,11 +8230,9 @@ export function DashboardShell({
   const revenueHeaderText = reportRevenueDisplay.header
   const revenueSubtitleOne = reportRevenueDisplay.subtitleOne.replace(/^\d{2}년/, `${String(currentYear).slice(-2)}년`)
   const revenueSubtitleTwo = reportRevenueDisplay.subtitleTwo
-  const revenueNoteText = buildRevenueNoteText(displayBaseDate, weeklyReport?.revenueUnitPrice)
   const revenueHeaderMetric = splitRevenueMetric(revenueHeaderText, "주간 순증 매출")
   const revenueSubtitleMetricOne = splitRevenueMetric(revenueSubtitleOne, "26년 순증 매출")
   const revenueSubtitleMetricTwo = splitRevenueMetric(revenueSubtitleTwo, "연간 누적 매출 (추정)")
-  const revenueNoteParts = splitRevenueNoteText(revenueNoteText)
   const manualSummary = autoManualSummary
   const monthLabels = useMemo(() => Array.from({ length: 12 }, (_, index) => `${index + 1}월`), [])
   const savedOptionColumns = useMemo(() => buildPaidOptionInfoColumns(weeklyReport.paidOptionInfoColumns || []), [weeklyReport.paidOptionInfoColumns])
@@ -9381,14 +9375,7 @@ export function DashboardShell({
                       </div>
                     </div>
                   </div>
-                  <div className="print-revenue-note">
-                    <div className="print-revenue-note-block">
-                      <div className="print-revenue-note-value">
-                        <div>{revenueNoteParts.primary}</div>
-                        {revenueNoteParts.secondary ? <div>{revenueNoteParts.secondary}</div> : null}
-                      </div>
-                    </div>
-                  </div>
+                  <WeeklyRevenueBasis {...revenueBasis(displayBaseDate, weeklyReport?.revenueUnitPrice)} />
                 </div>
                 <div className="contract-section-wrap mt-4 mb-4">
                   <div className="mb-3 text-[18px] font-bold report-section-title">계약 내역</div>
