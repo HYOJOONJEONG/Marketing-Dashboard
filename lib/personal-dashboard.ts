@@ -54,28 +54,27 @@ function normalizeTerminationRows(rows: any[], sectionLabel: string) {
 
 export function buildPersonalDashboardData(user: UserRecord, data: any) {
   const allContracts = Array.isArray(data?.contracts) ? data.contracts : []
+  const myName = normalizeText(user.name)
   const myContracts = sortByContractMonthDesc(
-    allContracts.filter((row: any) => {
-      const recommenderUserId = normalizeText(row?.recommenderUserId)
-      const createdBy = normalizeText(row?.createdBy)
-      const recommender = normalizeText(row?.recommender)
-      return recommenderUserId === user.id || createdBy === user.id || recommender === user.name
-    }).map((row: any) => ({
+    // The uploader can register a whole team's workbook. Only the named recommender owns the result.
+    allContracts.filter((row: any) => myName !== "" && normalizeText(row?.recommender) === myName).map((row: any) => ({
       ...row,
       industryGroup: getIndustryGroupLabel(row?.industry, row?.companyName),
     })),
     "contractMonth",
   )
 
+  const isPending = (row: { documentStatus?: string }) => normalizeText(row.documentStatus) !== "회수"
+  const myPendingDocuments = myContracts.filter(isPending)
   const myContractMonthlySummary = Array.from(
     myContracts.reduce((map: Map<string, { month: string; total: number; pending: number; recovered: number }>, row: any) => {
       const month = normalizeText(row?.contractMonth) || "미분류"
       const bucket = map.get(month) || { month, total: 0, pending: 0, recovered: 0 }
       bucket.total += 1
-      if (normalizeText(row?.documentStatus) === "회수") {
-        bucket.recovered += 1
-      } else {
+      if (isPending(row)) {
         bucket.pending += 1
+      } else {
+        bucket.recovered += 1
       }
       map.set(month, bucket)
       return map
@@ -85,31 +84,6 @@ export function buildPersonalDashboardData(user: UserRecord, data: any) {
     .sort((a, b) => parseContractMonthKey(b.month) - parseContractMonthKey(a.month))
 
   const assignedIndustries = normalizeAssignedIndustries(user.assignedIndustries)
-  const collectionRows = [
-    ...(Array.isArray(data?.collection?.integrated) ? data.collection.integrated : []),
-    ...(Array.isArray(data?.collection?.longTerm) ? data.collection.longTerm : []),
-  ]
-
-  const myPendingDocuments = sortByContractMonthDesc(
-    collectionRows
-      .map((row: any) => ({
-        ...row,
-        industryGroup: getIndustryGroupLabel(row?.industry, row?.companyName),
-      }))
-      .filter((row: any) => {
-      const industry = normalizeText(row?.industryGroup || row?.industry)
-      const status = normalizeText(row?.status)
-      return assignedIndustries.includes(industry) && status !== "회수"
-    }),
-    "claimMonth",
-  )
-  const pendingDocumentSource = sortByContractMonthDesc(
-    collectionRows.map((row: any) => ({
-      ...row,
-      industryGroup: getIndustryGroupLabel(row?.industry, row?.companyName),
-    })),
-    "claimMonth",
-  )
 
   const terminationSheets = Array.isArray(data?.termination?.sheets) ? data.termination.sheets : []
   const myTerminationRows = sortByDateDesc(
@@ -130,7 +104,6 @@ export function buildPersonalDashboardData(user: UserRecord, data: any) {
     myContracts,
     myContractMonthlySummary,
     myPendingDocuments,
-    pendingDocumentSource,
     myTerminationRows,
     myHoldRows,
     assignedIndustries,

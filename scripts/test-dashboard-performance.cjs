@@ -33,10 +33,13 @@ require.extensions[".ts"] = require.extensions[".tsx"] = (m, filename) =>
   }).outputText, filename)
 
 stubs["@/lib/termination-reasons"] = require("../lib/termination-reasons")
+stubs["@/lib/industry-groups"] = require("../lib/industry-groups")
+const { buildPersonalDashboardData } = require("../lib/personal-dashboard")
 const { TypeAnalysisDashboard } = require("../components/type-analysis/type-analysis-dashboard")
 const { DashboardNavigation } = require("../components/dashboard-navigation")
 const { ReportReadonlyBoundary } = require("../components/report-readonly-boundary")
 const { OptionDashboardPage } = require("../components/option-dashboard/OptionDashboardPage")
+const { OptionHistory } = require("../components/option-dashboard/OptionHistory")
 const { PersonalDashboard } = require("../components/me/personal-dashboard")
 const { parseSignageBilling } = require("../components/option-dashboard/signage-billing")
 const { ContractListOverview } = require("../components/contract-list-overview")
@@ -60,11 +63,37 @@ test("people-only snapshot skips both activity stores; activity tab still reads 
   assert.deepEqual(reads.sort(), ["audit", "journal"])
 })
 
+test("personal contracts and monthly counts require the named recommender, not the uploader or a stale owner ID", () => {
+  const user = { id: "me", name: "내이름", assignedIndustries: ["국내은행"] }
+  const input = { collection: { integrated: [{ id: "wrong-list", industry: "국내은행", status: "미회수" }] }, contracts: [
+    { id: "mine", recommender: " 내이름 ", createdBy: "other", contractMonth: "27년 1월", documentStatus: "회수" },
+    { id: "team", recommender: "다른이름", createdBy: "me", contractMonth: "27년 1월" },
+    { id: "changed", recommender: "다른이름", recommenderUserId: "me", contractMonth: "27년 2월" },
+    { id: "unassigned", recommender: "", createdBy: "me", recommenderUserId: "me", contractMonth: "27년 2월" },
+    { id: "similar", recommender: "내이름2", contractMonth: "27년 2월" },
+    { id: "pending", recommender: "내이름", industry: "보험", contractMonth: "27년 1월", documentStatus: "미회수" },
+    { id: "unknown", recommender: "내이름", contractMonth: "26년 12월" },
+  ] }
+  const before = structuredClone(input)
+  const result = buildPersonalDashboardData(user, input)
+  assert.deepEqual(result.myContracts.map(row => row.id), ["mine", "pending", "unknown"])
+  assert.deepEqual(result.myPendingDocuments.map(row => row.id), ["pending", "unknown"])
+  assert.deepEqual(result.myContractMonthlySummary, [
+    { month: "27년 1월", total: 2, pending: 1, recovered: 1 },
+    { month: "26년 12월", total: 1, pending: 1, recovered: 0 },
+  ])
+  assert.equal(result.myContractMonthlySummary.reduce((n, month) => n + month.pending, 0), result.myPendingDocuments.length)
+  assert.deepEqual(buildPersonalDashboardData({ ...user, name: "" }, input).myContracts, [])
+  assert.deepEqual(input, before)
+})
+
 test("personal dashboard retains drafts and saved IDs across delayed reads, view switches and failed refreshes", async () => {
   const currentUser = { id: "tester", name: "Sample", teamName: "Team", role: "Test", color: {}, testIdEntries: [] }
   const data = {
     myContracts: Array.from({ length: 45 }, (_, i) => ({ id: String(i), companyName: "Sample " + i, contractMonth: "27년 1월" })),
-    myContractMonthlySummary: [], myTerminationRows: [], myHoldRows: [], pendingDocumentSource: [], industryOptions: [],
+    myContractMonthlySummary: [], myTerminationRows: [], myHoldRows: [],
+    myPendingDocuments: [{ id: "own", companyName: "Own sample", idCode: "SAMPLE", contractMonth: "27년 3월", documentStatus: "미회수" }],
+    industryOptions: [],
   }
   let delayed
   let saves = 0
@@ -93,6 +122,13 @@ test("personal dashboard retains drafts and saved IDs across delayed reads, view
     assert.equal(document.querySelectorAll("tbody tr").length, 45)
     await change(document.querySelector("input[type=search]"), "Sample 44")
     assert.equal(document.querySelectorAll("tbody tr").length, 1)
+    await click(button("미회수"))
+    const pending = document.querySelector("[aria-label='미회수 계약서']")
+    assert.match(pending.textContent, /권유자 Sample/)
+    assert.match(pending.textContent, /Own sample/)
+    assert.match(pending.textContent, /27년 3월/)
+    assert.match(pending.textContent, /미회수/)
+    assert.equal(pending.querySelectorAll("tbody tr").length, 1)
     await click(button("시험 ID"))
     assert.equal(company().value, "new company")
     await click(button("목록 저장"))
@@ -159,6 +195,62 @@ test("option history is lazy, read-only and independently searchable; returning 
     assert.equal(document.querySelector("input[placeholder='기관']").value, "unsaved draft")
     assert.equal(calls.length, 3)
   } finally { await React.act(async () => root.unmount()) }
+})
+
+test("option XLSX includes all matches beyond the display limit, notes and separate URL links without writing", async () => {
+  const { unzipSync, strFromU8 } = require("fflate")
+  const { resolveObjectURL } = require("node:buffer")
+  const urls = ["https://example.test/board?a=1&b=2", "http://example.test/page#guide"]
+  const note = "=test <보기>\n" + urls.join(" ") + " javascript:bad"
+  const history = Array.from({ length: 62 }, (_, i) => ({
+    category: "SIGNAGE", label: "전광판", kind: "contract", userId: "SAMPLE-" + i, company: "sample", department: "test",
+    note: i === 61 ? note : "", reason: i === 61 ? "비용절감" : undefined, billingMonth: "", actor: "",
+    date: "2026-12-29T16:30:00Z", source: i === 61 ? "deleted" : "reported",
+  }))
+  let calls = 0
+  global.fetch = async (url, init) => {
+    calls++
+    assert.equal(init.method || "GET", "GET")
+    assert.match(url, /view=history&readOnly=1/)
+    return Response.json({ history })
+  }
+  const downloads = []
+  const originalClick = window.HTMLAnchorElement.prototype.click
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ name: this.download, blob: resolveObjectURL(this.href) })
+  }
+  const root = createRoot(document.querySelector("#root"))
+  const parse = (file, path) => new window.DOMParser().parseFromString(strFromU8(file[path]), "application/xml")
+  try {
+    await React.act(async () => root.render(React.createElement(OptionHistory)))
+    assert.equal(document.querySelectorAll("tbody tr").length, 60)
+    await click(button("엑셀 다운로드"))
+    assert.match(downloads[0].name, /62건\.xlsx$/)
+    const file = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()))
+    const sheet = parse(file, "xl/worksheets/sheet1.xml")
+    const cell = ref => sheet.querySelector('c[r="' + ref + '"]').textContent
+    assert.equal(sheet.querySelectorAll("row").length, 63)
+    assert.equal(cell("A63"), "2026.12.30 01:30")
+    assert.equal(cell("F2"), "미기록")
+    assert.equal(cell("F63"), "비용절감")
+    assert.equal(cell("G63"), note)
+    assert.equal(sheet.querySelectorAll("f").length, 0)
+    const rels = parse(file, "xl/worksheets/_rels/sheet1.xml.rels")
+    const links = [...sheet.querySelectorAll("hyperlink")]
+    assert.deepEqual(links.map(link => cell(link.getAttribute("ref"))), urls)
+    assert.deepEqual(links.map(link => rels.querySelector('[Id="' + link.getAttribute("r:id") + '"]').getAttribute("Target")), urls)
+    await change(document.querySelector("input"), "SAMPLE-61")
+    await click(button("엑셀 다운로드"))
+    const filtered = unzipSync(new Uint8Array(await downloads[1].blob.arrayBuffer()))
+    assert.equal(parse(filtered, "xl/worksheets/sheet1.xml").querySelectorAll("row").length, 2)
+    assert.match(downloads[1].name, /1건\.xlsx$/)
+    await change(document.querySelector("input"), "no match")
+    assert.ok(button("엑셀 다운로드").disabled)
+    assert.equal(calls, 1)
+  } finally {
+    window.HTMLAnchorElement.prototype.click = originalClick
+    await React.act(async () => root.unmount())
+  }
 })
 
 test("one read per option visit, local tabs/search, full duplicate checks, refresh and retry", async () => {

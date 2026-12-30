@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { ExternalLink, RefreshCw, Search } from "lucide-react"
+import { Download, ExternalLink, RefreshCw, Search } from "lucide-react"
 import type { OptionHistoryEntry } from "../../lib/option-termination"
 
 type Row = OptionHistoryEntry & { label: string }
@@ -16,19 +16,48 @@ function displayDate(date: string) {
   return (date.includes("T") ? localTime.format(new Date(date)) : date).replaceAll("-", ".")
 }
 
+function noteParts(note: string) {
+  return note.split(/(https?:\/\/[^\s<>"']+)/gi).map((text, i) => {
+    if (i % 2 === 0) return { text }
+    const href = text.replace(/[.,;!?\]}〉】]+$/u, "").replace(/\)$/, end => text.includes("(") ? end : "")
+    try {
+      const url = new URL(href)
+      if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return { text }
+      return { text, href }
+    } catch { return { text } }
+  })
+}
+
+function historySheet(rows: Row[]) {
+  const links = rows.map(row => noteParts(row.note || "").flatMap(part => part.href ? [part.href] : []))
+  const columns = Array.from({ length: links.reduce((max, urls) => Math.max(max, urls.length), 1) }, (_, i) => i)
+  const headers = ["처리일시 (한국시간)", "옵션", "회사명", "사용자 ID", "ID 구분", "해지 사유", "비고", "부서", "청구월", "처리 구분", "처리자"]
+  return {
+    name: "유료옵션 해지 이력",
+    headers: [1],
+    widths: [24, 18, 26, 19, 12, 18, 64, 24, 20, 28, 14, ...columns.map(() => 56)],
+    wrap: true,
+    urlColumns: columns.map(i => headers.length + i),
+    values: [
+      [...headers, ...columns.map(i => columns.length === 1 ? "비고 URL" : `비고 URL ${i + 1}`)],
+      ...rows.map((row, index) => [
+        displayDate(row.date), row.label, row.company, row.userId,
+        row.kind === "contract" ? "계약" : row.kind === "free" ? "무료" : "시험",
+        reasonLabel(row), row.note || "", row.department, row.billingMonth, sourceLabel[row.source], row.actor,
+        ...columns.map(i => links[index][i] || ""),
+      ]),
+    ],
+  }
+}
+
 function HistoryNote({ note }: { note?: string }) {
   if (!note?.trim()) return <span className="text-slate-500">-</span>
   return <div className="whitespace-pre-wrap leading-5 [overflow-wrap:anywhere] md:min-w-48 md:max-w-80">
-    {note.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, i) => {
-      if (i % 2 === 0) return part
-      const href = part.replace(/[.,;!?\]}〉】]+$/u, "").replace(/\)$/, end => part.includes("(") ? end : "")
-      try {
-        const url = new URL(href)
-        if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return part
-      } catch { return part }
+    {noteParts(note).map(({ text, href }, i) => {
+      if (!href) return text
       return <span key={i}><a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline underline-offset-2">
         <ExternalLink className="mr-1 inline size-3.5" aria-hidden/>{href}
-      </a>{part.slice(href.length)}</span>
+      </a>{text.slice(href.length)}</span>
     })}
   </div>
 }
@@ -42,6 +71,8 @@ export function OptionHistory() {
   const [reason, setReason] = useState("")
   const [query, setQuery] = useState("")
   const [limit, setLimit] = useState(60)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -75,6 +106,31 @@ export function OptionHistory() {
         .some(value => value.toLowerCase().includes(term))))
   }, [items, category, source, reason, query])
 
+  async function downloadExcel() {
+    if (exporting || status !== "ready" || !rows.length) return
+    setExporting(true)
+    setExportError(false)
+    try {
+      const { buildWorksheetsXlsx } = await import("../../lib/contract-activity-xlsx")
+      const workbook = buildWorksheetsXlsx([historySheet(rows)])
+      const url = URL.createObjectURL(new Blob([new Uint8Array(workbook)], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      }))
+      try {
+        const link = document.createElement("a")
+        link.href = url
+        link.download = `유료옵션_해지이력_${displayDate(new Date().toISOString()).slice(0, 10)}_${rows.length}건.xlsx`
+        link.click()
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+    } catch {
+      setExportError(true)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return <section aria-label="옵션 해지 이력" className="border-t border-slate-200">
     <div className="flex flex-wrap items-center gap-2 bg-slate-50/70 px-3 py-3 sm:px-4">
       <div className="grid w-full grid-cols-3 gap-1.5 md:flex md:w-auto md:gap-2">
@@ -92,7 +148,7 @@ export function OptionHistory() {
           {reasons.map(value => <option key={value} value={value}>{value}</option>)}
         </select>
       </div>
-      <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 sm:max-w-sm">
+      <label className="flex h-10 min-w-40 flex-1 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 sm:max-w-sm">
         <Search className="size-4 shrink-0 text-slate-500" aria-hidden/>
         <input aria-label="해지 이력 검색" type="search" placeholder="회사명, ID, 비고 검색" className="min-w-0 flex-1 bg-transparent text-sm"
           value={query} onChange={e => { setQuery(e.target.value); setLimit(60) }}/>
@@ -102,7 +158,12 @@ export function OptionHistory() {
         onClick={() => setRevision(v => v + 1)} className="grid size-10 place-items-center rounded-md text-slate-600 hover:bg-slate-100">
         <RefreshCw size={16} aria-hidden className={status === "loading" ? "motion-safe:animate-spin" : ""}/>
       </button>
+      <button type="button" onClick={downloadExcel} disabled={exporting || status !== "ready" || !rows.length}
+        className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-emerald-700 px-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 max-sm:w-full">
+        <Download size={16} aria-hidden/>{exporting ? "파일 생성 중" : "엑셀 다운로드"}
+      </button>
     </div>
+    {exportError && <p role="alert" className="px-4 py-2 text-sm text-rose-700">엑셀 파일을 만들지 못했습니다. 다시 시도해 주세요.</p>}
     {status === "loading" ? <p className="p-6 text-center text-sm" role="status">이력 조회 중</p>
       : status === "error" ? <div role="alert" className="p-6 text-center text-sm text-rose-700">이력을 불러오지 못했습니다.
         <button type="button" className="ml-2 underline" onClick={() => setRevision(v => v + 1)}>다시 조회</button></div>

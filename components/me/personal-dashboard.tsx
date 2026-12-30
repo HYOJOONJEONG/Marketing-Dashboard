@@ -26,7 +26,6 @@ type Props = {
     myContracts: any[]
     myContractMonthlySummary: Array<{ month: string; total: number; pending: number; recovered: number }>
     myPendingDocuments: any[]
-    pendingDocumentSource: any[]
     myTerminationRows: any[]
     myHoldRows: any[]
     assignedIndustries: string[]
@@ -163,8 +162,6 @@ type PersonalRow = {
   industry?: string
   contractMonth?: string
   documentStatus?: string
-  claimMonth?: string
-  status?: string
   sectionLabel?: string
   reason?: string
   terminationDate?: string
@@ -179,11 +176,11 @@ const listTitles = {
   hold: "청구보류",
 }
 
-function PersonalRecords({ section, rows, months, industries }: {
+function PersonalRecords({ section, rows, months, recommender }: {
   section: RecordSection
   rows: PersonalRow[]
   months: Props["data"]["myContractMonthlySummary"]
-  industries: string[]
+  recommender: string
 }) {
   const [query, setQuery] = useState("")
   const [month, setMonth] = useState("")
@@ -196,20 +193,20 @@ function PersonalRecords({ section, rows, months, industries }: {
   const isContract = section === "contracts"
   const documents = isContract || section === "pending"
   const headers = ["회사명", "고객번호", "부서", ...(documents
-    ? ["업종", isContract ? "계약월" : "청구월", "계약서 상태"]
+    ? ["업종", "계약월", "계약서 상태"]
     : ["사유", ...(section === "hold" ? ["시작일", "종료일"] : ["해지일"]), "구분"])]
   const empty = term || month ? "조건에 맞는 내역이 없습니다."
-    : section === "pending" && !industries.length ? "담당 업종이 지정되지 않았습니다."
     : listTitles[section] + " 내역이 없습니다."
 
   return (
     <section aria-label={listTitles[section]}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-5">
-        <div className="flex items-baseline gap-2">
+        <div className="flex flex-wrap items-baseline gap-2">
           <h3 className="text-base font-bold">{listTitles[section]}</h3>
           <span role="status" className="text-[13px] font-medium tabular-nums text-slate-600">
             {term || month ? filtered.length + " / " : ""}{rows.length}건
           </span>
+          {documents && <span className="border-l border-slate-200 pl-2 text-[13px] text-slate-600">권유자 {recommender}</span>}
         </div>
         <label className="flex h-10 w-full items-center gap-2 rounded-md border border-slate-200 px-3 focus-within:border-blue-500 sm:h-9 sm:w-72">
           <Search size={16} aria-hidden className="shrink-0 text-slate-500" />
@@ -234,7 +231,6 @@ function PersonalRecords({ section, rows, months, industries }: {
           ))}
         </div>
       )}
-      {section === "pending" && industries.length > 0 && <p className="px-3 pb-3 text-[13px] text-slate-600 sm:px-5">담당 업종 · {industries.join(", ")}</p>}
       {!filtered.length ? <p className="border-t border-slate-100 p-10 text-center text-sm text-slate-500">{empty}</p> : (
         <div className="overflow-x-auto" data-mobile-table-skip="true">
           <table className="work-list block w-full text-left text-sm tabular-nums md:table md:whitespace-nowrap">
@@ -243,11 +239,11 @@ function PersonalRecords({ section, rows, months, industries }: {
             </thead>
             <tbody className="block md:table-row-group">
               {filtered.slice(0, limit).map(row => {
-                const status = (isContract ? row.documentStatus : section === "pending" ? row.status : row.sectionLabel) || ""
+                const status = documents ? formatValue(row.documentStatus, "미입력") : row.sectionLabel || ""
                 const statusTone = !documents ? terminationBadgeClass(status) : status === "회수"
                   ? "border-emerald-100 bg-emerald-50 text-emerald-700" : "border-amber-100 bg-amber-50 text-amber-700"
                 const values = [row.companyName, documents ? row.idCode : row.customerId, row.departmentName, ...(documents
-                  ? [row.industryGroup || row.industry, isContract ? row.contractMonth : row.claimMonth]
+                  ? [row.industryGroup || row.industry, row.contractMonth]
                   : [row.reason, ...(section === "hold" ? [formatMonthDisplay(row.startDate), formatMonthDisplay(row.endDate)] : [row.terminationDate])])]
                 return (
                   <tr key={row.id} className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-100 px-3 py-3 md:table-row">
@@ -375,14 +371,6 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [currentUser.id, isTestIdDirty, isTestIdSaving, testIdSaveStatus.phase])
-
-  const pendingDocuments = useMemo(() => {
-    return (data.pendingDocumentSource || []).filter((row) => {
-      const industry = String(row?.industryGroup || row?.industry || "").trim()
-      const status = String(row?.status || "").trim()
-      return selectedIndustries.includes(industry) && status !== "회수"
-    })
-  }, [data.pendingDocumentSource, selectedIndustries])
 
   const selectedIndustryLabels = useMemo(
     () => selectedIndustries.slice().sort((a, b) => a.localeCompare(b, "ko")),
@@ -615,11 +603,11 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
   const sections = [
     { key: "testIds", label: "시험 ID", count: testIdEntries.length, icon: Hash, color: "text-blue-600" },
     { key: "contracts", label: "신규계약", count: data.myContracts.length, icon: FileSignature, color: "text-emerald-600" },
-    { key: "pending", label: "미회수", count: pendingDocuments.length, icon: FolderClock, color: "text-amber-700" },
+    { key: "pending", label: "미회수", count: data.myPendingDocuments.length, icon: FolderClock, color: "text-amber-700" },
     { key: "termination", label: "해지", count: data.myTerminationRows.length, icon: OctagonAlert, color: "text-rose-600" },
     { key: "hold", label: "청구보류", count: data.myHoldRows.length, icon: CirclePause, color: "text-slate-600" },
   ] as const
-  const rowsBySection = { contracts: data.myContracts, pending: pendingDocuments, termination: data.myTerminationRows, hold: data.myHoldRows }
+  const rowsBySection = { contracts: data.myContracts, pending: data.myPendingDocuments, termination: data.myTerminationRows, hold: data.myHoldRows }
 
   return (
     <div className={embedded ? "min-w-0" : "mx-auto min-h-screen max-w-[1440px] px-3 py-4 sm:px-6"}>
@@ -673,7 +661,7 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
                   </button>)}
                 </div>
                 <div className="mb-2 mt-5 flex items-baseline justify-between text-sm font-semibold">담당 업종
-                  <span className="text-xs font-normal text-slate-600">미회수 계약서 기준 · {profileDraft.industries.length}개 선택</span>
+                  <span className="text-xs font-normal text-slate-600">{profileDraft.industries.length}개 선택</span>
                 </div>
                 <div className="grid grid-cols-2 gap-x-2">
                   {[...new Set([...data.industryOptions, ...selectedIndustries])].map(industry => (
@@ -710,7 +698,7 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
           ))}
         </div>
         {section !== "testIds" ? (
-          <PersonalRecords key={section} section={section} rows={rowsBySection[section]} months={data.myContractMonthlySummary} industries={selectedIndustryLabels}/>
+          <PersonalRecords key={section} section={section} rows={rowsBySection[section]} months={data.myContractMonthlySummary} recommender={currentUser.name}/>
         ) : (
           <section aria-label="시험 ID 관리">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5">

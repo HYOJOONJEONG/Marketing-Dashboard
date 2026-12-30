@@ -54,7 +54,16 @@ export function buildContractActivityWorkbook(rows: ActivityView[]) {
   return buildWorksheetsXlsx(sheets)
 }
 
-type Worksheet = { name: string; values: string[][]; widths: number[]; headers?: number[]; changes?: string[]; history?: boolean }
+type Worksheet = {
+  name: string
+  values: string[][]
+  widths: number[]
+  headers?: number[]
+  changes?: string[]
+  history?: boolean
+  wrap?: boolean
+  urlColumns?: number[]
+}
 export type WorkbookHistoryEntry = {
   list: string
   label: string
@@ -102,15 +111,16 @@ const cellStyles = [
   { text: "92400E", fill: "FEF3C7" },
   { text: "475569", fill: "F1F5F9" },
   { text: "", fill: "FFFFFF" },
+  { text: "1D4ED8", fill: "FFFFFF" },
 ]
 function workbookStyles() {
-  const fonts = cellStyles.map(({ text }) =>
-    `<font>${text ? `<b/><color rgb="FF${text}"/>` : ""}<sz val="11"/><name val="맑은 고딕"/></font>`)
+  const fonts = cellStyles.map(({ text }, i) =>
+    `<font>${text ? `${i === 10 ? "<u/>" : "<b/>"}<color rgb="FF${text}"/>` : ""}<sz val="11"/><name val="맑은 고딕"/></font>`)
   const fills = cellStyles.map(({ fill }, i) => fill
     ? `<fill><patternFill patternType="solid"><fgColor rgb="FF${fill}"/><bgColor indexed="64"/></patternFill></fill>`
     : `<fill><patternFill patternType="${i ? "gray125" : "none"}"/></fill>`)
   const formats = cellStyles.map((_, i) =>
-    `<xf numFmtId="0" fontId="${i}" fillId="${i === 1 ? 0 : i}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"${i === 3 || i === 9 ? ' wrapText="1"' : i >= 4 ? ' horizontal="center"' : ""}/></xf>`)
+    `<xf numFmtId="0" fontId="${i}" fillId="${i === 1 ? 0 : i}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"${i === 3 || i >= 9 ? ' wrapText="1"' : i >= 4 ? ' horizontal="center"' : ""}/></xf>`)
   return `<styleSheet xmlns="${main}"><fonts count="${fonts.length}">${fonts.join("")}</fonts><fills count="${fills.length}">${fills.join("")}</fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${formats.length}">${formats.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
 }
 
@@ -135,21 +145,46 @@ function historyRowHeight(row: string[], widths: number[]) {
   return Math.min(400, 8 + 18 * Math.max(1, ...lines))
 }
 
+function columnName(index: number) {
+  let name = ""
+  for (let i = index; i >= 0; i = Math.floor(i / 26) - 1) name = String.fromCharCode(65 + i % 26) + name
+  return name
+}
+
 export function buildWorksheetsXlsx(sheets: Worksheet[]) {
-  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [], headers = [], history }, index) => {
-    const alertColumn = String.fromCharCode(66 + widths.length)
+  const sheetRelationships: Record<string, string> = {}
+  const worksheetParts = Object.fromEntries(sheets.map(({ values, widths, changes = [], headers = [], history, wrap, urlColumns }, index) => {
+    const alertColumn = columnName(widths.length + 1)
+    const hyperlinks: string[] = []
+    const targets: string[] = []
     const sheetRows = Array.from({ length: Math.max(values.length, changes.length) }, (_, i) => {
       const n = i + 1
       const cell = (col: string, value: string, style: number) =>
         `<c r="${col}${n}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value || "")}</t></is></c>`
       const row = values[i] || []
-      const normal = row.map((value, j) => cell(String.fromCharCode(65 + j), value,
-        headers.includes(n) ? 2 : history ? historyStyle(row, j) : 0)).join("")
-      const height = history ? ` ht="${historyRowHeight(row, widths)}" customHeight="1"` : ""
+      const normal = row.map((value, j) => {
+        const column = columnName(j)
+        if (headers.includes(n)) return cell(column, value, 2)
+        if (urlColumns?.includes(j) && /^https?:\/\//i.test(value)) {
+          const id = "rId" + (targets.length + 1)
+          const target = escapeXml(value).replace(/"/g, "&quot;")
+          targets.push(`<Relationship Id="${id}" Type="${officeRels}/hyperlink" Target="${target}" TargetMode="External"/>`)
+          hyperlinks.push(`<hyperlink ref="${column}${n}" r:id="${id}"/>`)
+          return cell(column, value, 10)
+        }
+        return cell(column, value, history ? historyStyle(row, j) : wrap ? 9 : 0)
+      }).join("")
+      const height = history || wrap ? ` ht="${historyRowHeight(row, widths)}" customHeight="1"` : ""
       return `<row r="${n}"${height}>${normal}${changes[i] ? cell(alertColumn, changes[i], 1) : ""}</row>`
     }).join("")
     const layout = changes.length ? [...widths, 3, 68] : widths
-    const xml = `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData>${headers.length > 1 ? "" : `<autoFilter ref="A1:${String.fromCharCode(64 + widths.length)}${values.length}"/>`}</worksheet>`
+    if (targets.length) {
+      sheetRelationships[`xl/worksheets/_rels/sheet${index + 1}.xml.rels`] =
+        `<Relationships xmlns="${packageRels}">${targets.join("")}</Relationships>`
+    }
+    const links = hyperlinks.length ? `<hyperlinks>${hyperlinks.join("")}</hyperlinks>` : ""
+    const filter = headers.length > 1 ? "" : `<autoFilter ref="A1:${columnName(widths.length - 1)}${values.length}"/>`
+    const xml = `<worksheet xmlns="${main}" xmlns:r="${officeRels}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${layout.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>${sheetRows}</sheetData>${filter}${links}</worksheet>`
     return [`xl/worksheets/sheet${index + 1}.xml`, xml]
   }))
   const parts = Object.keys(worksheetParts)
@@ -160,6 +195,7 @@ export function buildWorksheetsXlsx(sheets: Worksheet[]) {
     "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${packageRels}">${parts.map((part, i) => `<Relationship Id="rId${i + 1}" Type="${officeRels}/worksheet" Target="${part.slice(3)}"/>`).join("")}<Relationship Id="styles" Type="${officeRels}/styles" Target="styles.xml"/></Relationships>`,
     "xl/styles.xml": workbookStyles(),
     ...worksheetParts,
+    ...sheetRelationships,
   }
   return zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)])))
 }
