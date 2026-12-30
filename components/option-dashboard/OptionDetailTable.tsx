@@ -1,5 +1,6 @@
 import React from "react"
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, X } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, Trash2, X } from "lucide-react"
+import { optionRemovalReasons, type OptionRemovalReason } from "../../lib/termination-reasons"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { OptionBadges } from "./OptionBadges"
 import { parseSignageBilling } from "./signage-billing"
@@ -13,7 +14,7 @@ type Props = {
   idKind: "contract" | "trial" | "free"
   onSearchChange: (value: string) => void
   onSaveRecord: (record: OptionRecord) => Promise<void>
-  onDeleteRecord: (recordId: string) => Promise<void>
+  onDeleteRecord: (recordId: string, reason: OptionRemovalReason) => Promise<void>
 }
 
 const entryGridClass = "grid grid-cols-1 gap-2.5 @[19rem]:grid-cols-2 @lg:grid-cols-3 @[58rem]:grid-cols-6 [&>div]:min-w-0"
@@ -148,6 +149,9 @@ export function OptionDetailTable({
   const [createMessage, setCreateMessage] = React.useState<{ type: "success" | "error"; text: string } | null>(null)
   const [savingEditId, setSavingEditId] = React.useState<string | null>(null)
   const [deletingId, setDeletingId] = React.useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = React.useState<OptionRecord | null>(null)
+  const [deleteReason, setDeleteReason] = React.useState<OptionRemovalReason | "">("")
+  const [deleteError, setDeleteError] = React.useState("")
   const idKindLabel = idKind === "trial" ? "시험 ID" : idKind === "free" ? "무료 ID" : "계약 ID"
 
   const industryOptions = React.useMemo(
@@ -553,22 +557,30 @@ export function OptionDetailTable({
     }
   }
 
-  const handleDelete = React.useCallback(async (recordId?: string) => {
-    if (!recordId) return
-    if (deletingId) return
+  const requestDelete = React.useCallback((row: OptionRecord) => {
+    setDeleteTarget(row)
+    setDeleteReason("")
+    setDeleteError("")
+  }, [])
+
+  const confirmDelete = async () => {
+    const recordId = deleteTarget?.record_id
+    if (!recordId || !deleteReason || deletingId) return
+    setDeleteError("")
     setDeletingId(recordId)
     try {
-      await onDeleteRecord(recordId)
+      await onDeleteRecord(recordId, deleteReason)
+      setDeleteTarget(null)
       if (editingId === recordId) {
         setEditingId(null)
         setDraft(null)
       }
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "옵션 삭제에 실패했습니다.")
+      setDeleteError(error instanceof Error ? error.message : "옵션 삭제에 실패했습니다.")
     } finally {
       setDeletingId(null)
     }
-  }, [deletingId, editingId, onDeleteRecord])
+  }
 
   const renderInput = (key: keyof OptionRecord) => {
     if (!draft) return null
@@ -729,8 +741,8 @@ export function OptionDetailTable({
                     <button
                       type="button"
                       className={`${actionButtonClass} border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100`}
-                      onClick={() => handleDelete(row.record_id)}
-                      disabled={Boolean(deletingId || savingEditId || createStatus === "saving")}
+                      onClick={() => requestDelete(row)}
+                      disabled={!row.record_id || Boolean(deletingId || savingEditId || createStatus === "saving")}
                     >
                       {deletingId === row.record_id ? "삭제 중..." : "삭제"}
                     </button>
@@ -756,7 +768,7 @@ export function OptionDetailTable({
     </tbody>
   ), [sortedRecords, listColumns, limit, idKindLabel, getRecordRowKey, normalizeUserId, duplicateTrackedUserIds,
     normalizeIndustry, isSignageView, billing, expandedNoteIds, toggleExpandedNote, actionColumnClass, actionButtonClass,
-    startEdit, deletingId, savingEditId, createStatus, handleDelete])
+    startEdit, deletingId, savingEditId, createStatus, requestDelete])
 
   return (
     <div className="min-w-0 p-3 sm:p-4">
@@ -989,8 +1001,11 @@ export function OptionDetailTable({
               <button
                 type="button"
                 className="mr-auto min-h-10 px-1 text-rose-600 disabled:opacity-50"
-                disabled={Boolean(savingEditId || deletingId)}
-                onClick={() => handleDelete(draft.record_id)}
+                disabled={!draft.record_id || Boolean(savingEditId || deletingId)}
+                onClick={() => {
+                  const saved = records.find(row => row.record_id === draft.record_id)
+                  if (saved) requestDelete(saved)
+                }}
               >
                 {deletingId ? "삭제 중..." : "삭제"}
               </button>
@@ -1017,6 +1032,42 @@ export function OptionDetailTable({
           </DialogContent>
         )}
       </Dialog>
+      {deleteTarget && (
+        <Dialog open onOpenChange={open => { if (!open && !deletingId) setDeleteTarget(null) }}>
+          <DialogContent className="max-h-[90dvh] gap-4 overflow-y-auto bg-white p-5 [--radius:0.5rem] sm:max-w-md"
+            showCloseButton={!deletingId} onInteractOutside={event => event.preventDefault()}>
+            <div className="pr-6">
+              <DialogTitle>옵션을 삭제할까요?</DialogTitle>
+              <DialogDescription className="mt-2 text-slate-600">옵션과 사유는 해지 이력에 남습니다.</DialogDescription>
+            </div>
+            <div className="min-w-0 rounded-md bg-slate-50 px-3 py-3 text-sm [overflow-wrap:anywhere]">
+              <div className="font-semibold text-slate-900">{deleteTarget.company_name || "회사명 미등록"} · {deleteTarget.category_name_ko || deleteTarget.category_code}</div>
+              <div className="mt-1 text-slate-600">{[deleteTarget.department, deleteTarget.apply_ids || deleteTarget.user_id].filter(Boolean).join(" · ")}</div>
+            </div>
+            <fieldset disabled={!!deletingId}>
+              <legend className="mb-2 text-sm font-semibold">해지 사유 <span className="text-xs text-rose-600">필수</span></legend>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {optionRemovalReasons.map(reason => (
+                  <label key={reason} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-slate-200 px-2 text-[13px] font-medium text-slate-700 hover:bg-slate-50 has-checked:border-blue-500 has-checked:bg-blue-50 has-checked:text-blue-700">
+                    <input type="radio" name="option-removal-reason" required className="size-4 shrink-0 accent-blue-600"
+                      checked={deleteReason === reason} onChange={() => setDeleteReason(reason)} />
+                    {reason}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {deleteError && <p role="alert" className="text-sm text-rose-700">{deleteError}</p>}
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 text-sm font-semibold">
+              <button type="button" disabled={!!deletingId} className="min-h-10 rounded-md border border-slate-200 px-4"
+                onClick={() => setDeleteTarget(null)}>취소</button>
+              <button type="button" disabled={!deleteReason || !!deletingId} onClick={confirmDelete}
+                className="inline-flex min-h-10 items-center gap-2 rounded-md bg-rose-600 px-4 text-white hover:bg-rose-700 disabled:opacity-50">
+                <Trash2 size={16} aria-hidden/>{deletingId ? "삭제 중..." : "옵션 삭제"}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs min-[721px]:hidden">
         <select
           aria-label="정렬 기준"

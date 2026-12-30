@@ -13,6 +13,7 @@ const { createRoot } = require("react-dom/client")
 const load = Module._load
 const reads = []
 const stubs = {
+  "next/navigation": { useRouter: () => ({}) },
   "@/components/ui/dialog": { Dialog: () => null },
   "@/lib/auth/session": { resolveRequestSession: () => ({ user: { id: "viewer" }, state: {} }) },
   "@/lib/auth/store": { listPresenceUsers: () => [{ userId: "demo", status: "offline", sessionId: "omit" }] },
@@ -36,6 +37,7 @@ const { TypeAnalysisDashboard } = require("../components/type-analysis/type-anal
 const { DashboardNavigation } = require("../components/dashboard-navigation")
 const { ReportReadonlyBoundary } = require("../components/report-readonly-boundary")
 const { OptionDashboardPage } = require("../components/option-dashboard/OptionDashboardPage")
+const { PersonalDashboard } = require("../components/me/personal-dashboard")
 const { parseSignageBilling } = require("../components/option-dashboard/signage-billing")
 const { ContractListOverview } = require("../components/contract-list-overview")
 const { MobileTableEnhancer } = require("../components/mobile-table-enhancer")
@@ -58,6 +60,48 @@ test("people-only snapshot skips both activity stores; activity tab still reads 
   assert.deepEqual(reads.sort(), ["audit", "journal"])
 })
 
+test("personal dashboard retains drafts and saved IDs across delayed reads, view switches and failed refreshes", async () => {
+  const currentUser = { id: "tester", name: "Sample", teamName: "Team", role: "Test", color: {}, testIdEntries: [] }
+  const data = {
+    myContracts: Array.from({ length: 45 }, (_, i) => ({ id: String(i), companyName: "Sample " + i, contractMonth: "27년 1월" })),
+    myContractMonthlySummary: [], myTerminationRows: [], myHoldRows: [], pendingDocumentSource: [], industryOptions: [],
+  }
+  let delayed
+  let saves = 0
+  global.fetch = async (url, init) => {
+    if (url === "/api/auth/session") {
+      if (delayed) return new Response(null, { status: 503 })
+      return new Promise(resolve => { delayed = resolve })
+    }
+    assert.equal(url, "/api/auth/test-ids")
+    const { testIdEntries } = JSON.parse(init.body)
+    assert.equal(testIdEntries[0].testId, "E270001")
+    saves++
+    return Response.json({ ok: true, testIdEntries })
+  }
+  const root = createRoot(document.querySelector("#root"))
+  const company = () => document.querySelector("input[aria-label='E270001 회사명']")
+  try {
+    await React.act(async () => root.render(React.createElement(PersonalDashboard, { currentUser, data, embedded: true })))
+    await change(document.querySelector("input[aria-label='시험 ID']"), "270001")
+    await click(button("목록 추가"))
+    await change(company(), "new company")
+    await React.act(async () => delayed(Response.json({ authenticated: true, user: currentUser })))
+    assert.equal(company().value, "new company")
+    await click(button("신규계약"))
+    await click(button("더 보기"))
+    assert.equal(document.querySelectorAll("tbody tr").length, 45)
+    await change(document.querySelector("input[type=search]"), "Sample 44")
+    assert.equal(document.querySelectorAll("tbody tr").length, 1)
+    await click(button("시험 ID"))
+    assert.equal(company().value, "new company")
+    await click(button("목록 저장"))
+    await React.act(async () => window.dispatchEvent(new window.Event("focus")))
+    assert.equal(saves, 1)
+    assert.equal(company().value, "new company")
+  } finally { await React.act(async () => root.unmount()) }
+})
+
 test("option history is lazy, read-only and independently searchable; returning retains active list", async () => {
   const calls = []
   let fail = true
@@ -71,7 +115,8 @@ test("option history is lazy, read-only and independently searchable; returning 
     if (fail) return new Response(null, { status: 503 })
     return Response.json({ history: ["SIGNAGE", "INDEX"].map((category, i) => ({
       category, label: category, kind: "contract", userId: "DEMO" + i, company: "company", department: "dept",
-      actor: "", billingMonth: "", source: "reported", date: "2026-12-29",
+      actor: "", billingMonth: "", source: i ? "reported" : "deleted", date: "2026-12-29", reason: i ? undefined : "비용절감",
+      note: i ? "위치 (https://example.test/display?a=1&b=2) javascript:bad" : undefined,
     })) })
   }
   const root = createRoot(document.querySelector("#root"))
@@ -90,6 +135,21 @@ test("option history is lazy, read-only and independently searchable; returning 
     const history = document.querySelector("[aria-label='옵션 해지 이력']")
     assert.equal(history.querySelectorAll("tbody tr").length, 2)
     assert.equal(history.querySelector("tbody button"), null)
+    await change(history.querySelector("input"), "display")
+    assert.equal(history.querySelectorAll("tbody tr").length, 1)
+    assert.equal(history.querySelectorAll("a").length, 1)
+    assert.equal(history.querySelector("a").href, "https://example.test/display?a=1&b=2")
+    assert.equal(history.querySelector("a").rel, "noopener noreferrer")
+    await change(history.querySelector("input"), "")
+    const reason = history.querySelector("select[aria-label='해지 사유']")
+    for (const [value, id] of [["미기록", "DEMO1"], ["비용절감", "DEMO0"], ["", null]]) {
+      await React.act(async () => {
+        reason.value = value
+        reason.dispatchEvent(new window.Event("change", { bubbles: true }))
+      })
+      assert.equal(history.querySelectorAll("tbody tr").length, id ? 1 : 2)
+      if (id) assert.ok(history.querySelector("tbody").textContent.includes(id))
+    }
     await change(history.querySelector("input"), "demo0")
     assert.equal(history.querySelectorAll("tbody tr").length, 1)
     assert.match(history.textContent, /2026.12.29/)

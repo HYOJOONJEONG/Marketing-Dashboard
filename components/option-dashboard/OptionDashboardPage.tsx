@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
 import { History, RefreshCw } from "lucide-react"
+import type { OptionRemovalReason } from "../../lib/termination-reasons"
 import { OptionHistory } from "./OptionHistory"
 import { OptionDetailTable } from "./OptionDetailTable"
 import { SummaryCards } from "./SummaryCards"
@@ -68,11 +69,11 @@ export const OptionDashboardPage = React.memo(function OptionDashboardPage() {
     void refresh()
   }, [refresh])
 
-  const handleDeleteRecord = useCallback(async (recordId: string) => {
+  const handleDeleteRecord = useCallback(async (recordId: string, reason: OptionRemovalReason) => {
     const response = await fetch("/api/options", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "delete", record_id: recordId }),
+      body: JSON.stringify({ action: "delete", record_id: recordId, reason }),
     })
     const payload = await response.json().catch(() => null)
     if (!response.ok || !payload?.ok) {

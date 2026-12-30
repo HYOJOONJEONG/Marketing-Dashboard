@@ -9,6 +9,10 @@ const code = ts.transpileModule(fs.readFileSync(require('node:path').join(__dirn
 const moduleObject = { exports: {} }
 vm.runInNewContext(code, { exports: moduleObject.exports, module: moduleObject })
 const { filterConfirmedOptions, buildOptionLabels } = moduleObject.exports
+const reasons = {}
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(require('node:path').join(__dirname, '../lib/termination-reasons.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: reasons })
 
 test('M365 counts active paid IDs only and rejects duplicate entries', async () => {
   let db = { categories: [], optionRecords: [] }
@@ -25,6 +29,7 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
       readDashboardStateSlices: () => ({ termination }),
     },
     '@/lib/option-termination': moduleObject.exports,
+    '@/lib/termination-reasons': reasons,
     '@/data/options-dashboard.mock.json': { optionRecords: [] },
     '@/data/lme-free-options.seed.json': [],
     'fs/promises': {},
@@ -61,15 +66,24 @@ test('M365 counts active paid IDs only and rejects duplicate entries', async () 
   assert.equal((await readOnly()).cards.find(card => card.category_code === 'M365').count_value, 0)
   assert.equal(await count(), 0)
   const history = () => route.GET({ url: 'https://example.test/api/options?view=history&labelsOnly=1' })
-  const remove = () => route.POST({ json: () => ({ action: 'delete', record_id: '2' }) })
-  db.optionRecords.find(r => r.record_id === '2').note = 'private text'
-  assert.equal((await remove()).http, 200)
+  const remove = reason => route.POST({ json: () => ({ action: 'delete', record_id: '2', reason }) })
+  Object.assign(db.optionRecords.find(r => r.record_id === '2'), {
+    note: '설치 위치 https://example.test/display', contact: 'private text', requester_name: 'private text',
+  })
+  const beforeDelete = structuredClone(db)
+  for (const invalid of [undefined, '', '  ', 'unknown', ['시험 종료']]) {
+    assert.equal((await remove(invalid)).http, 400)
+    assert.deepEqual(db, beforeDelete)
+  }
+  assert.equal((await remove('시험 종료')).http, 200)
   const after = structuredClone(db)
-  assert.equal((await remove()).http, 409)
+  assert.equal((await remove('시험 종료')).http, 409)
   const events = (await history()).history
   const direct = events.filter(e => e.source === 'deleted')
   assert.equal(direct.length, 1)
   assert.equal(direct[0].actor, 'tester')
+  assert.equal(direct[0].reason, '시험 종료')
+  assert.equal(direct[0].note, '설치 위치 https://example.test/display')
   assert.equal(direct[0].kind, 'trial')
   assert.equal(direct[0].userId, 'E160280')
   assert.ok(Date.parse(direct[0].date))
@@ -144,4 +158,16 @@ test('option history separates verified deletions, grouped confirmations and old
   ])
   assert.equal(before, JSON.stringify(current))
   assert.equal(optionHistory(current, state(), [], () => 'contract').length, 2)
+})
+
+test('old verified record keeps its memo without borrowing notes from the same user or changing the ledger', () => {
+  const original = { ...bond, category_code: 'SIGNAGE', record_id: 'signage-e177531a-d359-459f-ab3d-0ca620ec2ed7', note: 'https://example.test/old' }
+  const ledger = { optionRecords: [{ ...original, record_id: 'different', note: 'new memo' }] }
+  const prior = [original, { ...original, record_id: 'other', note: 'unrelated' }]
+  const rows = moduleObject.exports.optionHistory(ledger, state(), prior, () => 'contract')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].source, 'reported')
+  assert.equal(rows[0].note, original.note)
+  assert.equal(rows[0].reason, undefined)
+  assert.equal(ledger.optionRecords[0].note, 'new memo')
 })

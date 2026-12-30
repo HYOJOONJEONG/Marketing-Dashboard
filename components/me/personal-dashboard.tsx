@@ -1,9 +1,9 @@
 "use client"
 
-import type { ReactNode } from "react"
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
+import { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ChevronDown, CirclePause, FileSignature, FolderClock, Hash, LogOut, OctagonAlert, Plus, Save, Trash2, UserRound } from "lucide-react"
+import { ArrowLeft, CirclePause, FileSignature, FolderClock, Hash, LogOut, OctagonAlert, Plus, Save, Search, Settings2, Trash2 } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { UserTestIdEntry } from "@/lib/auth/model"
 
 type ContractCreateResult = {
@@ -36,10 +36,9 @@ type Props = {
   onContractCreated?: (result: ContractCreateResult) => void
 }
 
-type MobileMyPageSection = "contracts" | "pending" | "termination" | "hold" | "testIds"
+type MyPageSection = "contracts" | "pending" | "termination" | "hold" | "testIds"
 type SavePhase = "idle" | "dirty" | "saving" | "success" | "error"
 
-const cardClass = "rounded-2xl border border-slate-200/90 bg-white p-4 shadow-[0_8px_20px_rgba(15,23,42,0.04)]"
 const avatarOptions = ["😀", "😎", "🧑‍💼", "📈", "💼", "🦊", "🐯", "⭐", "🚀", "🧠", "🫶", "🔥", "🐻", "🐼", "🦁", "🐸", "🌈", "⚡", "🎯", "🎧", "☕", "🍀", "🪐", "🎨"]
 
 function formatValue(value: unknown, fallback = "-") {
@@ -145,66 +144,131 @@ function terminationBadgeClass(label: string) {
   return "border-amber-200 bg-amber-50 text-amber-700"
 }
 
-function MetricCard({
-  title,
-  value,
-  tone,
-  accent,
-  icon,
-  active,
-  onClick,
-}: {
-  title: string
-  value: number
-  tone: string
-  accent: string
-  icon: ReactNode
-  active: boolean
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`${cardClass} relative overflow-hidden p-3.5 text-left transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_12px_28px_rgba(15,23,42,0.08)] ${
-        active ? "border-blue-300 ring-2 ring-blue-100" : ""
-      }`}
-    >
-      <div className={`absolute inset-x-0 top-0 h-1 ${accent}`} />
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-[12px] font-bold text-slate-500">{title}</div>
-          <div className="mt-1.5 flex items-end gap-1.5">
-            <span className="text-[24px] font-black tracking-[-0.04em] text-slate-950">{value}</span>
-            <span className="pb-1 text-[11px] font-bold text-slate-400">건</span>
-          </div>
-        </div>
-        <div className={`inline-flex h-9 w-9 items-center justify-center rounded-xl ${tone}`}>{icon}</div>
-      </div>
-    </button>
-  )
+const secondaryButton = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:min-h-9"
+const primaryButton = "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-blue-600 px-3.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:min-h-9"
+const fieldClass = "h-10 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-500 sm:h-9"
+const testFields = [
+  ["companyName", "회사명"], ["departmentName", "부서"], ["assigneeName", "담당자"],
+  ["contact", "연락처"], ["note", "비고"],
+] as const
+
+type RecordSection = Exclude<MyPageSection, "testIds">
+type PersonalRow = {
+  id: string
+  companyName?: string
+  departmentName?: string
+  idCode?: string
+  customerId?: string
+  industryGroup?: string
+  industry?: string
+  contractMonth?: string
+  documentStatus?: string
+  claimMonth?: string
+  status?: string
+  sectionLabel?: string
+  reason?: string
+  terminationDate?: string
+  startDate?: string
+  endDate?: string
 }
 
-function MobileDataCard({
-  title,
-  rows,
-}: {
-  title: string
-  rows: Array<{ label: string; value: ReactNode }>
+const listTitles = {
+  contracts: "신규계약",
+  pending: "미회수 계약서",
+  termination: "해지 진행",
+  hold: "청구보류",
+}
+
+function PersonalRecords({ section, rows, months, industries }: {
+  section: RecordSection
+  rows: PersonalRow[]
+  months: Props["data"]["myContractMonthlySummary"]
+  industries: string[]
 }) {
+  const [query, setQuery] = useState("")
+  const [month, setMonth] = useState("")
+  const [limit, setLimit] = useState(40)
+  const term = query.trim().toLowerCase()
+  const filtered = rows.filter(row =>
+    (!month || formatValue(row.contractMonth, "미분류") === month) &&
+    (!term || [row.companyName, row.departmentName, row.customerId, row.idCode]
+      .some(value => String(value || "").toLowerCase().includes(term))))
+  const isContract = section === "contracts"
+  const documents = isContract || section === "pending"
+  const headers = ["회사명", "고객번호", "부서", ...(documents
+    ? ["업종", isContract ? "계약월" : "청구월", "계약서 상태"]
+    : ["사유", ...(section === "hold" ? ["시작일", "종료일"] : ["해지일"]), "구분"])]
+  const empty = term || month ? "조건에 맞는 내역이 없습니다."
+    : section === "pending" && !industries.length ? "담당 업종이 지정되지 않았습니다."
+    : listTitles[section] + " 내역이 없습니다."
+
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_6px_18px_rgba(15,23,42,0.04)]">
-      <div className="text-[14px] font-bold text-slate-950">{title}</div>
-      <div className="mt-3 space-y-2.5">
-        {rows.map((row) => (
-          <div key={row.label} className="rounded-xl bg-slate-50 px-3 py-2.5">
-            <div className="text-[11px] font-semibold text-slate-400">{row.label}</div>
-            <div className="mt-1 text-[14px] font-semibold text-slate-800">{row.value}</div>
-          </div>
-        ))}
+    <section aria-label={listTitles[section]}>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-5">
+        <div className="flex items-baseline gap-2">
+          <h3 className="text-base font-bold">{listTitles[section]}</h3>
+          <span role="status" className="text-[13px] font-medium tabular-nums text-slate-600">
+            {term || month ? filtered.length + " / " : ""}{rows.length}건
+          </span>
+        </div>
+        <label className="flex h-10 w-full items-center gap-2 rounded-md border border-slate-200 px-3 focus-within:border-blue-500 sm:h-9 sm:w-72">
+          <Search size={16} aria-hidden className="shrink-0 text-slate-500" />
+          <input type="search" value={query} onChange={e => { setQuery(e.target.value); setLimit(40) }}
+            aria-label="회사명, 부서, 고객번호 검색" placeholder="회사명, 부서, 고객번호 검색" className="min-w-0 flex-1 bg-transparent text-sm" />
+        </label>
       </div>
-    </div>
+      {isContract && months.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto px-3 pb-3 sm:px-5" role="group" aria-label="계약월별 현황">
+          <button type="button" className={secondaryButton + " shrink-0 aria-pressed:border-blue-500 aria-pressed:bg-blue-50 aria-pressed:text-blue-700"}
+            aria-pressed={!month} onClick={() => { setMonth(""); setLimit(40) }}>전체</button>
+          {months.map(item => (
+            <button key={item.month} type="button" aria-pressed={month === item.month}
+              onClick={() => { setMonth(month === item.month ? "" : item.month); setLimit(40) }}
+              className="shrink-0 rounded-md border border-slate-200 px-3 py-2 text-left text-[13px] tabular-nums hover:bg-slate-50 aria-pressed:border-blue-500 aria-pressed:bg-blue-50">
+              <span className="flex justify-between gap-4 font-semibold">{item.month}<span>{item.total}건</span></span>
+              <span className="mt-1 flex gap-3 text-xs font-medium">
+                <span className="text-emerald-700">회수 {item.recovered}</span>
+                <span className="text-amber-700">미회수 {item.pending}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {section === "pending" && industries.length > 0 && <p className="px-3 pb-3 text-[13px] text-slate-600 sm:px-5">담당 업종 · {industries.join(", ")}</p>}
+      {!filtered.length ? <p className="border-t border-slate-100 p-10 text-center text-sm text-slate-500">{empty}</p> : (
+        <div className="overflow-x-auto" data-mobile-table-skip="true">
+          <table className="work-list block w-full text-left text-sm tabular-nums md:table md:whitespace-nowrap">
+            <thead className="sr-only border-y border-slate-200 bg-slate-50 text-[13px] text-slate-600 md:not-sr-only">
+              <tr>{headers.map(label => <th scope="col" key={label} className="px-4 py-2.5 font-semibold first:pl-5">{label}</th>)}</tr>
+            </thead>
+            <tbody className="block md:table-row-group">
+              {filtered.slice(0, limit).map(row => {
+                const status = (isContract ? row.documentStatus : section === "pending" ? row.status : row.sectionLabel) || ""
+                const statusTone = !documents ? terminationBadgeClass(status) : status === "회수"
+                  ? "border-emerald-100 bg-emerald-50 text-emerald-700" : "border-amber-100 bg-amber-50 text-amber-700"
+                const values = [row.companyName, documents ? row.idCode : row.customerId, row.departmentName, ...(documents
+                  ? [row.industryGroup || row.industry, isContract ? row.contractMonth : row.claimMonth]
+                  : [row.reason, ...(section === "hold" ? [formatMonthDisplay(row.startDate), formatMonthDisplay(row.endDate)] : [row.terminationDate])])]
+                return (
+                  <tr key={row.id} className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-100 px-3 py-3 md:table-row">
+                    {values.map((value, index) => (
+                      <td key={headers[index]} className={`min-w-0 [overflow-wrap:anywhere] md:table-cell md:px-4 md:py-3 ${index === 0 ? "col-span-2 font-semibold md:pl-5" : index === 1 ? "font-medium text-blue-700" : "text-slate-700"}`}>
+                        {index > 0 && <span className="block text-xs font-normal text-slate-500 md:hidden">{headers[index]}</span>}
+                        {formatValue(value)}
+                      </td>
+                    ))}
+                    <td className="self-end md:px-4 md:py-3"><span className={`inline-flex rounded border px-2 py-0.5 text-xs font-semibold ${statusTone}`}>{formatValue(status)}</span></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {filtered.length > limit && <button type="button" onClick={() => setLimit(value => value + 40)}
+        className="w-full border-t border-slate-200 py-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+        더 보기 ({limit} / {filtered.length})</button>}
+    </section>
   )
 }
 
@@ -233,8 +297,7 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
   const [profileMessage, setProfileMessage] = useState("")
   const [selectedIndustries, setSelectedIndustries] = useState<string[]>(data.assignedIndustries || [])
   const [selectedAvatar, setSelectedAvatar] = useState<string>(String(currentUser.avatarEmoji || "").trim())
-  const [isIndustryOpen, setIsIndustryOpen] = useState(false)
-  const [isAvatarOpen, setIsAvatarOpen] = useState(false)
+  const [profileDraft, setProfileDraft] = useState<{ avatar: string; industries: string[] } | null>(null)
   const [, startTransition] = useTransition()
   const [isProfileSaving, setIsProfileSaving] = useState(false)
   const [isTestIdSaving, setIsTestIdSaving] = useState(false)
@@ -243,7 +306,7 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
     phase: "idle",
     message: "",
   })
-  const [mobileSection, setMobileSection] = useState<MobileMyPageSection>("testIds")
+  const [section, setSection] = useState<MyPageSection>("testIds")
   const [testIdEntries, setTestIdEntries] = useState<UserTestIdEntry[]>(currentUser.testIdEntries || [])
   const [testIdMode, setTestIdMode] = useState<"single" | "bulk">("single")
   const [singleTestId, setSingleTestId] = useState("")
@@ -272,55 +335,46 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
     [currentUser.testIdEntries],
   )
 
+  // A completed save must not reapply the older list supplied at page load.
+  const lastIncoming = useRef({ userId: currentUser.id, signature: incomingTestIdSignature })
   useEffect(() => {
-    if (typeof window === "undefined") return
-    if (window.innerWidth < 1024) {
-      setMobileSection("testIds")
+    const previous = lastIncoming.current
+    if (previous.userId === currentUser.id && previous.signature === incomingTestIdSignature) return
+    lastIncoming.current = { userId: currentUser.id, signature: incomingTestIdSignature }
+    if (previous.userId !== currentUser.id || (!isTestIdDirty && !isTestIdSaving)) {
+      setTestIdEntries(currentUser.testIdEntries || [])
     }
-  }, [])
-
-  const refreshTestIdsFromSession = useCallback(async () => {
-    if (isTestIdDirty || isTestIdSaving) return
-    try {
-      const response = await fetch("/api/auth/session", { cache: "no-store" })
-      const payload = await response.json().catch(() => null)
-      const nextEntries = payload?.authenticated && Array.isArray(payload?.user?.testIdEntries)
-        ? payload.user.testIdEntries
-        : null
-      if (nextEntries) {
-        setTestIdEntries(nextEntries)
-      }
-    } catch {
-      // 화면 동기화 보조 요청이므로 실패해도 기존 화면을 유지합니다.
-    }
-  }, [isTestIdDirty, isTestIdSaving])
-
-  useEffect(() => {
-    if (isTestIdDirty || isTestIdSaving) return
-    setTestIdEntries(currentUser.testIdEntries || [])
   }, [currentUser.id, incomingTestIdSignature, isTestIdDirty, isTestIdSaving, currentUser.testIdEntries])
 
   useEffect(() => {
-    void refreshTestIdsFromSession()
-  }, [refreshTestIdsFromSession])
-
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    const handleFocus = () => {
-      void refreshTestIdsFromSession()
-    }
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void refreshTestIdsFromSession()
+    if (isTestIdDirty || isTestIdSaving) return
+    let pending: AbortController | undefined
+    const refresh = async () => {
+      if (document.visibilityState === "hidden") return
+      pending?.abort()
+      const controller = new AbortController()
+      pending = controller
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store", signal: controller.signal })
+        if (!response.ok) return
+        const payload = await response.json()
+        if (!controller.signal.aborted && payload?.authenticated && payload.user?.id === currentUser.id &&
+          Array.isArray(payload.user.testIdEntries)) {
+          setTestIdEntries(payload.user.testIdEntries)
+        }
+      } catch {
+        // A failed background refresh must leave the current list intact.
       }
     }
-    window.addEventListener("focus", handleFocus)
-    document.addEventListener("visibilitychange", handleVisibility)
+    if (testIdSaveStatus.phase === "idle") void refresh()
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
     return () => {
-      window.removeEventListener("focus", handleFocus)
-      document.removeEventListener("visibilitychange", handleVisibility)
+      pending?.abort()
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", refresh)
     }
-  }, [refreshTestIdsFromSession])
+  }, [currentUser.id, isTestIdDirty, isTestIdSaving, testIdSaveStatus.phase])
 
   const pendingDocuments = useMemo(() => {
     return (data.pendingDocumentSource || []).filter((row) => {
@@ -334,20 +388,9 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
     () => selectedIndustries.slice().sort((a, b) => a.localeCompare(b, "ko")),
     [selectedIndustries],
   )
-  const testIdSaveToneClass =
-    testIdSaveStatus.phase === "success"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-      : testIdSaveStatus.phase === "error"
-        ? "border-rose-200 bg-rose-50 text-rose-700"
-        : testIdSaveStatus.phase === "saving"
-          ? "border-blue-200 bg-blue-50 text-blue-700"
-          : "border-amber-200 bg-amber-50 text-amber-700"
-  const testIdSaveButtonClass =
-    testIdSaveStatus.phase === "success"
-      ? "bg-emerald-600 text-white shadow-[0_8px_18px_rgba(5,150,105,0.2)] hover:bg-emerald-700"
-      : testIdSaveStatus.phase === "error"
-        ? "bg-rose-600 text-white shadow-[0_8px_18px_rgba(225,29,72,0.18)] hover:bg-rose-700"
-        : "bg-blue-600 text-white shadow-[0_8px_18px_rgba(37,99,235,0.2)] hover:bg-blue-700"
+  const testIdSaveToneClass = {
+    idle: "", dirty: "text-amber-700", error: "text-rose-700", saving: "text-blue-700", success: "text-emerald-700",
+  }[testIdSaveStatus.phase]
   const testIdSaveButtonLabel =
     testIdSaveStatus.phase === "saving"
       ? "저장 중..."
@@ -357,28 +400,23 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
           ? "다시 저장"
           : "목록 저장"
 
-  const toggleIndustry = (industry: string) => {
-    setSelectedIndustries((prev) =>
-      prev.includes(industry) ? prev.filter((item) => item !== industry) : [...prev, industry],
-    )
-  }
-
   const saveProfile = async () => {
-    if (isProfileSaving) return
+    if (isProfileSaving || !profileDraft) return
     setProfileMessage("")
     setIsProfileSaving(true)
     try {
       const { response, payload } = await fetchProfileUpdate({
-        assignedIndustries: selectedIndustries,
-        avatarEmoji: selectedAvatar || null,
+        assignedIndustries: profileDraft.industries,
+        avatarEmoji: profileDraft.avatar || null,
       })
       if (!response.ok || !payload?.ok) {
         setProfileMessage(payload?.error || "프로필 저장에 실패했습니다.")
         return
       }
-      setSelectedIndustries(Array.isArray(payload?.assignedIndustries) ? payload.assignedIndustries : selectedIndustries)
+      setSelectedIndustries(Array.isArray(payload?.assignedIndustries) ? payload.assignedIndustries : profileDraft.industries)
       setSelectedAvatar(String(payload?.avatarEmoji || "").trim())
-      setProfileMessage("내 프로필 설정이 저장되었습니다.")
+      setProfileDraft(null)
+      setProfileMessage("프로필을 저장했습니다.")
       startTransition(() => router.refresh())
     } catch (error) {
       const aborted = error instanceof DOMException && error.name === "AbortError"
@@ -407,7 +445,7 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
       return
     }
     setIsTestIdDirty(true)
-    setTestIdSaveStatus({ phase: "dirty", message: "변경됨 - 목록 저장 필요" })
+    setTestIdSaveStatus({ phase: "dirty", message: "저장 전 변경 있음" })
     setTestIdEntries((prev) => {
       const existingMap = new Map(prev.map((entry) => [entry.testId, entry]))
       const now = new Date().toISOString()
@@ -446,7 +484,8 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
 
   const updateTestIdEntry = (entryId: string, field: keyof UserTestIdEntry, value: string) => {
     setIsTestIdDirty(true)
-    setTestIdSaveStatus({ phase: "dirty", message: "변경됨 - 목록 저장 필요" })
+    setTestIdMessage("")
+    setTestIdSaveStatus({ phase: "dirty", message: "저장 전 변경 있음" })
     setTestIdEntries((prev) =>
       prev.map((entry) =>
         entry.id === entryId
@@ -462,7 +501,8 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
 
   const removeTestIdEntry = (entryId: string) => {
     setIsTestIdDirty(true)
-    setTestIdSaveStatus({ phase: "dirty", message: "변경됨 - 목록 저장 필요" })
+    setTestIdMessage("")
+    setTestIdSaveStatus({ phase: "dirty", message: "저장 전 변경 있음" })
     setTestIdEntries((prev) => prev.filter((entry) => entry.id !== entryId))
   }
 
@@ -572,839 +612,193 @@ export function PersonalDashboard({ currentUser, data, embedded = false, onContr
     }
   }
 
+  const sections = [
+    { key: "testIds", label: "시험 ID", count: testIdEntries.length, icon: Hash, color: "text-blue-600" },
+    { key: "contracts", label: "신규계약", count: data.myContracts.length, icon: FileSignature, color: "text-emerald-600" },
+    { key: "pending", label: "미회수", count: pendingDocuments.length, icon: FolderClock, color: "text-amber-700" },
+    { key: "termination", label: "해지", count: data.myTerminationRows.length, icon: OctagonAlert, color: "text-rose-600" },
+    { key: "hold", label: "청구보류", count: data.myHoldRows.length, icon: CirclePause, color: "text-slate-600" },
+  ] as const
+  const rowsBySection = { contracts: data.myContracts, pending: pendingDocuments, termination: data.myTerminationRows, hold: data.myHoldRows }
+
   return (
-    <div className={embedded ? "bg-transparent" : "min-h-screen bg-[radial-gradient(circle_at_top,#eef6ff_0%,#f8fbff_36%,#f3f6fb_100%)] px-3 py-3 sm:px-4"}>
-      <div className={embedded ? "max-w-none" : "mx-auto max-w-[1680px]"}>
-        <div className="space-y-3">
-          <section className={`${cardClass} relative z-20 overflow-visible p-3.5`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${currentUser.color.border} ${currentUser.color.bg} text-[19px] shadow-sm`}
-                >
-                  {selectedAvatar || currentUser.avatarEmoji || currentUser.name.slice(0, 1)}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-[17px] font-black tracking-[-0.04em] text-slate-950">{currentUser.name}</span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[12px] font-semibold text-slate-600">{currentUser.role}</span>
-                    <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[12px] font-semibold text-blue-700">{currentUser.teamName}</span>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[12px] font-semibold text-emerald-700">
-                      담당업종 {selectedIndustryLabels.length || 0}개
-                    </span>
-                  </div>
-                </div>
+    <div className={embedded ? "min-w-0" : "mx-auto min-h-screen max-w-[1440px] px-3 py-4 sm:px-6"}>
+      {!embedded && (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <button type="button" className={secondaryButton} onClick={() => router.push("/")}><ArrowLeft size={16}/>대시보드로</button>
+          <button type="button" className={secondaryButton} onClick={logout} disabled={isLogoutPending}>
+            <LogOut size={16}/>{isLogoutPending ? "로그아웃 중..." : "로그아웃"}
+          </button>
+        </div>
+      )}
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-900">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 bg-white px-3 py-3 sm:px-5 sm:py-4">
+          <span className={`grid size-11 shrink-0 place-items-center rounded-full border text-xl font-semibold ${currentUser.color.border} ${currentUser.color.bg} ${currentUser.color.text}`}>
+            {selectedAvatar || currentUser.name.slice(0, 1)}
+          </span>
+          <div className="min-w-0 flex-1 sm:flex-none">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <strong className="text-lg font-bold text-slate-900">{currentUser.name}</strong>
+              <span className="text-sm text-slate-600">{currentUser.role}</span>
+            </div>
+            <p className="text-[13px] text-slate-600">{currentUser.teamName}</p>
+          </div>
+          <div className="order-last flex w-full min-w-0 items-baseline gap-2 text-[13px] sm:order-none sm:mr-auto sm:w-auto sm:flex-1 sm:border-l sm:border-slate-200 sm:pl-5">
+            <span className="shrink-0 text-slate-500">담당 업종</span>
+            <span className="break-keep font-semibold text-slate-800">{selectedIndustryLabels.join(" · ") || "미지정"}</span>
+          </div>
+          <Dialog open={!!profileDraft} onOpenChange={open => {
+            if (isProfileSaving) return
+            setProfileMessage("")
+            setProfileDraft(open ? { avatar: selectedAvatar, industries: selectedIndustries } : null)
+          }}>
+            <DialogTrigger asChild>
+              <button type="button" className={secondaryButton}><Settings2 size={16} aria-hidden/>프로필 설정</button>
+            </DialogTrigger>
+            {profileDraft && <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden bg-white p-0 [--radius:0.5rem] sm:max-w-md" showCloseButton={!isProfileSaving}>
+              <div className="border-b border-slate-200 px-5 py-4">
+                <DialogTitle>프로필 설정</DialogTitle>
+                <DialogDescription className="mt-1.5">{currentUser.name} · {currentUser.teamName}</DialogDescription>
               </div>
-
-              <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end">
-                {!embedded ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => router.push("/")}
-                      className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50 sm:h-9 sm:w-auto"
-                    >
-                      <ArrowLeft className="h-4 w-4 text-slate-400" />
-                      대시보드 돌아가기
-                    </button>
-                    <button
-                      type="button"
-                      onClick={logout}
-                      disabled={isLogoutPending}
-                      className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-slate-950 px-3 text-[13px] font-bold text-white transition hover:bg-slate-800 disabled:opacity-60 sm:h-9 sm:w-auto"
-                    >
-                      <LogOut className="h-4 w-4" />
-                      {isLogoutPending ? "로그아웃 중..." : "로그아웃"}
-                    </button>
-                  </>
-                ) : null}
-                <div className="relative min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAvatarOpen(false)
-                      setIsIndustryOpen((prev) => !prev)
-                    }}
-                    className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50 sm:h-9 sm:w-auto"
-                  >
-                    담당 업종 선택
-                    <ChevronDown className={`h-4 w-4 text-slate-400 transition ${isIndustryOpen ? "rotate-180" : ""}`} />
-                  </button>
-                  {isIndustryOpen ? (
-                    <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-20 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_18px_40px_rgba(15,23,42,0.08)] sm:left-auto sm:right-0 sm:w-[300px]">
-                      <div className="mb-2 text-xs font-semibold text-slate-400">미회수 현황 집계 기준</div>
-                      <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                        {(data.industryOptions || []).map((industry) => {
-                          const checked = selectedIndustries.includes(industry)
-                          return (
-                            <label
-                              key={industry}
-                              className={`flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
-                                checked ? "bg-blue-50 text-blue-700" : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleIndustry(industry)}
-                                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                              />
-                              <span className="flex-1">{industry}</span>
-                            </label>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
+              <fieldset className="min-h-0 overflow-y-auto p-5" disabled={isProfileSaving}>
+                <div className="mb-2 flex items-center justify-between text-sm font-semibold">아바타
+                  <button type="button" onClick={() => setProfileDraft({ ...profileDraft, avatar: "" })}
+                    className="text-[13px] text-blue-700">{profileDraft.avatar ? "기본값으로" : "기본값 선택됨"}</button>
                 </div>
-
-                <div className="relative min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsIndustryOpen(false)
-                      setIsAvatarOpen((prev) => !prev)
-                    }}
-                    className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50 sm:h-9 sm:w-auto"
-                  >
-                    <UserRound className="h-4 w-4 text-slate-400" />
-                    아바타 변경
-                  </button>
-                  {isAvatarOpen ? (
-                    <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-20 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_18px_40px_rgba(15,23,42,0.08)] sm:left-auto sm:right-0 sm:w-[304px]">
-                      <div className="mb-3 text-xs font-semibold text-slate-400">아바타 선택</div>
-                      <div className="flex flex-wrap gap-2">
-                        {avatarOptions.map((avatar) => {
-                          const active = selectedAvatar === avatar
-                          return (
-                            <button
-                              key={avatar}
-                              type="button"
-                              onClick={() => setSelectedAvatar(active ? "" : avatar)}
-                              className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border text-[20px] transition ${
-                                active
-                                  ? "border-blue-300 bg-blue-50 shadow-sm"
-                                  : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white"
-                              }`}
-                              aria-label={`아바타 ${avatar}`}
-                            >
-                              {avatar}
-                            </button>
-                          )
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAvatar("")}
-                          className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-500 transition hover:bg-white"
-                        >
-                          기본값
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
+                <div className="grid grid-cols-6 gap-1">
+                  {avatarOptions.map(avatar => <button key={avatar} type="button" aria-label={`아바타 ${avatar}`} aria-pressed={profileDraft.avatar === avatar}
+                    onClick={() => setProfileDraft({ ...profileDraft, avatar: profileDraft.avatar === avatar ? "" : avatar })}
+                    className="min-h-10 rounded-md border border-transparent text-xl hover:bg-slate-50 aria-pressed:border-blue-500 aria-pressed:bg-blue-50">
+                    {avatar}
+                  </button>)}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={saveProfile}
-                  disabled={isProfileSaving}
-                  className="col-span-2 inline-flex h-10 w-full items-center justify-center whitespace-nowrap rounded-xl bg-slate-950 px-3 text-[13px] font-bold text-white disabled:opacity-60 sm:col-span-1 sm:h-9 sm:w-auto"
-                >
-                  {isProfileSaving ? "저장 중..." : "프로필 저장"}
+                <div className="mb-2 mt-5 flex items-baseline justify-between text-sm font-semibold">담당 업종
+                  <span className="text-xs font-normal text-slate-600">미회수 계약서 기준 · {profileDraft.industries.length}개 선택</span>
+                </div>
+                <div className="grid grid-cols-2 gap-x-2">
+                  {[...new Set([...data.industryOptions, ...selectedIndustries])].map(industry => (
+                    <label key={industry} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-slate-50">
+                      <input type="checkbox" className="size-4 accent-blue-600" checked={profileDraft.industries.includes(industry)}
+                        onChange={e => setProfileDraft({ ...profileDraft, industries: e.target.checked
+                          ? [...profileDraft.industries, industry] : profileDraft.industries.filter(item => item !== industry) })}/>
+                      {industry}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {profileMessage && <p role="alert" className="px-5 pb-3 text-sm text-rose-700">{profileMessage}</p>}
+              <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3">
+                <button type="button" className={secondaryButton} disabled={isProfileSaving} onClick={() => { setProfileDraft(null); setProfileMessage("") }}>취소</button>
+                <button type="button" className={primaryButton} onClick={saveProfile} disabled={isProfileSaving}>
+                  <Save size={16} aria-hidden/>{isProfileSaving ? "저장 중..." : "프로필 저장"}
                 </button>
               </div>
+            </DialogContent>}
+          </Dialog>
+        </div>
+        {!profileDraft && profileMessage && <p role="status" className="px-4 py-2 text-sm text-emerald-700">{profileMessage}</p>}
+        <div role="group" aria-label="내 업무 현황" className="grid grid-cols-5 divide-x divide-slate-100 border-b border-slate-200 bg-white">
+          {sections.map(({ key, label, count, icon: Icon, color }) => (
+            <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}
+              className="flex min-w-0 flex-col items-center justify-center gap-1 border-b-2 border-b-transparent px-0.5 py-3 text-slate-600 transition-colors hover:bg-slate-50 aria-pressed:border-b-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 sm:gap-1.5 sm:py-4 lg:flex-row lg:gap-3">
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold sm:text-sm">
+                <Icon size={17} className={`hidden sm:block ${color}`} aria-hidden />{label}
+                {key === "testIds" && isTestIdDirty && <span className="size-1.5 rounded-full bg-amber-500" title="저장 전 변경 있음" />}
+              </span>
+              <span className="text-lg font-bold leading-6 tabular-nums sm:text-xl">{count.toLocaleString("ko-KR")}<span className="sr-only">건</span></span>
+            </button>
+          ))}
+        </div>
+        {section !== "testIds" ? (
+          <PersonalRecords key={section} section={section} rows={rowsBySection[section]} months={data.myContractMonthlySummary} industries={selectedIndustryLabels}/>
+        ) : (
+          <section aria-label="시험 ID 관리">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5">
+              <h3 className="text-base font-bold">시험 ID 관리</h3>
+              {testIdSaveStatus.message && <span role="status" className={`order-last w-full text-[13px] font-medium sm:order-none sm:ml-auto sm:w-auto ${testIdSaveToneClass}`}>
+                {testIdSaveStatus.message}
+              </span>}
+              <button type="button" onClick={saveTestIdEntries} disabled={isTestIdSaving}
+                className={primaryButton}><Save size={16} aria-hidden/>{testIdSaveButtonLabel}</button>
             </div>
-            {profileMessage ? <div className="mt-3 text-sm text-slate-500">{profileMessage}</div> : null}
-          </section>
-
-          <section className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
-            <MetricCard
-              title="나의 시험아이디"
-              value={testIdEntries.length}
-              tone="bg-sky-50 text-sky-700"
-              accent="bg-sky-500"
-              icon={<Hash className="h-5 w-5" />}
-              active={mobileSection === "testIds"}
-              onClick={() => setMobileSection("testIds")}
-            />
-            <MetricCard
-              title="내 신규계약"
-              value={data.myContracts.length}
-              tone="bg-blue-50 text-blue-700"
-              accent="bg-blue-500"
-              icon={<FileSignature className="h-5 w-5" />}
-              active={mobileSection === "contracts"}
-              onClick={() => setMobileSection("contracts")}
-            />
-            <MetricCard
-              title="내 미회수 계약서"
-              value={pendingDocuments.length}
-              tone="bg-emerald-50 text-emerald-700"
-              accent="bg-emerald-500"
-              icon={<FolderClock className="h-5 w-5" />}
-              active={mobileSection === "pending"}
-              onClick={() => setMobileSection("pending")}
-            />
-            <MetricCard
-              title="나의 해지 리스트"
-              value={data.myTerminationRows.length}
-              tone="bg-orange-50 text-orange-700"
-              accent="bg-orange-500"
-              icon={<OctagonAlert className="h-5 w-5" />}
-              active={mobileSection === "termination"}
-              onClick={() => setMobileSection("termination")}
-            />
-            <MetricCard
-              title="나의 청구보류 리스트"
-              value={data.myHoldRows.length}
-              tone="bg-amber-50 text-amber-700"
-              accent="bg-amber-500"
-              icon={<CirclePause className="h-5 w-5" />}
-              active={mobileSection === "hold"}
-              onClick={() => setMobileSection("hold")}
-            />
-          </section>
-
-          <section className="space-y-3">
-            <div className={`${cardClass} ${mobileSection === "testIds" ? "block" : "hidden"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[17px] font-black tracking-[-0.03em] text-slate-950">시험아이디 관리</h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <p className="text-[12px] text-slate-500">등록 후 표에서 바로 수정합니다.</p>
-                    {testIdSaveStatus.message ? (
-                      <span className={`inline-flex min-h-7 items-center rounded-full border px-3 py-1 text-[12px] font-bold ${testIdSaveToneClass}`}>
-                        {testIdSaveStatus.phase === "saving" ? (
-                          <span className="mr-1.5 h-2 w-2 animate-pulse rounded-full bg-current" />
-                        ) : null}
-                        {testIdSaveStatus.message}
-                      </span>
-                    ) : null}
-                  </div>
+            <fieldset disabled={isTestIdSaving} className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 px-3 pb-3 sm:px-5">
+                <div role="group" aria-label="등록 방식" className="work-switch w-full text-[13px] font-semibold text-slate-600 sm:w-auto">
+                  <button type="button" className="flex-1 whitespace-nowrap" onClick={() => setTestIdMode("single")} aria-pressed={testIdMode === "single"}>개별 등록</button>
+                  <button type="button" className="flex-1 whitespace-nowrap" onClick={() => setTestIdMode("bulk")} aria-pressed={testIdMode === "bulk"}>일괄 등록</button>
                 </div>
-                <div className="rounded-lg bg-sky-50 px-3 py-1.5 text-[12px] font-bold text-sky-700">
-                  {testIdEntries.length}건
-                </div>
-              </div>
-
-              <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-3 shadow-inner">
-                <div className="flex flex-wrap items-end gap-2">
-                  <div>
-                    <div className="mb-1 text-[11px] font-bold text-slate-500">등록 방식</div>
-                    <div className="inline-flex h-10 shrink-0 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => setTestIdMode("single")}
-                        className={`rounded-lg px-3 text-[12px] font-bold transition ${
-                          testIdMode === "single" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        개별등록
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTestIdMode("bulk")}
-                        className={`rounded-lg px-3 text-[12px] font-bold transition ${
-                          testIdMode === "bulk" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        여러개등록
-                      </button>
+                {testIdMode === "single" ? (
+                  <input className={fieldClass + " flex-1 sm:max-w-60"} aria-label="시험 ID" placeholder="시험 ID (예: E260403)"
+                    value={singleTestId} onChange={e => setSingleTestId(e.target.value)} />
+                ) : (
+                  <>
+                    <div className="flex w-full items-center gap-2 sm:w-64">
+                      <input aria-label="시작 ID" className={fieldClass} value={bulkStartId} placeholder="시작 ID" onChange={e => setBulkStartId(e.target.value)} />
+                      <span aria-hidden className="text-slate-500">~</span>
+                      <input aria-label="끝 ID" className={fieldClass} value={bulkEndId} placeholder="끝 ID" onChange={e => setBulkEndId(e.target.value)} />
                     </div>
-                  </div>
-
-                  {testIdMode === "single" ? (
-                    <label className="block w-full sm:w-[220px]">
-                      <span className="mb-1 block text-[11px] font-bold text-slate-500">시험아이디</span>
-                      <input
-                        value={singleTestId}
-                        onChange={(event) => setSingleTestId(event.target.value)}
-                        placeholder="예: E260403"
-                        className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                      />
-                    </label>
-                  ) : (
-                    <>
-                      <label className="block w-full sm:w-[165px]">
-                        <span className="mb-1 block text-[11px] font-bold text-slate-500">시작 ID</span>
-                        <input
-                          value={bulkStartId}
-                          onChange={(event) => setBulkStartId(event.target.value)}
-                          placeholder="E260403"
-                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                        />
-                      </label>
-                      <label className="block w-full sm:w-[165px]">
-                        <span className="mb-1 block text-[11px] font-bold text-slate-500">끝 ID</span>
-                        <input
-                          value={bulkEndId}
-                          onChange={(event) => setBulkEndId(event.target.value)}
-                          placeholder="E260408"
-                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                        />
-                      </label>
-                      <label className="block w-full sm:w-[210px]">
-                        <span className="mb-1 block text-[11px] font-bold text-slate-500">회사명 일괄</span>
-                        <input
-                          value={bulkCompanyName}
-                          onChange={(event) => setBulkCompanyName(event.target.value)}
-                          placeholder="회사명"
-                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                        />
-                      </label>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      testIdMode === "single"
-                        ? addTestIds([singleTestId])
-                        : addTestIds(buildRangeTestIds(bulkStartId, bulkEndId), bulkCompanyName)
-                    }
-                    className="inline-flex h-10 w-20 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 text-[13px] font-bold text-white shadow-sm transition hover:bg-blue-700"
-                  >
-                    <Plus className="h-4 w-4" />
-                    등록
-                  </button>
-                  <button
-                    type="button"
-                    onClick={saveTestIdEntries}
-                    disabled={isTestIdSaving}
-                    className={`inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-[13px] font-bold transition disabled:opacity-60 ${testIdSaveButtonClass}`}
-                  >
-                    <Save className={testIdSaveStatus.phase === "saving" ? "h-4 w-4 animate-pulse" : "h-4 w-4"} />
-                    {testIdSaveButtonLabel}
-                  </button>
-                </div>
+                    <input aria-label="일괄 회사명" className={fieldClass + " min-w-32 flex-1 sm:max-w-56"} value={bulkCompanyName}
+                      onChange={e => setBulkCompanyName(e.target.value)} placeholder="회사명 (선택)" />
+                  </>
+                )}
+                <button type="button" className={secondaryButton}
+                  onClick={() => testIdMode === "single" ? addTestIds([singleTestId]) : addTestIds(buildRangeTestIds(bulkStartId, bulkEndId), bulkCompanyName)}>
+                  <Plus size={16} aria-hidden/>목록 추가
+                </button>
               </div>
-
-              {testIdMessage ? <div className="mt-2 text-[12px] text-slate-500">{testIdMessage}</div> : null}
-
-              {testIdEntries.length ? (
-                <>
-                  <div className="mt-3 space-y-3 md:hidden">
-                    {testIdEntries.map((entry, index) => (
-                      <div key={entry.id} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">No. {index + 1}</div>
-                            <div className="mt-1 inline-flex max-w-full items-center gap-2 rounded-full border border-sky-100 bg-sky-50 px-3 py-1.5 text-[14px] font-black text-sky-800">
-                              <span className="h-2 w-2 rounded-full bg-sky-500" />
-                              <span className="truncate">{entry.testId}</span>
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => registerTestIdAsContract(entry)}
-                              disabled={Boolean(convertingTestId)}
-                              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-blue-100 bg-blue-50 px-2.5 text-[12px] font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
-                              title="신규계약 리스트에 등록"
-                            >
-                              <FileSignature className={convertingTestId === entry.id ? "h-4 w-4 animate-pulse" : "h-4 w-4"} />
-                              {convertingTestId === entry.id ? "등록 중" : "계약등록"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeTestIdEntry(entry.id)}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-rose-100 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
-                              aria-label={`${entry.testId} 삭제`}
-                              title="삭제"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="mt-3 grid gap-2">
-                          <label className="block">
-                            <span className="mb-1 block text-[11px] font-bold text-slate-500">회사명</span>
-                            <input
-                              value={entry.companyName}
-                              onChange={(event) => updateTestIdEntry(entry.id, "companyName", event.target.value)}
-                              placeholder="회사명"
-                              className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[14px] font-semibold text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                            />
-                          </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="block">
-                              <span className="mb-1 block text-[11px] font-bold text-slate-500">부서</span>
-                              <input
-                                value={entry.departmentName}
-                                onChange={(event) => updateTestIdEntry(entry.id, "departmentName", event.target.value)}
-                                placeholder="부서"
-                                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-800 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                              />
-                            </label>
-                            <label className="block">
-                              <span className="mb-1 block text-[11px] font-bold text-slate-500">담당자</span>
-                              <input
-                                value={entry.assigneeName}
-                                onChange={(event) => updateTestIdEntry(entry.id, "assigneeName", event.target.value)}
-                                placeholder="담당자"
-                                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-800 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                              />
-                            </label>
-                          </div>
-                          <label className="block">
-                            <span className="mb-1 block text-[11px] font-bold text-slate-500">연락처</span>
-                            <input
-                              value={entry.contact}
-                              onChange={(event) => updateTestIdEntry(entry.id, "contact", event.target.value)}
-                              placeholder="연락처"
-                              className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-800 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="mb-1 block text-[11px] font-bold text-slate-500">비고</span>
-                            <input
-                              value={entry.note}
-                              onChange={(event) => updateTestIdEntry(entry.id, "note", event.target.value)}
-                              placeholder="비고"
-                              className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-800 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:ring-2 focus:ring-blue-100"
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-3 hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_8px_22px_rgba(15,23,42,0.04)] md:block">
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-[13px]">
-                        <thead>
-                          <tr className="bg-slate-50 text-[11px] font-black text-slate-500">
-                            {["시험아이디", "회사명", "부서", "담당자", "연락처", "비고", "작업"].map((head) => (
-                              <th key={head || "actions"} className="border-b border-slate-200 px-3 py-2.5 text-left">
-                                {head}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {testIdEntries.map((entry) => (
-                            <tr key={entry.id} className="group bg-white transition hover:bg-blue-50/40">
-                              <td className="whitespace-nowrap px-3 py-2.5">
-                                <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[12px] font-black text-slate-900">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
-                                  {entry.testId}
-                                </span>
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  value={entry.companyName}
-                                  onChange={(event) => updateTestIdEntry(entry.id, "companyName", event.target.value)}
-                                  placeholder="회사명"
-                                  className="h-8 w-full rounded-lg border border-transparent bg-transparent px-2 font-semibold text-slate-900 outline-none transition placeholder:text-slate-300 hover:border-slate-200 hover:bg-white focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  value={entry.departmentName}
-                                  onChange={(event) => updateTestIdEntry(entry.id, "departmentName", event.target.value)}
-                                  placeholder="부서"
-                                  className="h-8 w-full rounded-lg border border-transparent bg-transparent px-2 text-slate-700 outline-none transition placeholder:text-slate-300 hover:border-slate-200 hover:bg-white focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  value={entry.assigneeName}
-                                  onChange={(event) => updateTestIdEntry(entry.id, "assigneeName", event.target.value)}
-                                  placeholder="담당자"
-                                  className="h-8 w-full rounded-lg border border-transparent bg-transparent px-2 text-slate-700 outline-none transition placeholder:text-slate-300 hover:border-slate-200 hover:bg-white focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  value={entry.contact}
-                                  onChange={(event) => updateTestIdEntry(entry.id, "contact", event.target.value)}
-                                  placeholder="연락처"
-                                  className="h-8 w-full rounded-lg border border-transparent bg-transparent px-2 text-slate-700 outline-none transition placeholder:text-slate-300 hover:border-slate-200 hover:bg-white focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                                />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input
-                                  value={entry.note}
-                                  onChange={(event) => updateTestIdEntry(entry.id, "note", event.target.value)}
-                                  placeholder="비고"
-                                  className="h-8 w-full rounded-lg border border-transparent bg-transparent px-2 text-slate-700 outline-none transition placeholder:text-slate-300 hover:border-slate-200 hover:bg-white focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-                                />
-                              </td>
-                              <td className="w-[170px] px-2 py-2">
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => registerTestIdAsContract(entry)}
-                                    disabled={Boolean(convertingTestId)}
-                                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-2.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
-                                    title="신규계약 리스트에 등록"
-                                  >
-                                    <FileSignature className={convertingTestId === entry.id ? "h-3.5 w-3.5 animate-pulse" : "h-3.5 w-3.5"} />
-                                    {convertingTestId === entry.id ? "등록 중" : "신규계약 등록"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeTestIdEntry(entry.id)}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                                    aria-label={`${entry.testId} 삭제`}
-                                    title="삭제"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </>
+              {testIdMessage && testIdMessage !== testIdSaveStatus.message && testIdSaveStatus.phase !== "success" && (
+                <p role="status" className="px-3 pb-3 text-[13px] text-slate-600 sm:px-5">{testIdMessage}</p>
+              )}
+              {!testIdEntries.length ? (
+                <div className="flex min-h-40 flex-col items-center justify-center gap-2 border-t border-slate-100 text-sm text-slate-500">
+                  <Hash size={22} aria-hidden/>등록된 시험 ID가 없습니다.
+                </div>
               ) : (
-                <div className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-white px-3 py-8 text-center text-[12px] font-semibold text-slate-400">
-                  등록된 시험아이디가 없습니다.
+                <div data-mobile-table-skip="true" className="overflow-x-auto">
+                  <table className="work-list block w-full text-left text-[13px] md:table md:min-w-[910px]">
+                    <thead className="sr-only border-y border-slate-200 bg-slate-50 text-slate-600 md:not-sr-only">
+                      <tr>
+                        <th scope="col" className="whitespace-nowrap py-2.5 pl-5 pr-2 font-semibold">시험 ID</th>
+                        {testFields.map(([key, label]) => <th key={key} scope="col" className="px-3 py-2.5 font-semibold">{label}</th>)}
+                        <th scope="col" className="py-2.5 pl-2 pr-5 text-center font-semibold">작업</th>
+                      </tr>
+                    </thead>
+                    <tbody className="block md:table-row-group">
+                      {testIdEntries.map(entry => (
+                        <tr key={entry.id} className="grid grid-cols-2 items-center gap-2 border-t border-slate-100 px-3 py-3 md:table-row">
+                          <th scope="row" className="whitespace-nowrap font-semibold tabular-nums text-blue-700 md:py-3 md:pl-5 md:pr-2">{entry.testId}</th>
+                          {testFields.map(([key, label]) => (
+                            <td key={key} className={`min-w-0 md:px-1 md:py-2 ${key === "note" ? "col-span-2 md:w-1/5" : key === "assigneeName" ? "md:w-[11%]" : ""}`}>
+                              <label className="block">
+                                <span className="mb-1 block text-xs font-medium text-slate-500 md:hidden">{label}</span>
+                                <input aria-label={entry.testId + " " + label} placeholder={label} value={entry[key]}
+                                  onChange={e => updateTestIdEntry(entry.id, key, e.target.value)}
+                                  className="h-10 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 text-sm placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 md:h-9 md:border-transparent md:bg-transparent md:focus:bg-white"/>
+                              </label>
+                            </td>
+                          ))}
+                          <td className="col-start-2 row-start-1 md:w-px md:pl-2 md:pr-4">
+                            <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                              <button type="button" title="신규계약 리스트에 등록" disabled={Boolean(convertingTestId)}
+                                onClick={() => registerTestIdAsContract(entry)}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-md px-1.5 font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 md:min-h-9">
+                                <FileSignature size={15} aria-hidden/>{convertingTestId === entry.id ? "등록 중" : "계약 등록"}
+                              </button>
+                              <button type="button" aria-label={entry.testId + " 삭제"} title="목록에서 삭제" onClick={() => removeTestIdEntry(entry.id)}
+                                className="grid size-10 place-items-center rounded-md text-slate-500 hover:bg-rose-50 hover:text-rose-700 md:size-9">
+                                <Trash2 size={16} aria-hidden/>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
-            </div>
-
-            <div className={`${cardClass} ${mobileSection === "contracts" ? "block" : "hidden"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[17px] font-black tracking-[-0.03em] text-slate-950">내 신규계약 리스트</h3>
-                  <p className="mt-0.5 text-[13px] text-slate-500">월별 요약과 상세 계약을 한 화면에서 확인합니다.</p>
-                </div>
-                <div className="rounded-lg bg-slate-50 px-3 py-1.5 text-[13px] font-semibold text-slate-600">
-                  총 {data.myContracts.length}건
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {data.myContractMonthlySummary.length ? (
-                  data.myContractMonthlySummary.map((item) => (
-                    <div key={item.month} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 shadow-[0_4px_12px_rgba(15,23,42,0.04)]">
-                      <span className="rounded-md bg-slate-900 px-1.5 py-0.5 text-[11px] font-black text-white">{item.month}</span>
-                      <span className="min-w-8 text-right text-[14px] font-black text-slate-950">{item.total}건</span>
-                      <div className="flex items-center gap-1">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                          미회수 {item.pending}
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                          회수 {item.recovered}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-[13px] text-slate-400">
-                    등록된 신규계약이 없습니다.
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-5 space-y-3 lg:hidden">
-                {data.myContracts.length ? (
-                  data.myContracts.slice(0, 20).map((row) => (
-                    <MobileDataCard
-                      key={row.id}
-                      title={formatValue(row.companyName)}
-                      rows={[
-                        { label: "부서", value: formatValue(row.departmentName) },
-                        { label: "ID", value: formatValue(row.idCode) },
-                        { label: "업종", value: formatValue(row.industryGroup || row.industry) },
-                        { label: "계약월", value: formatValue(row.contractMonth) },
-                        { label: "계약서 상태", value: formatValue(row.documentStatus) },
-                      ]}
-                    />
-                  ))
-                ) : (
-                  <div className="rounded-[24px] border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400">
-                    등록된 신규계약이 없습니다.
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 hidden overflow-x-auto rounded-xl border border-slate-200 lg:block">
-                <table className="w-full text-[13px]">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-500">
-                      {["회사명", "부서", "ID", "업종", "계약월", "계약서 상태"].map((head) => (
-                        <th key={head} className="px-3 py-2 text-left font-semibold">
-                          {head}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.myContracts.length ? (
-                      data.myContracts.slice(0, 40).map((row) => (
-                        <tr key={row.id} className="border-t border-slate-200">
-                          <td className="px-3 py-2">{formatValue(row.companyName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.departmentName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.idCode)}</td>
-                          <td className="px-3 py-2">{formatValue(row.industryGroup || row.industry)}</td>
-                          <td className="px-3 py-2">{formatValue(row.contractMonth)}</td>
-                          <td className="px-3 py-2">{formatValue(row.documentStatus)}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="px-3 py-6 text-center text-[13px] text-slate-400">
-                          등록된 신규계약이 없습니다.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className={`${cardClass} ${mobileSection === "pending" ? "block" : "hidden"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[17px] font-black tracking-[-0.03em] text-slate-950">내 이름으로 된 계약서 미회수 현황</h3>
-                  <p className="mt-1 text-[13px] text-slate-500">담당 업종 기준 미회수 계약서입니다.</p>
-                </div>
-                <div className="rounded-lg bg-emerald-50 px-3 py-1.5 text-[13px] font-semibold text-emerald-700">
-                  {pendingDocuments.length}건
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {selectedIndustryLabels.length ? (
-                  selectedIndustryLabels.map((industry) => (
-                    <span key={industry} className="rounded-lg bg-blue-50 px-2.5 py-1 text-[12px] font-semibold text-blue-700">
-                      {industry}
-                    </span>
-                  ))
-                ) : (
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[12px] font-semibold text-slate-500">담당 업종 미지정</span>
-                )}
-              </div>
-
-              <div className="mt-5 space-y-3 lg:hidden">
-                {pendingDocuments.length ? (
-                  pendingDocuments.map((row) => (
-                    <MobileDataCard
-                      key={row.id}
-                      title={formatValue(row.companyName)}
-                      rows={[
-                        { label: "부서", value: formatValue(row.departmentName) },
-                        { label: "ID", value: formatValue(row.idCode) },
-                        { label: "업종", value: formatValue(row.industryGroup || row.industry) },
-                        { label: "청구월", value: formatValue(row.claimMonth) },
-                        { label: "상태", value: formatValue(row.status) },
-                      ]}
-                    />
-                  ))
-                ) : (
-                  <div className="rounded-[24px] border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400">
-                    {selectedIndustryLabels.length ? "미회수 계약서가 없습니다." : "담당 업종을 선택해주세요."}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 hidden overflow-x-auto rounded-xl border border-slate-200 lg:block">
-                <table className="w-full text-[13px]">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-500">
-                      {["회사명", "부서", "ID", "업종", "청구월", "상태"].map((head) => (
-                        <th key={head} className="px-3 py-2 text-left font-semibold">
-                          {head}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pendingDocuments.length ? (
-                      pendingDocuments.map((row) => (
-                        <tr key={row.id} className="border-t border-slate-200">
-                          <td className="px-3 py-2">{formatValue(row.companyName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.departmentName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.idCode)}</td>
-                          <td className="px-3 py-2">{formatValue(row.industryGroup || row.industry)}</td>
-                          <td className="px-3 py-2">{formatValue(row.claimMonth)}</td>
-                          <td className="px-3 py-2">{formatValue(row.status)}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="px-3 py-6 text-center text-[13px] text-slate-400">
-                          {selectedIndustryLabels.length ? "미회수 계약서가 없습니다." : "담당 업종을 선택해주세요."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            </fieldset>
           </section>
-
-          <section className="space-y-3">
-            <div className={`${cardClass} ${mobileSection === "termination" ? "block" : "hidden"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[17px] font-black tracking-[-0.03em] text-slate-950">나의 해지 리스트</h3>
-                  <p className="mt-1 text-[12px] text-slate-500">해지 예정 계약건입니다.</p>
-                </div>
-                <div className="rounded-lg bg-orange-50 px-3 py-1.5 text-[12px] font-semibold text-orange-700">
-                  {data.myTerminationRows.length}건
-                </div>
-              </div>
-
-              <div className="mt-5 space-y-3 lg:hidden">
-                {data.myTerminationRows.length ? (
-                  data.myTerminationRows.map((row) => (
-                    <MobileDataCard
-                      key={row.id}
-                      title={formatValue(row.companyName)}
-                      rows={[
-                        {
-                          label: "구분",
-                          value: (
-                            <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${terminationBadgeClass(row.sectionLabel)}`}>
-                              {row.sectionLabel}
-                            </span>
-                          ),
-                        },
-                        { label: "부서", value: formatValue(row.departmentName) },
-                        { label: "고객번호", value: formatValue(row.customerId) },
-                        { label: "사유", value: formatValue(row.reason) },
-                        { label: "해지일", value: formatValue(row.terminationDate) },
-                      ]}
-                    />
-                  ))
-                ) : (
-                  <div className="rounded-[24px] border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400">
-                    배정된 해지 리스트가 없습니다.
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 hidden overflow-x-auto rounded-xl border border-slate-200 lg:block">
-                <table className="w-full text-[12px]">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-500">
-                      {["구분", "고객사", "부서", "고객번호", "사유", "해지일"].map((head) => (
-                        <th key={head} className="px-3 py-2 text-left font-semibold">
-                          {head}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.myTerminationRows.length ? (
-                      data.myTerminationRows.map((row) => (
-                        <tr key={row.id} className="border-t border-slate-200">
-                          <td className="px-3 py-2">
-                            <span className={`inline-flex rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${terminationBadgeClass(row.sectionLabel)}`}>
-                              {row.sectionLabel}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2">{formatValue(row.companyName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.departmentName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.customerId)}</td>
-                          <td className="px-3 py-2">{formatValue(row.reason)}</td>
-                          <td className="px-3 py-2">{formatValue(row.terminationDate)}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="px-3 py-6 text-center text-[12px] text-slate-400">
-                          배정된 해지 리스트가 없습니다.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className={`${cardClass} ${mobileSection === "hold" ? "block" : "hidden"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[17px] font-black tracking-[-0.03em] text-slate-950">나의 청구보류 리스트</h3>
-                  <p className="mt-1 text-[12px] text-slate-500">관리 중인 청구보류 기간입니다.</p>
-                </div>
-                <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[12px] font-semibold text-amber-700">
-                  {data.myHoldRows.length}건
-                </div>
-              </div>
-
-              <div className="mt-5 space-y-3 lg:hidden">
-                {data.myHoldRows.length ? (
-                  data.myHoldRows.map((row) => (
-                    <MobileDataCard
-                      key={row.id}
-                      title={formatValue(row.companyName)}
-                      rows={[
-                        {
-                          label: "구분",
-                          value: (
-                            <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${terminationBadgeClass(row.sectionLabel)}`}>
-                              {row.sectionLabel}
-                            </span>
-                          ),
-                        },
-                        { label: "부서", value: formatValue(row.departmentName) },
-                        { label: "고객번호", value: formatValue(row.customerId) },
-                        { label: "사유", value: formatValue(row.reason) },
-                        { label: "시작일", value: formatMonthDisplay(row.startDate) },
-                        { label: "종료일", value: formatMonthDisplay(row.endDate) },
-                      ]}
-                    />
-                  ))
-                ) : (
-                  <div className="rounded-[24px] border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400">
-                    배정된 청구보류 리스트가 없습니다.
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 hidden overflow-x-auto rounded-xl border border-slate-200 lg:block">
-                <table className="w-full text-[12px]">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-500">
-                      {["구분", "고객사", "부서", "고객번호", "사유", "시작일", "종료일"].map((head) => (
-                        <th key={head} className="px-3 py-2 text-left font-semibold">
-                          {head}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.myHoldRows.length ? (
-                      data.myHoldRows.map((row) => (
-                        <tr key={row.id} className="border-t border-slate-200">
-                          <td className="px-3 py-2">
-                            <span className={`inline-flex rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${terminationBadgeClass(row.sectionLabel)}`}>
-                              {row.sectionLabel}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2">{formatValue(row.companyName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.departmentName)}</td>
-                          <td className="px-3 py-2">{formatValue(row.customerId)}</td>
-                          <td className="px-3 py-2">{formatValue(row.reason)}</td>
-                          <td className="px-3 py-2">{formatMonthDisplay(row.startDate)}</td>
-                          <td className="px-3 py-2">{formatMonthDisplay(row.endDate)}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={7} className="px-3 py-6 text-center text-[12px] text-slate-400">
-                          배정된 청구보류 리스트가 없습니다.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-          </section>
-        </div>
+        )}
       </div>
     </div>
   )

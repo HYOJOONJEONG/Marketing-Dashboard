@@ -13,6 +13,14 @@ export const terminationReasons = [
 ] as const
 
 type Reason = typeof terminationReasons[number]
+
+// Option-only removals are separate from the positional weekly report categories.
+export const optionRemovalReasons = [
+  "단말기 해지", "옵션 변경", "시험 종료", "오등록·중복",
+  ...terminationReasons.map(item => item.label),
+] as const
+export type OptionRemovalReason = typeof optionRemovalReasons[number]
+
 const byKey = Object.fromEntries(terminationReasons.map(item => [item.key, item])) as Record<Reason["key"], Reason>
 
 export const analysisReasons = [

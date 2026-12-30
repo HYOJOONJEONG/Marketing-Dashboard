@@ -46,6 +46,8 @@ export function filterConfirmedOptions(records: any[], termination: any) {
 }
 
 export type OptionHistoryEntry = {
+  reason?: import("./termination-reasons").OptionRemovalReason
+  note?: string
   category: string
   kind: string
   company: string
@@ -57,12 +59,13 @@ export type OptionHistoryEntry = {
   source: "deleted" | "confirmed" | "reported" | "legacy"
 }
 
-// Whitelist business columns only. Notes, contacts and free-form request details stay out of history.
+// Keep the saved business memo, never the requester or contact fields.
 export function optionDeletion(row: any, kind: string, actor: string, date: string): OptionHistoryEntry {
   return {
     category: String(row.category_code || "").trim().toUpperCase(),
     kind, company: String(row.company_name || ""), department: String(row.department || ""),
     userId: String(row.apply_ids || row.user_id || ""), billingMonth: String(row.billing_month || ""),
+    note: typeof row.note === "string" ? row.note : "",
     date, actor, source: "deleted",
   }
 }
@@ -93,7 +96,11 @@ export function optionHistory(mock: any, termination: any, priorRows: any[], kin
     const date = reportedRemovals.get(row.record_id)
     if (date) entries.push({ ...optionDeletion(row, kindOf(row), "", date), source: "reported" })
     if ((row.category_code === "SOFR" || row.category_code === "INDEX") && kindOf(row) === "contract") {
-      for (const id of applicableIds(row)) priorByUser.set(row.category_code + ":" + id, row)
+      for (const id of applicableIds(row)) {
+        const key = row.category_code + ":" + id
+        // A legacy marker has no record ID to distinguish multiple original contracts.
+        priorByUser.set(key, priorByUser.has(key) ? null : row)
+      }
     }
   }
   for (const [category, ids] of [["SOFR", mock.sofrDeletedUserIds], ["INDEX", mock.indexDeletedUserIds]] as const) {

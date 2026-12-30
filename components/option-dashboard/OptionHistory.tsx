@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react"
-import { RefreshCw, Search } from "lucide-react"
+import { ExternalLink, RefreshCw, Search } from "lucide-react"
 import type { OptionHistoryEntry } from "../../lib/option-termination"
 
 type Row = OptionHistoryEntry & { label: string }
+const reasonLabel = (row: Row) => row.reason || "미기록"
+const filterClass = "h-10 min-w-0 rounded-md border border-slate-200 bg-white px-1 text-[13px] sm:px-2 sm:text-sm"
 const sourceLabel = {
   deleted: "직접 삭제", confirmed: "단말기 해지 확정", reported: "이전 삭제 · 사용자 확인", legacy: "이전 삭제",
 }
@@ -14,12 +16,30 @@ function displayDate(date: string) {
   return (date.includes("T") ? localTime.format(new Date(date)) : date).replaceAll("-", ".")
 }
 
+function HistoryNote({ note }: { note?: string }) {
+  if (!note?.trim()) return <span className="text-slate-500">-</span>
+  return <div className="whitespace-pre-wrap leading-5 [overflow-wrap:anywhere] md:min-w-48 md:max-w-80">
+    {note.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, i) => {
+      if (i % 2 === 0) return part
+      const href = part.replace(/[.,;!?\]}〉】]+$/u, "").replace(/\)$/, end => part.includes("(") ? end : "")
+      try {
+        const url = new URL(href)
+        if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return part
+      } catch { return part }
+      return <span key={i}><a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline underline-offset-2">
+        <ExternalLink className="mr-1 inline size-3.5" aria-hidden/>{href}
+      </a>{part.slice(href.length)}</span>
+    })}
+  </div>
+}
+
 export function OptionHistory() {
   const [items, setItems] = useState<Row[]>([])
   const [status, setStatus] = useState<"loading" | "error" | "ready">("loading")
   const [revision, setRevision] = useState(0)
   const [category, setCategory] = useState("")
   const [source, setSource] = useState("")
+  const [reason, setReason] = useState("")
   const [query, setQuery] = useState("")
   const [limit, setLimit] = useState(60)
 
@@ -45,30 +65,36 @@ export function OptionHistory() {
 
   const categories = useMemo(() => Array.from(new Map(items.map(row => [row.category, row.label])))
     .sort((a, b) => a[1].localeCompare(b[1], "ko")), [items])
+  const reasons = useMemo(() => [...new Set(items.map(reasonLabel))].sort((a, b) => a.localeCompare(b, "ko")), [items])
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase()
     return items.filter(row => (!category || category === row.category) &&
       (!source || (source === "confirmed" ? row.source === "confirmed" : row.source !== "confirmed")) &&
-      (!term || [row.company, row.department, row.userId, row.actor, row.label, displayDate(row.date)]
+      (!reason || reasonLabel(row) === reason) &&
+      (!term || [row.company, row.department, row.userId, row.actor, row.label, reasonLabel(row), row.note || "", displayDate(row.date)]
         .some(value => value.toLowerCase().includes(term))))
-  }, [items, category, source, query])
+  }, [items, category, source, reason, query])
 
   return <section aria-label="옵션 해지 이력" className="border-t border-slate-200">
     <div className="flex flex-wrap items-center gap-2 bg-slate-50/70 px-3 py-3 sm:px-4">
-      <select aria-label="옵션 종류" value={category} onChange={e => { setCategory(e.target.value); setLimit(60) }}
-        className="h-10 rounded-md border border-slate-200 bg-white px-2 text-sm">
-        <option value="">전체 옵션</option>
-        {categories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>
-      <select aria-label="처리 구분" value={source} onChange={e => { setSource(e.target.value); setLimit(60) }}
-        className="h-10 rounded-md border border-slate-200 bg-white px-2 text-sm">
-        <option value="">전체 구분</option>
-        <option value="deleted">옵션 삭제</option>
-        <option value="confirmed">단말기 해지 확정</option>
-      </select>
-      <label className="flex h-10 min-w-0 flex-auto items-center gap-2 rounded-md border border-slate-200 bg-white px-3 sm:max-w-sm">
+      <div className="grid w-full grid-cols-3 gap-1.5 md:flex md:w-auto md:gap-2">
+        <select className={filterClass} aria-label="옵션 종류" value={category} onChange={e => { setCategory(e.target.value); setLimit(60) }}>
+          <option value="">전체 옵션</option>
+          {categories.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select className={filterClass} aria-label="처리 구분" value={source} onChange={e => { setSource(e.target.value); setLimit(60) }}>
+          <option value="">전체 구분</option>
+          <option value="deleted">옵션 삭제</option>
+          <option value="confirmed">단말기 해지 확정</option>
+        </select>
+        <select className={filterClass} aria-label="해지 사유" value={reason} onChange={e => { setReason(e.target.value); setLimit(60) }}>
+          <option value="">전체 사유</option>
+          {reasons.map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </div>
+      <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 sm:max-w-sm">
         <Search className="size-4 shrink-0 text-slate-500" aria-hidden/>
-        <input aria-label="해지 이력 검색" type="search" placeholder="회사명, 사용자 ID, 부서, 처리자" className="min-w-0 flex-1 bg-transparent text-sm"
+        <input aria-label="해지 이력 검색" type="search" placeholder="회사명, ID, 비고 검색" className="min-w-0 flex-1 bg-transparent text-sm"
           value={query} onChange={e => { setQuery(e.target.value); setLimit(60) }}/>
       </label>
       {status === "ready" && <span role="status" className="ml-auto text-sm font-semibold tabular-nums">{rows.length.toLocaleString()}건</span>}
@@ -83,22 +109,32 @@ export function OptionHistory() {
       : !rows.length ? <p className="p-6 text-center text-sm text-slate-600">해당하는 해지 이력이 없습니다.</p>
       : <>
         <div className="max-h-[65dvh] overflow-auto" data-mobile-table-skip="true">
-          <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="sticky top-0 bg-slate-100 text-xs text-slate-600">
-              <tr>{["처리일", "옵션", "회사명", "사용자 ID", "부서", "청구월", "구분", "처리자"].map(label =>
+          <table className="work-list block w-full text-left text-sm md:table md:whitespace-nowrap">
+            <thead className="sr-only bg-slate-100 text-xs text-slate-600 md:not-sr-only md:sticky md:top-0">
+              <tr>{["처리일", "옵션", "회사명", "사용자 ID", "해지 사유", "비고", "부서", "청구월", "구분", "처리자"].map(label =>
                 <th scope="col" key={label} className="px-3 py-3">{label}</th>)}</tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.slice(0, limit).map((row, i) => <tr key={i} className="hover:bg-slate-50 [&>td]:px-3 [&>td]:py-3">
-                <td className="tabular-nums text-slate-600">{displayDate(row.date)}</td>
-                <td className="font-semibold">{row.label}</td>
-                <td>{row.company || "-"}</td>
-                <td className="font-medium tabular-nums text-blue-700">{row.userId || "-"}
+            <tbody className="block divide-y divide-slate-100 md:table-row-group">
+              {rows.slice(0, limit).map((row, i) => <tr key={i}
+                className="grid grid-cols-2 items-start gap-2 p-3 [overflow-wrap:anywhere] md:table-row md:[&>td]:px-3 md:[&>td]:py-3">
+                <td className="text-xs tabular-nums text-slate-600 md:text-sm">{displayDate(row.date)}</td>
+                <td className="text-right font-semibold md:text-left">{row.label}</td>
+                <td className="font-semibold md:font-normal">{row.company || "-"}</td>
+                <td className="text-right font-medium tabular-nums text-blue-700 md:text-left">{row.userId || "-"}
                   {row.kind !== "contract" && <small className="ml-1 text-slate-500">{row.kind === "free" ? "무료" : "시험"}</small>}</td>
-                <td>{row.department || "-"}</td>
-                <td className="max-w-64 whitespace-normal break-words">{row.billingMonth || "-"}</td>
+                <td className={row.reason ? "font-semibold" : "text-slate-500"}>
+                  <span className="mr-1 text-xs font-normal text-slate-500 md:hidden">사유</span>{reasonLabel(row)}
+                </td>
+                <td className="col-span-2 min-w-0 max-md:rounded-md max-md:bg-slate-50 max-md:p-2">
+                  <span className="mb-1 block text-xs font-medium text-slate-500 md:hidden">비고</span>
+                  <HistoryNote note={row.note}/>
+                </td>
+                <td className="col-start-2 row-start-3 text-right md:text-left">{row.department || "-"}</td>
+                <td className="col-span-2 whitespace-normal break-words md:max-w-64">
+                  <span className="mr-1 text-xs text-slate-500 md:hidden">청구월</span>{row.billingMonth || "-"}
+                </td>
                 <td><span className={`rounded px-2 py-1 text-xs font-medium ${row.source === "confirmed" ? "bg-slate-100 text-slate-700" : "bg-amber-50 text-amber-900"}`}>{sourceLabel[row.source]}</span></td>
-                <td>{row.actor || "-"}</td>
+                <td className="text-right md:text-left"><span className="mr-1 text-xs text-slate-500 md:hidden">처리자</span>{row.actor || "-"}</td>
               </tr>)}
             </tbody>
           </table>

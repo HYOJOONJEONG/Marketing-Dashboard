@@ -6,6 +6,7 @@ import { OptionConflictError, readOptionDashboardSnapshot, readOptionsForUpdate,
 import seedOptionsMock from "@/data/options-dashboard.mock.json"
 import lmeFreeSeedRecords from "@/data/lme-free-options.seed.json"
 import { buildOptionLabels, filterConfirmedOptions, optionDeletion, optionHistory } from "@/lib/option-termination"
+import { optionRemovalReasons } from "@/lib/termination-reasons"
 import { readDashboardStateSlices } from "@/lib/shared-db-store"
 
 export const runtime = "nodejs"
@@ -1077,6 +1078,10 @@ export async function POST(req: Request) {
     if ((action !== "delete" && action !== "upsert") || !(action === "delete" ? payload.record_id : payload.record)) {
       return NextResponse.json({ ok: false, error: "옵션 요청을 확인해주세요." }, { status: 400 })
     }
+    const reason = optionRemovalReasons.find(value => value === payload.reason)
+    if (action === "delete" && !reason) {
+      return NextResponse.json({ ok: false, error: "해지 사유를 선택해주세요." }, { status: 400 })
+    }
     const [{ mock, raw }, appStateIndustryMap] = await Promise.all([
       readOptionsForUpdate(MOCK_PATH), action === "upsert" ? loadAppStateIndustryMap() : new Map<string, string>(),
     ])
@@ -1185,7 +1190,7 @@ export async function POST(req: Request) {
       }
       // The row and its removal event share one guarded write.
       const event = optionDeletion(targetRecord, affectedIdKind, auth.context.user.name, new Date().toISOString())
-      mock.optionDeletions = [event, ...(mock.optionDeletions ?? [])]
+      mock.optionDeletions = [{ ...event, reason }, ...(mock.optionDeletions ?? [])]
       optionRecords.splice(idx, 1)
     }
 
