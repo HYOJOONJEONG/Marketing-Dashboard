@@ -1,6 +1,7 @@
 ﻿"use client"
 
 import React, { useEffect, useMemo, useRef, useState, useTransition } from "react"
+import { flushSync } from "react-dom"
 import { DashboardNavigation, viewTitles, type ViewKey } from "./dashboard-navigation"
 import { ThemeToggle } from "./theme-provider"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
@@ -3610,6 +3611,7 @@ export function DashboardShell({
   const [deliveryDraft, setDeliveryDraft] = useState<any>(null)
   const [historyStack, setHistoryStack] = useState<any[]>([])
   const [manualUndo, setManualUndo] = useState<Array<{ draft: any; editId: number }>>([])
+  const manualUndoButton = useRef<HTMLButtonElement>(null)
   const editedCellRef = useRef<EventTarget | null>(null)
   const pendingSaveRef = useRef<number | null>(null)
   const pendingDeliveryDraftSaveRef = useRef<number | null>(null)
@@ -5131,6 +5133,30 @@ export function DashboardShell({
     if (typeof window === "undefined") return
     syncViewLocation(view, collectionTab)
   }, [view, collectionTab])
+
+  useEffect(() => {
+    if (!reportUndoView || readOnly || !canEditManualInput) return
+    function handleReportUndo(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+          (event.key.toLowerCase() !== "z" && event.code !== "KeyZ")) return
+
+      const target = event.target
+      if (target instanceof Element) {
+        if (target.closest('dialog, [role="dialog"], [contenteditable]')) return
+        if (target.closest("input, textarea, select") && !target.closest("[data-manual-draft]")) return
+      }
+      // Don't let native input undo revive an edit after save or undo a second time.
+      event.preventDefault()
+      const button = manualUndoButton.current
+      if (event.repeat || !button || button.disabled) return
+      // Goal cells commit on blur. Finish that update before applying the same undo as a click.
+      if (target instanceof HTMLInputElement) flushSync(() => target.blur())
+      button.click()
+    }
+    window.addEventListener("keydown", handleReportUndo)
+    return () => window.removeEventListener("keydown", handleReportUndo)
+  }, [reportUndoView, readOnly, canEditManualInput])
 
   // Draft updates replace the edited branch. Keep only local draft references, never a dashboard snapshot.
   function rememberManualEdit() {
@@ -9245,7 +9271,9 @@ export function DashboardShell({
                   ) : null}
                   <button
                     type="button"
-                    title={reportUndoView ? "내 수동입력 되돌리기 (저장 전)" : "이전 작업 되돌리기"}
+                    ref={manualUndoButton}
+                    aria-keyshortcuts={reportUndoView ? "Control+Z" : undefined}
+                    title={reportUndoView ? "내 수동입력 되돌리기 (저장 전) · Ctrl+Z" : "이전 작업 되돌리기"}
                     aria-label={reportUndoView ? "내 수동입력 되돌리기 (저장 전)" : "이전 작업 되돌리기"}
                     onClick={reportUndoView ? undoManualEdit : handleUndoLastAction}
                     className="undo-action h-11 rounded-2xl border border-slate-200 bg-white px-4 text-[14px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -10329,7 +10357,7 @@ export function DashboardShell({
           ) : null}
 
           {view === "manual-input" && (
-            <div className={`${cardClass} min-w-0 space-y-4 p-3 sm:p-4`} onKeyDownCapture={handleManualInputKeyDownCapture}
+            <div data-manual-draft="" className={`${cardClass} min-w-0 space-y-4 p-3 sm:p-4`} onKeyDownCapture={handleManualInputKeyDownCapture}
               onBlurCapture={() => { editedCellRef.current = null }}
               onChangeCapture={event => {
                 if (event.target === editedCellRef.current) return

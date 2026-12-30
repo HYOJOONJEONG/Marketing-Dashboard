@@ -115,6 +115,7 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   const { DashboardShell } = require('../components/dashboard-shell')
   const { raw } = await store.readAnnualReportsSnapshot()
   const weeklyReport = { reportingYear: 2027, additionalContractCount: 34567, manualSaveVersion: 'active', revenueUnitPrice: 7123456,
+    goalRows: Array.from({ length: 12 }, (_, i) => ({ month: i + 1 + '월', netTarget: 42 })),
     manualSaveHistory: [{ id: 'previous', reportingYear: 2027, revenueUnitPrice: 6123456 }] }
   await store.compareAndSetAnnualReports(raw, { activeYear: 2027, revision: 1, years: { 2027: { data: { weeklyReport } } } })
   await store.writeDashboardState({ ui: {}, paidOptionSourceColumns: [] }, {}, ['ui', 'paidOptionSourceColumns'])
@@ -149,15 +150,25 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   const input = value => [...document.querySelectorAll('input')].find(el => el.value.replaceAll(',', '') === String(value))
   const click = el => React.act(async () => el.click())
   const menu = title => [...document.querySelectorAll('button')].find(el => el.textContent.trim() === title)
-  async function edit(from, ...values) {
-    const cell = input(from)
-    assert.ok(cell, 'cell ' + from)
+  async function typeInto(cell, ...values) {
+    assert.ok(cell)
     await React.act(() => cell.focus())
     for (const value of values) await React.act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(cell, String(value))
       cell.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
+  }
+  async function edit(from, ...values) {
+    const cell = input(from)
+    await typeInto(cell, ...values)
     await React.act(() => cell.blur())
+  }
+  async function ctrlZ(overrides = {}, target = document.activeElement) {
+    const event = new window.KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true, ...overrides,
+    })
+    await React.act(async () => { target.dispatchEvent(event) })
+    return event.defaultPrevented
   }
   async function save() {
     lastSaved = undefined
@@ -169,6 +180,34 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   }
   await render('manual-input')
   assert.equal(undo().disabled, true)
+  assert.equal(undo().getAttribute('aria-keyshortcuts'), 'Control+Z')
+  await edit(7123456, 8123456)
+  await typeInto(input(34567), 6, 65, 65432)
+  for (const skip of [{ shiftKey: true }, { altKey: true }, { isComposing: true }, { ctrlKey: false }]) {
+    assert.equal(await ctrlZ(skip), false)
+  }
+  const password = document.body.appendChild(document.createElement('input'))
+  password.type = 'password'
+  assert.equal(await ctrlZ({}, password), false)
+  password.remove()
+  assert.ok(input(65432))
+  assert.equal(await ctrlZ({ key: 'ㅋ' }), true)
+  assert.ok(input(8123456) && input(34567))
+  await ctrlZ({ repeat: true })
+  assert.ok(input(8123456))
+  const goal = [...document.querySelectorAll('table')].find(table => table.querySelector('th')?.textContent.includes('판매 목표')).querySelector('tbody input')
+  const originalGoal = goal.value
+  await typeInto(goal, 57)
+  assert.equal(goal.value, '57')
+  assert.equal(await ctrlZ(), true)
+  assert.equal(goal.value, originalGoal)
+  assert.ok(input(8123456))
+  await click(menu('주간실적보고'))
+  assert.equal(await ctrlZ(), true)
+  assert.equal(undo().disabled, true)
+  await click(menu('수동 입력 리스트'))
+  assert.ok(input(7123456) && input(34567))
+  assert.deepEqual(requests, [])
   await edit(7123456, 8, 81, 8123456)
   await edit(34567, 65432)
   await click(undo())
@@ -198,6 +237,8 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   await save()
   assert.equal(lastSaved, 200)
   assert.equal(undo().disabled, true)
+  await ctrlZ()
+  assert.ok(input(9123456))
   await edit(9123456, 2222222)
   await click(undo())
   assert.ok(input(9123456) && input(88888))
@@ -208,4 +249,5 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   assert.match(document.body.textContent, /9,123,456/)
   await render('manual-input', true)
   assert.equal(undo().disabled, true)
+  assert.equal(await ctrlZ(), false)
 })
