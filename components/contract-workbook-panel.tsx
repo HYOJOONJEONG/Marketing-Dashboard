@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { WorkbookReviewPanel, type Approval } from "./workbook-review-panel"
 import type { PreviewReview } from "@/lib/workbook-review"
-import { ArrowRight, Ellipsis, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { ArrowLeft, ArrowRight, Ellipsis, History, Minus, Pencil, Plus, Download, FileSpreadsheet, Sheet, Trash2, Upload } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import type { PendingAdjustment, workbookPreviewLists } from "@/lib/contract-snapshot-plan"
 import type { WorkbookHistoryEntry } from "@/lib/contract-activity-xlsx"
@@ -50,17 +51,17 @@ function ComparisonPanel({ comparison, heading, kind = "contracts" }: { comparis
   const visible = selected ? details.filter(row => row.label === selected) : details
   const name = listName(kind)
   return <section aria-label={name + " 파일 비교"} className="min-w-0 shrink-0 border-b border-slate-200 bg-white text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-b border-slate-100 px-4 py-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h3 className="font-bold text-slate-950">{name} 변경 이력</h3>
         <span className="text-xs text-slate-600">{heading}{baseline && " · " + baseline}</span>
       </div>
-      {details.length ? <div role="group" aria-label={name + " 변경 유형"} className="flex flex-wrap items-center gap-1.5">
+      {details.length ? <div role="group" aria-label={name + " 변경 유형"} className="flex flex-wrap items-center gap-1">
         {[{ label: "", icon: null, tone: "bg-slate-100 text-slate-800" }, ...changeTypes].map(({ label, icon: Icon, tone }) => {
           const count = label ? details.filter(row => row.label === label).length : details.length
           return <button key={label} type="button" aria-pressed={selected === label} disabled={!count}
             onClick={() => setFilter(selected === label ? "" : label)}
-            className={"inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-semibold tabular-nums enabled:hover:underline aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-current " + (count ? tone : "bg-slate-50 text-slate-500")}>
+            className={"inline-flex min-h-9 items-center gap-1 rounded-md px-1.5 text-xs font-semibold tabular-nums enabled:hover:underline aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-current " + (count ? tone : "bg-slate-50 text-slate-500")}>
             {Icon && <Icon size={13} aria-hidden/>}{label || "전체"} <b className="text-sm">{count}</b>
           </button>
         })}
@@ -95,7 +96,7 @@ function PendingChanges({ comparisons, heading }: {
   heading: (kind: typeof pendingKinds[number]) => string
 }) {
   if (!comparisons.termination && !comparisons.hold) return null
-  return <div className="grid shrink-0 gap-px bg-slate-200 lg:grid-flow-col lg:auto-cols-fr">
+  return <div className="grid shrink-0 gap-px bg-slate-200 lg:grid-flow-col lg:auto-cols-fr lg:grid-rows-[auto_auto] lg:[&>section]:row-span-2 lg:[&>section]:grid lg:[&>section]:grid-rows-subgrid">
     {pendingKinds.map(kind => {
       const comparison = comparisons[kind]
       return comparison && <ComparisonPanel key={kind + heading(kind)} kind={kind} heading={heading(kind)} comparison={comparison}/>
@@ -306,6 +307,7 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
   onDownloadAll: () => Promise<void>
 }) {
   const [history, setHistory] = useState<GridSheet[]>([])
+  const [showChanges, setShowChanges] = useState(() => !window.matchMedia?.("(max-width: 1023px), (max-height: 650px)").matches)
   const [renaming, setRenaming] = useState<GridSheet | null>(null)
   const [draftName, setDraftName] = useState("")
   const [renameError, setRenameError] = useState("")
@@ -362,7 +364,7 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
         const sheets: GridSheet[] = holds ? combineHistory(main.sheets, holds.sheets) : main.sheets
         setScope(main.scope)
         const sheet = sheets[0]
-        if (requestedId && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 창을 다시 열어주세요.")
+        if (requestedId && !sheet?.rows) throw new Error("시트가 삭제되었습니다. 엑셀 화면을 다시 열어주세요.")
         if (sheet?.rows && (!sheet.hold || sheet.hold.rows)) {
           cache.current.set(sheet.id, sheet)
           if (sheet.id === id) setActive(sheet)
@@ -434,36 +436,45 @@ function HistoryGrid({ kind, currentRows, lookupRows, onDelete, busy, onDownload
     termination: id ? (active?.holdOnly ? undefined : active) : history.find(s => !s.holdOnly),
     hold: id ? active?.hold : history.find(s => s.hold)?.hold,
   } : undefined
+  const hasComparison = contractComparison || pendingSheets?.termination?.comparison || pendingSheets?.hold?.comparison
+  const changeCount = contractComparison?.details.length ??
+    ((pendingSheets?.termination?.comparison?.details.length ?? 0) + (pendingSheets?.hold?.comparison?.details.length ?? 0))
   return <div className="flex min-h-0 flex-1 flex-col">
-    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-sm sm:px-4">
       <strong className="max-w-full overflow-x-auto whitespace-nowrap">{!id ? "현재 목록" : active?.id === id && active.label}</strong>
       <span className="text-xs text-slate-500">읽기 전용</span>
+      {hasComparison && <button type="button" aria-expanded={showChanges} onClick={() => setShowChanges(value => !value)}
+        className={`inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2 font-medium ${showChanges ? "bg-emerald-50 text-emerald-800" : "text-slate-600 hover:bg-slate-100"}`}>
+        <History size={15} aria-hidden/>변경 이력 <b className="tabular-nums">{changeCount}건</b>
+      </button>}
       {id && active?.id === id && active.updatedAt && <span className="text-xs text-slate-600">업로드 {date.format(new Date(active.at))} · 변경 {date.format(new Date(active.updatedAt))}</span>}
       {id && active?.id === id && onDelete && <button type="button"
         className="inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-md border border-rose-200 px-2 text-rose-700 hover:bg-rose-50"
         disabled={busy || exporting} onClick={() => onDelete(active)}>
         <Trash2 size={15} aria-hidden/>{active.paired ? "통합 시트 삭제" : "시트 삭제"}
       </button>}
-      <select aria-label="담당자" className="ml-auto h-9 rounded border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
-        <option value="">담당자 전체</option>
-        {Array.from(new Set([...rows,...holds].map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
-      </select>
-      <input type="search" aria-label="시트 검색" placeholder="고객번호, 회사명, 부서 검색" className="h-9 min-w-0 max-w-full rounded border px-3" value={query} onChange={e=>setQuery(e.target.value)} />
-      <button type="button" className={button} disabled={busy || exporting || !!(id && active?.id !== id) || (!visible.length && !holdVisible.length)} onClick={exportSheet}>
-        <Download size={15} aria-hidden="true"/>{exporting ? "준비 중" : term || owner ? "검색 결과만" : "현재 시트만"}
-      </button>
-      <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-md bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50" disabled={busy || exporting} onClick={() => void onDownloadAll()}>
-        <FileSpreadsheet size={16} aria-hidden="true"/>전체 시트 다운로드
-      </button>
+      <div className="ml-auto grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] items-center gap-2 sm:flex sm:flex-wrap lg:w-auto">
+        <select aria-label="담당자" className="h-9 min-w-0 max-w-full rounded-md border px-2" value={owner} onChange={e=>setOwner(e.target.value)}>
+          <option value="">담당자 전체</option>
+          {Array.from(new Set([...rows,...holds].map(r=>r.owner).filter(Boolean))).sort().map(name=><option key={name}>{name}</option>)}
+        </select>
+        <input type="search" aria-label="시트 검색" placeholder="고객번호·회사명·부서" className="h-9 min-w-0 rounded-md border px-2 max-sm:text-xs sm:flex-1 lg:w-56 lg:flex-none" value={query} onChange={e=>setQuery(e.target.value)} />
+        <button type="button" className={button + " justify-center whitespace-nowrap max-sm:px-1 max-sm:text-xs"} disabled={busy || exporting || !!(id && active?.id !== id) || (!visible.length && !holdVisible.length)} onClick={exportSheet}>
+          <Download size={15} aria-hidden="true"/>{exporting ? "준비 중" : term || owner ? "검색 결과만" : "현재 시트만"}
+        </button>
+        <button type="button" className="inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md bg-emerald-700 px-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 max-sm:text-xs sm:px-3" disabled={busy || exporting} onClick={() => void onDownloadAll()}>
+          <FileSpreadsheet size={16} aria-hidden="true"/>전체 시트 다운로드
+        </button>
+      </div>
       {exportError && <span role="alert" className="text-rose-700">엑셀 생성 실패 · 다시 시도해주세요.</span>}
     </div>
     <div key={id} className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain">
       {error && <p role="alert" className="p-3 text-sm text-rose-700">{error} <button className={button} onClick={()=>setRetry(v=>v+1)}>다시 시도</button></p>}
       {id && active?.id !== id ? !error && <p role="status" className="p-5">시트 불러오는 중…</p>
       : <>
-        {compared && contractComparison && <ComparisonPanel key={compared.id} comparison={contractComparison}
+        {showChanges && compared && contractComparison && <ComparisonPanel key={compared.id} comparison={contractComparison}
           heading={`${id ? "선택한 시트" : "최근 업로드"} ${compared.label}`}/>}
-        {pendingSheets && <PendingChanges comparisons={{
+        {showChanges && pendingSheets && <PendingChanges comparisons={{
           termination: withCurrentStatus(pendingSheets.termination?.comparison, "termination", lookupRows),
           hold: withCurrentStatus(pendingSheets.hold?.comparison, "hold", lookupRows),
         }} heading={key => `${id ? "선택한 시트" : "최근 업로드"} ${pendingSheets[key]?.label}`}/>}
@@ -537,6 +548,9 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
 }) {
   const contextTabs = tabs.filter(([key]) => initialKind === "contracts" ? key === "contracts" : key !== "contracts")
   const input = useRef<HTMLInputElement>(null)
+  const launcher = useRef<HTMLButtonElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const listPosition = useRef<{ x: number; y: number } | null>(null)
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<(typeof workbookActions)[number]["mode"]>("history")
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([])
@@ -554,6 +568,45 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+
+  // A history entry keeps browser Back inside the dashboard without remounting the list.
+  function openWorkbook() {
+    if (open) return
+    window.history.pushState({ workbookView: initialKind }, "")
+    listPosition.current = { x: window.scrollX, y: window.scrollY }
+    setDragging(false)
+    setMode("history")
+    setOpen(true)
+  }
+
+  function returnToList() {
+    if (busy) return
+    if (window.history.state?.workbookView === initialKind) window.history.back()
+    else setOpen(false)
+  }
+
+  useEffect(() => {
+    function onNavigate(event: PopStateEvent) {
+      const show = event.state?.workbookView === initialKind
+      if (show) listPosition.current = { x: window.scrollX, y: window.scrollY }
+      setDeleting(null)
+      setDragging(false)
+      setOpen(show)
+    }
+    window.addEventListener("popstate", onNavigate)
+    return () => window.removeEventListener("popstate", onNavigate)
+  }, [initialKind])
+
+  useLayoutEffect(() => {
+    if (open) {
+      back.current?.focus({ preventScroll: true })
+    } else if (listPosition.current) {
+      launcher.current?.focus({ preventScroll: true })
+      const { x, y } = listPosition.current
+      if (x !== window.scrollX || y !== window.scrollY) window.scrollTo(x, y)
+      listPosition.current = null
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open || mode !== "download" || !canViewArchives) return
@@ -588,7 +641,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
   const target = open && mode === "upload" ? replacement : null
   function selectWorkbook(files: File[]) {
     if (!canUpload || busy) return
-    setOpen(true)
+    openWorkbook()
     setMode("upload")
     setReplacement(target)
     setNotice("")
@@ -730,7 +783,7 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
         endpoint + "?sheet=" + list + (id ? "&id=" + encodeURIComponent(id) : "&bundle=1"), { cache: "no-store" }))
       const history = (await get()).sheets
       const chosen = ids.length ? history.filter(item => ids.includes(item.id)) : history
-      if (chosen.length !== (ids.length || history.length)) throw new Error("선택한 시트가 변경됐습니다. 창을 다시 열어주세요.")
+      if (chosen.length !== (ids.length || history.length)) throw new Error("선택한 시트가 변경됐습니다. 엑셀 화면을 다시 열어주세요.")
       for (const item of chosen) {
         const sheet = item.rows ? item : (await get(item.id)).sheets[0]
         if (!sheet?.rows || sheet.updatedAt !== item.updatedAt || sheet.label !== item.label) throw new Error("시트가 변경됐습니다. 다시 확인해주세요.")
@@ -742,25 +795,32 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
     finally { setBusy(false) }
   }
 
-  return <Dialog open={open} onOpenChange={next => {
-    setDragging(false)
-    if (next && !busy) setMode("history")
-    setOpen(next)
-  }}>
+  return <>
     <div className="mb-3 flex justify-end gap-2">
-      <DialogTrigger asChild>
-        <button type="button" {...dropEvents} className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50" + (dragging && !open ? " ring-2 ring-emerald-600" : "")}>
-          <FileSpreadsheet size={16} aria-hidden="true" /> 엑셀
-        </button>
-      </DialogTrigger>
+      <button ref={launcher} type="button" onClick={openWorkbook} {...dropEvents} className={button + " border-emerald-200 text-emerald-800 hover:bg-emerald-50" + (dragging && !open ? " ring-2 ring-emerald-600" : "")}>
+        <FileSpreadsheet size={16} aria-hidden="true" /> 엑셀
+      </button>
     </div>
-    <DialogContent {...dropEvents} className="flex h-[92dvh] w-[96vw] max-w-[96vw] min-w-0 flex-col gap-0 overflow-hidden bg-white p-0 sm:max-w-[96vw]">
+    {open && createPortal(<main {...dropEvents} aria-labelledby="workbook-title" data-mobile-table-skip="true"
+      className="workbook-page relative flex h-dvh min-w-0 flex-col overflow-hidden bg-white text-slate-900"
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
+        if ((event.target as HTMLElement).closest("input,select,textarea,[aria-expanded=true]")) return
+        returnToList()
+      }}>
       {dragging && <div className="pointer-events-none absolute inset-2 z-50 flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-emerald-600 bg-emerald-50/95 font-semibold text-emerald-900">
         <Upload size={30}/>{target ? "스냅샷 교체 미리보기" : "엑셀 파일을 놓아 미리보기"}
       </div>}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 sm:pr-14">
-        <DialogTitle className="flex items-center gap-2 pr-9"><FileSpreadsheet size={20} className="text-emerald-700"/>{initialKind === "contracts" ? "신규계약" : "해지 진행사항"} 엑셀</DialogTitle>
-        <DialogDescription className="sr-only">현재 목록 다운로드, 엑셀 등록 및 과거 시트 조회</DialogDescription>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-200 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <button type="button" ref={back} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            aria-label="목록으로 돌아가기" title="목록으로 돌아가기" disabled={busy} onClick={returnToList}>
+            <ArrowLeft size={18} aria-hidden/>목록
+          </button>
+          <h1 id="workbook-title" className="flex items-center gap-2 border-l border-slate-200 pl-3 text-base font-bold sm:text-lg">
+            <FileSpreadsheet size={20} aria-hidden className="shrink-0 text-emerald-700"/>{initialKind === "contracts" ? "신규계약" : "해지·청구보류"} 엑셀
+          </h1>
+        </div>
         <div role="group" aria-label="엑셀 작업" className="flex w-full rounded-lg bg-slate-100 p-1 sm:w-fit">
           {workbookActions.map(({mode: action, label, icon: Icon}) => {
             if (action === "upload" && !canUpload) return null
@@ -905,6 +965,6 @@ export function ContractWorkbookPanel({ canUpload, canViewArchives, initialKind,
           </div>
         </DialogContent>
       </Dialog>
-    </DialogContent>
-  </Dialog>
+    </main>, document.body)}
+  </>
 }

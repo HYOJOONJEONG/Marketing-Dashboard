@@ -3925,7 +3925,8 @@ export function DashboardShell({
       url.searchParams.delete("tab")
     }
     window.sessionStorage.setItem(LAST_VIEW_SESSION_KEY, nextView)
-    window.history.replaceState({}, "", url.toString())
+    // Preserve the router entry so Back from the workbook does not reload the list.
+    window.history.replaceState(window.history.state, "", url.toString())
   }
 
   function navigateToView(nextView: ViewKey) {

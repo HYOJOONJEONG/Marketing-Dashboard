@@ -139,6 +139,11 @@
   }
 }
 
+/* Keep the list mounted for its filters and scroll state while the workbook owns the viewport. */
+body:has(> .workbook-page) .workspace-canvas {
+  display: none;
+}
+
 @keyframes recent-row-flash {
   0%,
   35% {

@@ -49,13 +49,23 @@ test('history menus rename paired sheets and require explicit deletion confirmat
     '@/lib/contract-snapshot-weeks': component('../lib/contract-snapshot-weeks')
   })
   const originalFetch = global.fetch
+  const currentRows = {contracts:[{idCode:'NEW'}],termination:[{customerId:'END'}],hold:[{customerId:'HOLD'}]}
   const root = createRoot(document.querySelector('#root'))
   const writes = []
   const render = async (initialKind,canUpload) => {
     await act(async()=>root.render(createElement(ContractWorkbookPanel, {
-      key:initialKind+canUpload, initialKind, canUpload, canViewArchives:true, currentRows:{}, lookupRows:{}
+      key:initialKind+canUpload, initialKind, canUpload, canViewArchives:true, currentRows, lookupRows:currentRows
     })))
     await click(find('엑셀'))
+    const page = document.querySelector('main[aria-labelledby="workbook-title"]')
+    assert.ok(page)
+    assert.equal(document.querySelector('[role=dialog]'),null)
+    assert.equal(page.querySelector('h1').textContent, initialKind==='contracts'?'신규계약 엑셀':'해지·청구보류 엑셀')
+    assert.equal(document.activeElement.getAttribute('aria-label'),'목록으로 돌아가기')
+    assert.equal(window.history.state.workbookView,initialKind)
+    const codes=[...page.querySelectorAll('tbody')].map(body=>body.textContent.match(/NEW|END|HOLD/)?.[0])
+    assert.deepEqual(codes,initialKind==='contracts'?['NEW']:['END','HOLD'])
+    assert.ok(page.querySelector('[aria-label="시트 선택"]'))
   }
   const rightClick = async el => act(async()=>{
     el.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))
@@ -81,9 +91,21 @@ test('history menus rename paired sheets and require explicit deletion confirmat
         id:'sheet'+n, label:renameRequests.find(r=>r.id==='sheet'+n && list!=='contracts')?.name || '2026.12.29 ('+n+')', at:'2026-12-29T0'+n+':00:00Z',
         paired:list!=='contracts', count:list==='hold'?4:7, rows:[]
       }))
-      return {ok:true,json:async()=>({sheets,scope:'all',remaining:null})}
+      return {ok:true,json:async()=>({sheets,snapshots:[],scope:'all',remaining:null})}
     }
     await render('termination',true)
+    await click(find('내리기'))
+    assert.ok(find('전체 시트 다운로드'))
+    await click(find('올리기'))
+    assert.ok(document.querySelector('[aria-label="파일 선택"]'))
+    await act(async()=>{
+      const closed = new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}))
+      document.querySelector('[aria-label="목록으로 돌아가기"]').click()
+      await closed
+    })
+    assert.equal(document.querySelector('.workbook-page'),null)
+    assert.equal(document.activeElement,find('엑셀'))
+    await click(find('엑셀'))
     await rightClick(find('현재 목록'))
     assert.equal(menuItems().length,0)
     await rightClick(find('2026.12.29 (1)'))
