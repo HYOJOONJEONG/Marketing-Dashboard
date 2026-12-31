@@ -32,7 +32,10 @@ export function additionalSalesBreakdown(rows: any[], year: number) {
     const paymentYear = prepaidPaymentYear(row.paymentYear, year)
     const prepaidYears = prepaidContractYears(row.prepaidYears)
     const annualAmount = year >= 2027 && billingType === "multi-year" && year !== paymentYear ? 0 : Math.round(enteredAmount * multiplier)
-    return { ...row, billingType, enteredAmount, multiplier, paymentYear, prepaidYears, annualAmount }
+    const billingLabel = billingType === "multi-year"
+      ? `${prepaidYears}년 연선납`
+      : ADDITIONAL_SALE_BILLING_OPTIONS.find(option => option.value === billingType)?.label
+    return { ...row, billingType, billingLabel, enteredAmount, multiplier, paymentYear, prepaidYears, annualAmount }
   })
 }
 

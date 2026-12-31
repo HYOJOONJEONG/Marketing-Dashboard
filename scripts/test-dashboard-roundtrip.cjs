@@ -90,7 +90,7 @@ test('write, retry and read back all three forms in an isolated dashboard', asyn
   }
 })
 
-test('manual and weekly screens: undo only local unsaved edits, never another user’s report', { timeout: 20000 }, async t => {
+test('manual and weekly screens: local undo, concurrent saves and saved business sales', { timeout: 30000 }, async t => {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/?view=manual-input' })
   for (const key of ['window', 'document', 'location', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
@@ -138,11 +138,11 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   }
   const ui = createRoot(document.getElementById('root'))
   t.after(async () => { await React.act(() => ui.unmount()); window.close() })
-  const render = async (view, readOnly = false) => {
+  const render = async (view, readOnly = false, selectedYear = 2027) => {
     const state = await store.readDashboardState()
     await React.act(() => ui.render(React.createElement(DashboardShell, {
-      key: view + readOnly, initialView: view, readOnly, directoryUsers: [],
-      initialData: { ...state, contracts: [], termination: { sheets: [] } },
+      key: view + readOnly + selectedYear, initialView: view, readOnly, directoryUsers: [],
+      initialData: { ...state, annual: { activeYear: 2027, selectedYear }, contracts: [], termination: { sheets: [] } },
       permissions: { manualInput: { view: true, edit: true }, weeklyReport: { view: true } },
     })))
   }
@@ -247,6 +247,50 @@ test('manual and weekly screens: undo only local unsaved edits, never another us
   await render('weekly-report')
   assert.equal(undo().disabled, true)
   assert.match(document.body.textContent, /9,123,456/)
+  await t.test('only saved business sales appear below terminal results and in print', async () => {
+    const salesTable = () => document.querySelector('.weekly-report-print table[aria-label="신사업 매출"]')
+    assert.match(salesTable().textContent, /등록된 신사업 매출이 없습니다/)
+    await click(menu('수동 입력 리스트'))
+    const salesInput = document.querySelector('select[aria-label="신사업 매출 1행 납부 구분"]')
+    const table = salesInput.closest('table')
+    const fill = async (placeholder, value) => {
+      const cell = table.querySelector('input[placeholder="' + placeholder + '"]')
+      await typeInto(cell, value)
+      await React.act(() => cell.blur())
+    }
+    await fill('회사', '테스트회사')
+    await fill('ID', 'TEST-01')
+    await fill('내용', '데이터 공급')
+    await fill('비고', '매월 청구')
+    await React.act(() => {
+      salesInput.value = 'monthly'
+      salesInput.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await fill('월 금액', '125000')
+    assert.equal(table.querySelector('[aria-label="신사업 매출 1행 매출 반영액"]').textContent, '1,500,000원')
+    await click(menu('주간실적보고'))
+    assert.doesNotMatch(salesTable().textContent, /테스트회사/)
+    await click(menu('수동 입력 리스트'))
+    await save()
+    assert.equal(lastSaved, 200)
+    await click(menu('주간실적보고'))
+    const check = () => {
+      const report = salesTable()
+      const section = report.closest('section')
+      assert.ok(section.previousElementSibling.querySelector('.print-combined-summary-table'))
+      assert.ok(section.nextElementSibling.querySelector('.print-goal-table'))
+      assert.match(section.querySelector('h2').textContent, /신사업 매출 1건/)
+      assert.equal(section.querySelector('strong').textContent, '1,500,000원')
+      assert.deepEqual([...report.tBodies[0].rows[0].cells].map(cell => cell.textContent), [
+        '테스트회사TEST-01', '데이터 공급', '월납', '125,000원', '1,500,000원', '매월 청구',
+      ])
+    }
+    check()
+    await render('weekly-report', true)
+    check()
+    await render('weekly-report', true, 2026)
+    assert.equal(salesTable(), null)
+  })
   await render('manual-input', true)
   assert.equal(undo().disabled, true)
   assert.equal(await ctrlZ(), false)

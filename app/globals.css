@@ -280,6 +280,15 @@ tr.recent-row-flash > td {
   text-align: center;
 }
 
+.weekly-report-print .business-sales-heading {
+  display: flex;
+}
+
+.weekly-report-print .print-business-sales td {
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
 /* Keep the interactive workspace styling out of the printed weekly report. */
 @media screen {
   main[data-workspace] {
@@ -958,6 +967,16 @@ tr.recent-row-flash > td {
 
   .weekly-report-print .weekly-report-table td.text-left {
     text-align: left !important;
+  }
+
+  .weekly-report-print .print-business-sales td {
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    word-break: keep-all !important;
+  }
+
+  .weekly-report-print .print-business-sales td.text-right {
+    text-align: right !important;
   }
 
   .weekly-report-print .print-contract-table th:nth-child(1),

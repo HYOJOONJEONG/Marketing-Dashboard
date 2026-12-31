@@ -6,12 +6,12 @@ import { DashboardNavigation, viewTitles, type ViewKey } from "./dashboard-navig
 import { ThemeToggle } from "./theme-provider"
 import { InputActivityNotice, isEditingDashboardInput } from "./input-activity-notice"
 import { AnnualReportSettings } from "./annual-report-settings"
-import { BillingHoldCount, WeeklyRevenueBasis, useWeeklyM365 } from "./weekly-summary"
+import { annualRevenueExtrasLabel, BillingHoldCount, WeeklyBusinessSales, WeeklyRevenueBasis, useWeeklyM365 } from "./weekly-summary"
 import { ContractListOverview } from "./contract-list-overview"
 import { analysisReasons, classifyTermination, summarizeTerminationReasons, terminationCounts, terminationReasons, terminationWarning, weeklyTerminationCounts } from "@/lib/termination-reasons"
 import { hasUnsavedManualInput } from "@/lib/manual-input-unsaved"
 import { preventDashboardInputDrag } from "@/lib/dashboard-input-drag"
-import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
+import { ADDITIONAL_SALE_BILLING_OPTIONS, normalizeAdditionalSaleBilling, additionalSalesBreakdown, annualAdditionalSalesAmount, prepaidContractYears, prepaidPaymentYear } from "@/lib/additional-sales"
 import { RevenueCalculationDialog } from "./revenue-calculation-dialog"
 import { ReportReadonlyBoundary } from "./report-readonly-boundary"
 import { ArrowDown, ArrowUp, ArrowUpDown, ArrowRight, ChevronDown, Clock3, Copy, FileSpreadsheet, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Undo2, UserRound, X } from "lucide-react"
@@ -2945,10 +2945,11 @@ function revenueBasis(baseDate: unknown, unitPrice: unknown) {
 }
 
 // Keep the saved manual draft text stable, independent of the report layout.
-function buildRevenueNoteText(baseDate: unknown, unitPrice: unknown) {
+function buildRevenueNoteText(baseDate: unknown, unitPrice: unknown, year: number) {
   const { mmdd, price } = revenueBasis(baseDate, unitPrice)
   const dateLabel = mmdd ? ` (${mmdd} 기준)` : ""
-  return `※대당 연 ${price}원으로 매출을 산정${dateLabel} / 주간 순증 매출은 추가계약금액을 포함하며, 연간 순증 매출은 (누적순증 합계 × 단가) + ((합계 - 매출순증) × 1,000,000) + 추가매출 기준입니다. 연간 누적 매출은 (총 계약대수 × 단가) + 추가매출 기준이며 위약금 및 이전비는 월 단위로 계산하되 모든 금액 단위는 백만 원으로 표기.`
+  const extras = annualRevenueExtrasLabel(year)
+  return `※대당 연 ${price}원으로 매출을 산정${dateLabel} / 주간 순증 매출은 추가계약금액을 포함하며, 연간 순증 매출은 (누적순증 합계 × 단가) + ((합계 - 매출순증) × 1,000,000) + ${extras} 기준입니다. 연간 누적 매출은 (총 계약대수 × 단가) + ${extras} 기준이며 위약금 및 이전비는 월 단위로 계산하되 모든 금액 단위는 백만 원으로 표기.`
 }
 
 function getUpcomingThursday(baseDate = new Date()) {
@@ -3098,7 +3099,7 @@ function buildManualDraftFromWeekly(weekly: any, contracts: any[], paidOptionSou
     revenueRows: safeWeekly.revenueRows || [],
     fallbackSelectedCount: includedContractCount,
   })
-  const revenueNoteText = buildRevenueNoteText(dynamicBaseDate, revenueUnitPrice)
+  const revenueNoteText = buildRevenueNoteText(dynamicBaseDate, revenueUnitPrice, Number(safeWeekly.reportingYear || 2026))
 
   return {
     revenueHeaderText: revenueDisplay.header,
@@ -5516,7 +5517,7 @@ export function DashboardShell({
     }))
     setManualSaveStatus({
       phase: "dirty",
-      message: "추가매출에 반영했습니다. 저장을 눌러 확정해주세요.",
+      message: "신사업 매출에 반영했습니다. 저장을 눌러 확정해주세요.",
     })
   }
 
@@ -8410,7 +8411,7 @@ export function DashboardShell({
           <label className="space-y-1.5">
             <div className="text-[12px] font-semibold text-slate-500">
               연간 순증 매출 <span className="text-amber-600">(자동계산)</span>
-              {calcHint("누적순증 합계(단말기 순증 및 해지) × 단가 + ((매출 자동계산 설정 표의 합계 - 매출순증) × 1,000,000) + 추가매출")}
+              {calcHint(`누적순증 합계(단말기 순증 및 해지) × 단가 + ((매출 자동계산 설정 표의 합계 - 매출순증) × 1,000,000) + ${annualRevenueExtrasLabel(Number(currentYear))}`)}
             </div>
             <input
               className="h-10 w-full rounded-xl border border-amber-200 bg-amber-50 px-3 text-[14px]"
@@ -8421,7 +8422,7 @@ export function DashboardShell({
           <div className="space-y-1.5">
             <div className="text-[12px] font-semibold text-slate-500">
               연간 누적 매출 <span className="text-amber-600">(자동계산)</span>
-              {calcHint("총 계약대수 × 단가 + 추가매출")}
+              {calcHint(`총 계약대수 × 단가 + ${annualRevenueExtrasLabel(Number(currentYear))}`)}
             </div>
             {Number(currentYear) >= 2027 ? <RevenueCalculationDialog
               year={Number(currentYear)} value={manualRevenueSubtitleTwo}
@@ -8773,7 +8774,7 @@ export function DashboardShell({
               <tr>
                 <th colSpan={Number(currentYear) >= 2027 ? 9 : 7} className={manualTableTitleRowClass}>
                   <div className="flex items-center justify-between gap-3">
-                    <span>추가 매출</span>
+                    <span>{Number(currentYear) >= 2027 ? "신사업 매출" : "추가 매출"}</span>
                     <button
                       type="button"
                       onClick={addAdditionalSaleRow}
@@ -8807,7 +8808,7 @@ export function DashboardShell({
                     <BufferedManualInput className={manualTableTextInputClass} placeholder="회사" value={String(row.company ?? "")} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "company", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "company", value)} />
                   </td>
                   {Number(currentYear) >= 2027 && <td className={`${tdClass} p-1`}>
-                    <select aria-label={`추가매출 ${rowIndex + 1}행 납부 구분`} className={`${manualTableTextInputClass} bg-white`} value={normalizeAdditionalSaleBilling(row.billingType)} onChange={event => updateAdditionalSaleRow(rowIndex, "billingType", event.target.value)}>
+                    <select aria-label={`신사업 매출 ${rowIndex + 1}행 납부 구분`} className={`${manualTableTextInputClass} bg-white`} value={normalizeAdditionalSaleBilling(row.billingType)} onChange={event => updateAdditionalSaleRow(rowIndex, "billingType", event.target.value)}>
                       {ADDITIONAL_SALE_BILLING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                     {row.billingType === "multi-year" && <div className="mt-1 grid grid-cols-2 gap-1">
@@ -8822,7 +8823,7 @@ export function DashboardShell({
                   <td className={`${tdClass} p-1`}>
                     <BufferedManualInput className={manualTableInputClass} placeholder={Number(currentYear) >= 2027 && row.billingType === "monthly" ? "월 금액" : row.billingType === "multi-year" ? "선납 총액" : "금액"} inputMode="numeric" value={formatNumericInputDisplay(row.amount)} onDirty={markManualInputDirty} onLiveChange={(value) => previewAdditionalSaleRow(rowIndex, "amount", value)} onCommit={(value) => updateAdditionalSaleRow(rowIndex, "amount", value)} />
                   </td>
-                  {Number(currentYear) >= 2027 && <td aria-label={`추가매출 ${rowIndex + 1}행 매출 반영액`} className={`${tdClass} bg-sky-50/50 px-3 text-right font-semibold tabular-nums text-blue-700`}>
+                  {Number(currentYear) >= 2027 && <td aria-label={`신사업 매출 ${rowIndex + 1}행 매출 반영액`} className={`${tdClass} bg-sky-50/50 px-3 text-right font-semibold tabular-nums text-blue-700`}>
                     {formatNumber(annualAdditionalSalesAmount([row], Number(currentYear)))}원
                   </td>}
                   <td className={`${tdClass} p-1`}>
@@ -9418,7 +9419,7 @@ export function DashboardShell({
                       </div>
                     </div>
                   </div>
-                  <WeeklyRevenueBasis {...revenueBasis(displayBaseDate, weeklyReport?.revenueUnitPrice)} />
+                  <WeeklyRevenueBasis {...revenueBasis(displayBaseDate, weeklyReport?.revenueUnitPrice)} year={Number(currentYear)} />
                 </div>
                 <div className="contract-section-wrap mt-4 mb-4">
                   <div className="mb-3 text-[18px] font-bold report-section-title">계약 내역</div>
@@ -9539,6 +9540,12 @@ export function DashboardShell({
                   </table>
                 </div>
               </section>
+
+              {Number(currentYear) >= 2027 && (
+                <section className={`${cardClass} p-5 space-y-3 print-report-sheet-section print-tight print-gap-after`}>
+                  <WeeklyBusinessSales items={additionalSalesBreakdown(normalizeAdditionalSalesRows(weeklyReport.additionalSales), Number(currentYear))} />
+                </section>
+              )}
 
               <section className={`${cardClass} p-5 space-y-3 print-report-sheet-section print-tight print-gap-after`}>
                 <div className="text-[18px] font-bold report-section-title">{currentYear}년 판매 목표 (단말기 목표 {toNumber(reportGoalRows[12]?.targetContracts).toLocaleString("ko-KR")}대, 순증 {toNumber(reportGoalRows[12]?.netTarget).toLocaleString("ko-KR")}대)</div>

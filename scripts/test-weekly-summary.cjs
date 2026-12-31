@@ -101,18 +101,45 @@ test('weekly report and print share a dated price, three formulas and monthly un
   const render = props => new JSDOM(require('react-dom/server').renderToStaticMarkup(
     createElement(api.WeeklyRevenueBasis, props),
   )).window.document
-  const basis = render({ price: '6,160,000', mmdd: '01/01' })
+  const basis = render({ price: '6,160,000', mmdd: '01/01', year: 2027 })
   assert.equal(basis.querySelector('strong').textContent, '6,160,000원')
   assert.match(basis.body.textContent, /01\/01 기준/)
   assert.deepEqual([...basis.querySelectorAll('.revenue-basis-formulas dd')].map(el => el.textContent), [
     '금주 순증 대수 × 단가 + 추가 계약 금액',
-    '누적순증 합계 × 단가 + (합계 − 매출순증) × 1,000,000 + 추가매출',
-    '총 계약대수 × 단가 + 추가매출',
+    '누적순증 합계 × 단가 + (합계 − 매출순증) × 1,000,000 + 추가 계약 금액 + 신사업 매출',
+    '총 계약대수 × 단가 + 추가 계약 금액 + 신사업 매출',
   ])
   assert.match(basis.body.textContent, /위약금·이전비월별 집계월별 매출표 단위백만 원/)
-  const undated = render({ price: '7,500,000', mmdd: '' })
+  const undated = render({ price: '7,500,000', mmdd: '', year: 2026 })
+  assert.match(undated.body.textContent, /총 계약대수 × 단가 \+ 추가매출/)
+  assert.doesNotMatch(undated.body.textContent, /신사업 매출/)
   assert.equal(undated.querySelector('strong').textContent, '7,500,000원')
   assert.doesNotMatch(undated.body.textContent, /기준/)
+})
+
+test('business sales use the cumulative breakdown, not the sum of mixed billing amounts', () => {
+  const sales = {}
+  new Function('exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/additional-sales.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText)(sales)
+  const rows = [
+    { company: ' ', amount: '', billingType: 'monthly' },
+    { company: 'A', amount: '100,000', billingType: 'one-time' },
+    { company: 'B', amount: '500000', billingType: 'annual' },
+    { company: 'C', amount: '25000', billingType: 'monthly' },
+    { company: 'D', amount: '1000000', billingType: 'multi-year', prepaidYears: 3, paymentYear: 2026 },
+    { company: 'E', amount: '3000000', billingType: 'multi-year', prepaidYears: 5, paymentYear: 2027 },
+  ]
+  const items = sales.additionalSalesBreakdown(rows, 2027)
+  const doc = new JSDOM(require('react-dom/server').renderToStaticMarkup(
+    createElement(api.WeeklyBusinessSales, { items }),
+  )).window.document
+  assert.match(doc.querySelector('h2').textContent, /5건/)
+  assert.equal(doc.querySelector('strong').textContent, '3,900,000원')
+  const body = [...doc.querySelectorAll('tbody tr')]
+  assert.deepEqual(body.map(row => row.cells[4].textContent), ['100,000원', '500,000원', '300,000원', '0원', '3,000,000원'])
+  assert.match(body[3].cells[2].textContent, /3년 연선납.*2026년 결제/)
+  assert.equal(sales.cumulativeRevenueBreakdown(2, 100, 50, rows, 2027).total, 3900250)
 })
 
 test('hold toggle exposes the weekly exclusion and full count without changing the list', async () => {
